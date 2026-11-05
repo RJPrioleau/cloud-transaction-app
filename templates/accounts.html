@@ -7,15 +7,24 @@
 <a href="{{ url_for('bills.index') }}">Back to bills and subscriptions</a>
 <h1>Accounts and Vaults</h1>
 <p>Record each account and vault separately. Do not include vault money again in another account's balance. These are manual balance records, not a bank connection.</p>
-<p>Vault purposes are recorded here. Transfers, bill set-asides, and available-to-spend calculations will be added in a later step.</p>
 {% if unavailable %}<p role="alert">Account database unavailable. Back up your database and run <code>python -m alembic upgrade head</code>, or check the database connection.</p>
 {% else %}
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<h2>Funding overview</h2>
+{% if overview.dates %}
+<ul><li>Known recorded balances: ${{ net_amount_text(overview.recorded) }}</li>
+<li>Available for general bill funding: ${{ net_amount_text(overview.available) }}</li>
+<li>Protected for intended purposes: ${{ net_amount_text(overview.protected) }}</li>
+<li>Not reviewed for funding: ${{ net_amount_text(overview.unreviewed) }}</li></ul>
+<p>Balance dates: {{ overview.dates | min }} through {{ overview.dates | max }}. Each account or vault is counted once using its latest recorded balance. These totals are based on manual records, before bill commitments; they are not an available-to-spend calculation.</p>
+{% else %}<p>No recorded balances yet.</p>{% endif %}
+{% if overview.unknown %}<p role="status">Incomplete balances: {{ overview.unknown }} account(s) or vault(s) have no recorded balance and are excluded from every total.</p>{% endif %}
+<p>Vaults stay protected for their purpose. Ordinary accounts count toward general bill funding only after you explicitly mark them available in Details. Use Protected for savings or a CD. Transfers and bill set-asides are not tracked yet.</p>
 <h2>Your accounts and vaults</h2>
-<table><thead><tr><th>Name</th><th>Type</th><th>Purpose</th><th>Recorded balance</th><th>As of</th><th>Action</th></tr></thead><tbody>
+<table><thead><tr><th>Name</th><th>Type</th><th>Purpose / funding policy</th><th>Recorded balance</th><th>As of</th><th>Action</th></tr></thead><tbody>
 {% for account in accounts %}
 {% set balance = balances.get(account.id) %}
-<tr><td>{{ account.name }}</td><td>{{ account.kind | capitalize }}</td><td>{{ account.purpose or 'Not specified' }}</td><td>{{ '$' + net_amount_text(balance.amount_cents) if balance else 'Not recorded' }}</td><td>{{ balance.balance_date if balance else '—' }}</td><td><a href="{{ url_for('accounts.detail', account_id=account.id) }}">Details / balance history</a></td></tr>
+<tr><td>{{ account.name }}</td><td>{{ account.kind | capitalize }}</td><td>{{ account.purpose or 'Not specified' }}<br>{{ {'unreviewed':'Not reviewed for funding', 'available':'Available for general bill funding', 'protected':'Protected for intended purpose'}[account.funding_policy] }}</td><td>{{ '$' + net_amount_text(balance.amount_cents) if balance else 'Not recorded' }}</td><td>{{ balance.balance_date if balance else '—' }}</td><td><a href="{{ url_for('accounts.detail', account_id=account.id) }}">Details / balance history</a></td></tr>
 {% else %}<tr><td colspan="6">No accounts or vaults yet.</td></tr>{% endfor %}
 </tbody></table>
 <h2>Add an account or vault</h2>

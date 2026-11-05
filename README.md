@@ -87,11 +87,15 @@ python -m py_compile app.py transaction_processor.py tests\test_transaction_proc
 
 ## Accounts, Vaults, and Recorded Balances
 
+The **Funding overview** at `/accounts` shows known recorded balances partitioned into Available for general bill funding, Protected for intended purposes, and Not reviewed. Missing balances are excluded and counted; contributing balance dates are shown. These are manual snapshot classifications before bill commitments, not an available-to-spend total.
+
+Vaults stay protected for their purposes. Ordinary accounts start **Not reviewed** and are excluded from Available until you explicitly select a funding policy in **Details / balance history**. To protect savings or a CD, first save its purpose, then choose **Protected** and confirm. Choosing **Available** explicitly releases whole-account protection. Renaming or changing a vault to an ordinary account does not release it. Policy changes are kept in history; account balances do not change. Per-transfer overrides and partial bill set-asides remain a later step.
+
 Open **Manage payment accounts** from Bill planning, or visit `/accounts`. Existing names remain linked to their bills. Add an **Account** or **Vault**, enter its purpose (required for a vault), and optionally record its balance and as-of date. Enter each vault separately; exclude its funds from other account balances so the same money is not counted twice. Blank balance means **Not recorded**, while zero is an explicit balance.
 
 Use **Details / balance history** to rename an entry, change its type/purpose, or record another balance/correction. Enter the full balance, not an amount to add/subtract. Entries remain in history; the newest date wins, with the latest saved entry correcting the same date. Future-dated or negative balances are rejected. Names, purposes, and balances are private local records; they do not transfer on Git pull.
 
-These are manual recorded balances, not bank-synced or available-to-spend amounts. Transfers, protected-fund enforcement, bill set-asides, releases/overrides, import matching, and paycheck funding recommendations come in subsequent slices. Migration `0009_account_balances` preserves existing records and leaves balances unknown; back up before migrating and recover from a verified backup rather than discarding populated balance history with a downgrade.
+These are manual recorded balances, not bank-synced or available-to-spend amounts. Transfers, bill set-asides, per-transfer overrides, import matching, and paycheck funding recommendations come in subsequent slices. Migration `0009_account_balances` preserves existing records and leaves balances unknown; back up before migrating and recover from a verified backup rather than discarding populated balance history with a downgrade.
 
 ## Manual Bills and Subscriptions
 

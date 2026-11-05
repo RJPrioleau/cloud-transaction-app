@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from sqlalchemy import select
-from account_models import PaymentAccount, AccountBalance
+from account_models import PaymentAccount, AccountBalance, AccountFundingChange
 
 
 def account_name(value):
@@ -24,7 +24,8 @@ def account_details(kind, purpose):
 
 def create_account(db, name, kind="account", purpose=None):
     purpose = account_details(kind, purpose)
-    record = PaymentAccount(name=account_name(name), kind=kind, purpose=purpose)
+    record = PaymentAccount(name=account_name(name), kind=kind, purpose=purpose,
+                            funding_policy="protected" if kind == "vault" else "unreviewed")
     db.add(record)
     db.flush()
     return record
@@ -41,7 +42,11 @@ def list_accounts(db):
 
 def update_account(db, record, name, kind, purpose=None):
     purpose = account_details(kind, purpose)
+    if record.funding_policy == "protected" and not purpose:
+        raise ValueError("Protected money needs a purpose. Change its funding policy before clearing the purpose.")
     record.name, record.kind, record.purpose = account_name(name), kind, purpose
+    if kind == "vault" and record.funding_policy != "protected":
+        change_funding_policy(db, record, "protected", confirmed=True)
     db.flush()
 
 
@@ -72,4 +77,34 @@ def latest_balances(db):
     for record in db.scalars(select(AccountBalance).order_by(
             AccountBalance.balance_date.desc(), AccountBalance.id.desc())):
         result.setdefault(record.account_id, record)
+    return result
+
+
+def change_funding_policy(db, account, policy, confirmed=False):
+    if policy not in ("unreviewed", "available", "protected"):
+        raise ValueError("Choose a valid funding policy.")
+    if not confirmed:
+        raise ValueError("Confirm the change to how this money may be used.")
+    if account.kind == "vault" and policy != "protected":
+        raise ValueError("Vault money stays protected for its purpose. Transfers with explicit overrides come in a later slice.")
+    if policy == "protected" and not account.purpose:
+        raise ValueError("Save an intended purpose before protecting this account.")
+    if policy != account.funding_policy:
+        db.add(AccountFundingChange(account_id=account.id, before_policy=account.funding_policy,
+                                     after_policy=policy, purpose=account.purpose))
+        account.funding_policy = policy
+    db.flush()
+
+
+def funding_overview(accounts, balances):
+    """Partition each latest known snapshot once; unknown is never zero."""
+    result = dict(recorded=0, available=0, protected=0, unreviewed=0, unknown=0, dates=set())
+    for account in accounts:
+        balance = balances.get(account.id)
+        if balance is None:
+            result["unknown"] += 1
+            continue
+        result["recorded"] += balance.amount_cents
+        result[account.funding_policy] += balance.amount_cents
+        result["dates"].add(balance.balance_date)
     return result

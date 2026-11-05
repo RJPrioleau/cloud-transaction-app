@@ -9,6 +9,7 @@ Product direction: expected incoming/outgoing amounts and timing, with later APR
 ## Current Milestone - Income Calendar Persistence Foundation
 
 - [x] Add account/vault names, types, purposes, confirmed dated balance snapshots, corrections/history, and migration preservation. User approved this focused setup slice before session end; real data stays local/ignored.
+- [x] Add account-wide funding protection, explicit ordinary-account eligibility review, policy history, and partitioned known-balance totals with missing balances/date ranges. Vault protection survives metadata/type edits. User visual acceptance recorded on 2026-11-05. This does not implement transfers, bill commitments, or spendable balances.
 - [ ] Finish the approved balance foundation: enforce purpose protection, record confirmed From/To/Amount/Date transfers atomically, add in-account bill set-asides and explicit releases/overrides with preserved action history and separate balance/protected/available figures. Approach approved; detailed transfer/commitment storage and UI remain the next design task. See `docs/PRODUCT.md`.
 - [ ] Later, separately scoped: confirm imported-transfer matches without double counting; use effective-dated roundup destinations; build all-income funding recommendations aiming for steady dollars left per paycheck. Detailed workflows/algorithms are not approved for implementation in the manual-balance slice.
 

@@ -15,6 +15,19 @@
 <label>Type <select name="kind">{% for kind,label in [('account','Account'),('vault','Vault')] %}<option value="{{ kind }}" {% if details.get('kind', account.kind) == kind %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
 <label>Purpose (required for a vault) <input name="purpose" maxlength="200" value="{{ details.get('purpose', account.purpose or '') }}"></label>
 <button type="submit">Save details</button></form>
+<h2>How this money may be used</h2>
+<p>Current policy: <strong>{{ {'unreviewed':'Not reviewed for funding', 'available':'Available for general bill funding', 'protected':'Protected for intended purpose'}[account.funding_policy] }}</strong>.</p>
+{% if account.kind == 'vault' %}
+<p>This vault's balance stays protected for {{ account.purpose }}. Explicit transfer overrides will be added with transfer recording.</p>
+{% else %}
+<p>Mark savings or a CD Protected and save its purpose above. Mark an account Available only when its full recorded balance may be considered for general bill funding. This changes planning eligibility; it does not record a transfer or reserve money for a bill.</p>
+{% set funding_values = values if values.get('action') == 'funding' else {} %}
+<form method="post"><input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="action" value="funding">
+<label>Funding policy <select name="funding_policy">{% for policy,label in [('unreviewed','Not reviewed — exclude from general funding'),('available','Available for general bill funding'),('protected','Protected for intended purpose')] %}<option value="{{ policy }}" {% if funding_values.get('funding_policy', account.funding_policy) == policy %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<label><input type="checkbox" name="confirm_funding" value="yes" required {% if funding_values.get('confirm_funding') == 'yes' %}checked{% endif %}> I confirm this funding policy. Choosing Available releases any account-wide purpose protection.</label>
+<button type="submit">Save funding policy</button></form>
+{% endif %}
+{% if funding_history %}<details><summary>Funding policy history</summary><table><thead><tr><th>From</th><th>To</th><th>Purpose at change</th><th>Recorded at (UTC)</th></tr></thead><tbody>{% for change in funding_history %}<tr><td>{{ change.before_policy | capitalize }}</td><td>{{ change.after_policy | capitalize }}</td><td>{{ change.purpose or '—' }}</td><td>{{ change.created_at }}</td></tr>{% endfor %}</tbody></table></details>{% endif %}
 <h2>Record a balance or correction</h2>
 <p>Enter the full amount held here, not an amount to add or subtract. Previous entries stay in history. The newest balance date is shown above; for corrections on the same date, the latest saved entry wins. A backdated entry does not replace a balance recorded for a later date.</p>
 {% set balance_values = values if values.get('action') == 'balance' else {} %}

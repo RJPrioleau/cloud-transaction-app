@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added account-wide funding policies and a balance overview: vaults stay protected, ordinary accounts require explicit review, missing balances remain excluded, and every known balance is counted once. Confirmed policy changes retain history and leave balances unchanged; metadata/type edits cannot silently release protection. Added migration preservation, rollback/replay checks, and policy backup recovery coverage. These classifications precede bill commitments and are not spendable-balance calculations.
+
 - Added Account/Vault type, vault purpose, and confirmed manual dated balance snapshots with correction history. Account renames retain financial references; unknown balances remain distinct from zero. New account/balance forms consume successful-submission tokens. Added migration preservation, exact-cent validation, same-date correction ordering, rollback, foreign-key, and backup recovery coverage. Transfers, commitments, protection enforcement, and spendable-balance calculations remain for the next slice.
 
 - Added opt-in monthly Bills, starting-estimate fallback, and per-month accurate-amount confirmation. Estimates average only confirmed values from the previous three calendar months, using integer cents with half-up rounding. Confirmation updates future unconfirmed estimates atomically without altering other confirmed amounts or charges due today/earlier. Added explicit historical-entry linking, amount-basis labels, forecast integration, month uniqueness, shared date anchoring, migration/recovery and rollback coverage. Confirmation is separate from payment status; existing records remain unenrolled/unconfirmed.
