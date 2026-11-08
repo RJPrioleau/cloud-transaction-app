@@ -6,6 +6,7 @@
 <body>
 <a href="{{ url_for('bills.index') }}">Back to bills and subscriptions</a>
 <h1>Accounts and Vaults</h1>
+<p><a href="{{ url_for('accounts.movement_review') }}">Preview CSV movements and transfer matches</a></p>
 <p><a href="{{ url_for('accounts.transfers') }}">Record a completed transfer / view transfer history</a></p>
 <p>Record each account and vault separately. Do not include vault money again in another account's balance. These are manual balance records, not a bank connection.</p>
 {% if unavailable %}<p role="alert">Account database unavailable. Back up your database and run <code>python -m alembic upgrade head</code>, or check the database connection.</p>

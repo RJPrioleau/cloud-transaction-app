@@ -85,6 +85,14 @@ python -m py_compile app.py transaction_processor.py tests\test_transaction_proc
 
 ## Local Planning Features
 
+## CSV Movement Preview
+
+Open **Preview CSV movements** from the upload page or Accounts, or visit `/imports/review`. Select one UTF-8 CSV export (up to 8 MiB/10,000 rows). The app identifies your usual named checking/savings exports when they match saved accounts. If identity is uncertain, choose the file's saved account and select the CSV again. An explicit account choice applies to that preview only.
+
+The preview preserves signed amounts and shows Type, Status, and the CSV's reported balance. Only explicit **Posted** status enters the Posted section; Pending, missing, or unrecognized statuses are excluded. Invalid values, sign conflicts, possible duplicates, and uncertain counterparties remain visible. To/From account/vault descriptions and Roundups are recognized as candidates. A manual transfer with the same date, amount, and known From/To accounts is suggested for later confirmation; it is not automatically linked. Roundups have no guessed destination until the planned effective-dated setting is added.
+
+Previewing changes no local balances, transfer records, or Sheets data. It does not save the uploaded export to the project or save review decisions. Confirmed balance application and import matching are the next integration step. Continue using the existing Sheets upload for its existing workbook/report workflow.
+
 ## Accounts, Vaults, and Recorded Balances
 
 Use **Record a completed transfer / view transfer history** on `/accounts` to record a move completed at your bank. Select From/To, amount, and date; review both starting balances and confirm the move is not already included. The app saves both resulting balances and the transfer history together. A protected source (including a vault) requires a separate explicit override; its protection policy stays in place. Both balances must be recorded, the source must be reviewed, and the move cannot exceed its balance.

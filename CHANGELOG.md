@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added read-only CSV movement preview with filename-based source identification and explicit fallback selection, exact signed cents, reported balances, type/status review, transfer/vault/Roundup candidates, and exact manual-transfer suggestions. Pending/missing/unrecognized statuses are excluded; malformed values, sign conflicts, duplicate-looking rows, and uncertain identities remain visible. No upload persistence, schema change, local balance write, or Sheets write; existing importer behavior is preserved.
+
 - Added confirmed From/To/Amount/Date transfers with paired absolute balance snapshots and preserved history. Protected sources require an explicit override without changing their policy. Rejects stale starting balances, ordinary replay, unknown/insufficient funds, invalid dates, same-account moves, and overflow. Later snapshots do not replay transfer history. Added atomic-failure, correction, migration, and backup recovery tests. No bank action or bill commitment is initiated.
 
 - Added account-wide funding policies and a balance overview: vaults stay protected, ordinary accounts require explicit review, missing balances remain excluded, and every known balance is counted once. Confirmed policy changes retain history and leave balances unchanged; metadata/type edits cannot silently release protection. Added migration preservation, rollback/replay checks, and policy backup recovery coverage. These classifications precede bill commitments and are not spendable-balance calculations.

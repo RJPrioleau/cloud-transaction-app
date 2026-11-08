@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CSV movement preview</title>
+<style>body{font-family:Arial,sans-serif;max-width:1450px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,select,button{padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;padding:.6rem;border-bottom:1px solid #ccc}li{margin:.3rem 0}[role=alert]{color:#a00}.table-wrap{overflow-x:auto}</style>
+</head><body>
+<nav><a href="{{ url_for('accounts.index') }}">Accounts and vaults</a> | <a href="{{ url_for('home') }}">Sheets upload</a></nav>
+<h1>CSV movement preview</h1>
+<p>Review the original signed bank movements before the next import step. Previewing changes no account balances, transfer records, or Google Sheets data. This review is not saved; select the file again to run another preview.</p>
+<form method="post" enctype="multipart/form-data">
+<input type="hidden" name="token" value="{{ token }}">
+<label>CSV export <input type="file" name="file" accept=".csv,text/csv" required></label>
+<label>File's account <select name="file_account_id"><option value="">Identify checking or savings from the filename</option>{% for account in accounts %}<option value="{{ account.id }}" {% if values.get('file_account_id') == account.id %}selected{% endif %}>{{ account.name }}</option>{% endfor %}</select></label>
+<p>Leave account detection selected for your usual named exports. If the account cannot be identified reliably, select its saved account and choose the CSV again. One file per preview; up to 8 MiB and 10,000 rows.</p>
+<button type="submit">Preview movements</button></form>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if preview %}
+<h2>{{ filename }} — {{ preview.file_account.name }}</h2>
+<p>{{ preview.account_basis }}. {{ preview.rows | length }} CSV row(s), {{ preview.posted }} Posted, {{ preview.excluded }} excluded by status, {{ preview.flagged }} with review notes.</p>
+<p>Only explicit Posted status is considered for future confirmation. Pending, missing, and unrecognized statuses are excluded. Reported balances are values from individual CSV rows, not updates to your recorded account balances.</p>
+<p>Manual transfer matches are suggestions based on the same date, amount, and known From/To accounts. They are not confirmed links. No rows are removed as duplicates. Roundups are identified, but destination routing still needs the planned effective-dated setting.</p>
+{% for posted,heading in [(true,'Posted movements — preview only'),(false,'Excluded status — Pending, missing, or unrecognized')] %}
+<h2>{{ heading }}</h2><div class="table-wrap"><table>
+<thead><tr><th>CSV row / date</th><th>Description</th><th>Type / status</th><th>Signed amount</th><th>Reported balance</th><th>Recognition / direction</th><th>Manual matches / review notes</th></tr></thead><tbody>
+{% for row in preview.rows if row.posted == posted %}
+<tr><td>{{ row.row_number }}<br>{{ row.date or row.raw_date or 'Invalid date' }}</td><td>{{ row.description or 'Missing description' }}</td><td>{{ row.type or 'Missing type' }}<br>{{ row.status }}</td><td>{{ amount_text(row.amount, true) }}{% if row.amount is none %}<br>{{ row.raw_amount }}{% endif %}</td><td>{{ amount_text(row.reported_balance) }}</td><td>{{ row.kind }}{% if row.source %}<br>From: {{ row.source.name }}{% endif %}{% if row.destination %}<br>To: {{ row.destination.name }}{% endif %}{% if row.counterparty %}<br>CSV counterparty: {{ row.counterparty }}{% endif %}</td><td>
+{% if row.matches %}<p>Possible manual transfer{% if row.matches | length > 1 %}s — multiple candidates{% endif %}: {% for id in row.matches %}#{{ id }}{% if not loop.last %}, {% endif %}{% endfor %}. Needs confirmation.</p>{% endif %}
+{% if row.issues %}<ul>{% for issue in row.issues %}<li>{{ issue }}</li>{% endfor %}</ul>{% elif not row.matches %}No additional review notes.{% endif %}
+</td></tr>
+{% else %}<tr><td colspan="7">No rows in this section.</td></tr>{% endfor %}
+</tbody></table></div>{% endfor %}
+{% endif %}
+</body></html>

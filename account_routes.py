@@ -1,19 +1,69 @@
 """Manual account/vault setup and balance history; no bank connection."""
 from datetime import date
 from hashlib import sha256
+from pathlib import Path
 import secrets
 from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
 from sqlalchemy.exc import SQLAlchemyError
 from account_models import PaymentAccount, AccountFundingChange, AccountTransfer
-from sqlalchemy import select
+from sqlalchemy import select, or_
+from sqlalchemy.orm import Session
 from account_repository import (create_account, rename_account, list_accounts, update_account,
                                 record_balance, balance_history, latest_balances,
                                 change_funding_policy, funding_overview)
 from database import create_database_engine, session_scope
 from income_repository import parse_net_cents, net_amount_text
 from transfer_repository import record_transfer
+from movement_review import MAX_BYTES, read_movement_csv, identify_file_account, build_movement_preview
 
 accounts = Blueprint("accounts", __name__)
+
+
+@accounts.route("/imports/review", methods=["GET", "POST"])
+def movement_review():
+    token = session.setdefault("movement_review_token", secrets.token_urlsafe(32))
+    if request.method == "POST" and not secrets.compare_digest(token, request.form.get("token", "")):
+        return "Form expired. Reopen CSV movement preview.", 400
+    engine = create_database_engine(current_app.config.get("DATABASE_URL"))
+    error, status, preview, filename = None, 200, None, ""
+    try:
+        with Session(engine, autoflush=False) as db:
+            records = list_accounts(db)
+            if request.method == "POST":
+                try:
+                    uploaded = request.files.get("file")
+                    if uploaded is None or not uploaded.filename:
+                        raise ValueError("Choose a CSV export to preview.")
+                    filename = uploaded.filename
+                    if Path(filename).suffix.casefold() != ".csv":
+                        raise ValueError("Movement preview currently accepts CSV exports only.")
+                    selected_id = request.form.get("file_account_id", "")
+                    selected = next((a for a in records if a.id == selected_id), None) if selected_id else identify_file_account(filename, records)
+                    if selected is None:
+                        raise ValueError("The filename does not identify one saved account reliably. Select the file's account below and choose the CSV again.")
+                    rows = read_movement_csv(uploaded.stream.read(MAX_BYTES + 1))
+                    dates = [row['date'] for row in rows if row['date']]
+                    transfers = list(db.scalars(select(AccountTransfer).where(
+                        AccountTransfer.transfer_date >= min(dates), AccountTransfer.transfer_date <= max(dates),
+                        or_(AccountTransfer.source_id == selected.id, AccountTransfer.destination_id == selected.id)
+                    ))) if dates else []
+                    preview = build_movement_preview(rows, selected, records, transfers)
+                    preview['account_basis'] = 'Selected explicitly for this file' if selected_id else 'Identified from filename and saved account name'
+                except ValueError as invalid:
+                    error, status = str(invalid), 400
+        def amount_text(cents, signed=False):
+            if cents is None:
+                return 'Invalid / missing'
+            prefix = '-' if cents < 0 else '+' if signed and cents > 0 else ''
+            return prefix + '$' + net_amount_text(abs(cents))
+        return render_template("movement_review.html", accounts=records, preview=preview, token=token,
+                               error=error, filename=filename, values=request.form,
+                               amount_text=amount_text), status
+    except SQLAlchemyError:
+        current_app.logger.exception("CSV movement preview database unavailable")
+        return render_template("accounts.html", unavailable=True), 503
+    finally:
+        engine.dispose()
 
 
 @accounts.route("/accounts/transfers", methods=["GET", "POST"])
