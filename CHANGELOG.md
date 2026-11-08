@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added confirmed From/To/Amount/Date transfers with paired absolute balance snapshots and preserved history. Protected sources require an explicit override without changing their policy. Rejects stale starting balances, ordinary replay, unknown/insufficient funds, invalid dates, same-account moves, and overflow. Later snapshots do not replay transfer history. Added atomic-failure, correction, migration, and backup recovery tests. No bank action or bill commitment is initiated.
+
 - Added account-wide funding policies and a balance overview: vaults stay protected, ordinary accounts require explicit review, missing balances remain excluded, and every known balance is counted once. Confirmed policy changes retain history and leave balances unchanged; metadata/type edits cannot silently release protection. Added migration preservation, rollback/replay checks, and policy backup recovery coverage. These classifications precede bill commitments and are not spendable-balance calculations.
 
 - Added Account/Vault type, vault purpose, and confirmed manual dated balance snapshots with correction history. Account renames retain financial references; unknown balances remain distinct from zero. New account/balance forms consume successful-submission tokens. Added migration preservation, exact-cent validation, same-date correction ordering, rollback, foreign-key, and backup recovery coverage. Transfers, commitments, protection enforcement, and spendable-balance calculations remain for the next slice.

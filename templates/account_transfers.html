@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Record a completed transfer</title>
+<style>body{font-family:Arial,sans-serif;max-width:1050px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input:not([type=checkbox]),select{display:block;padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.7rem;border-bottom:1px solid #ccc}[role=alert]{color:#a00}</style>
+</head><body>
+<a href="{{ url_for('accounts.index') }}">Back to accounts and vaults</a>
+<h1>Record a completed transfer</h1>
+<p>Record a move you have completed at your bank. This app records the move and updates both recorded balances together; it does not send money.</p>
+<p>Use this form only when the move is not already included in the starting balances shown below. If you already entered balances after the move, do not record it again here. Import matching and historical transfers already included in balances will be added separately.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<h2>Starting balances</h2>
+<table><thead><tr><th>Account / vault</th><th>Recorded balance</th><th>As of</th><th>Funding policy / purpose</th></tr></thead><tbody>
+{% for account in accounts %}{% set balance=balances.get(account.id) %}<tr><td>{{ account.name }}</td><td>{{ '$'+net_amount_text(balance.amount_cents) if balance else 'Not recorded' }}</td><td>{{ balance.balance_date if balance else '—' }}</td><td>{{ account.funding_policy | capitalize }}{% if account.purpose %} — {{ account.purpose }}{% endif %}</td></tr>{% endfor %}
+</tbody></table>
+<form method="post"><input type="hidden" name="token" value="{{ token }}">
+{% for account in accounts %}<input type="hidden" name="balance_version_{{ account.id }}" value="{{ balances[account.id].id if account.id in balances else '' }}">{% endfor %}
+{% for field,label in [('source_id','From'),('destination_id','To')] %}<label>{{ label }} <select name="{{ field }}" required><option value="">Choose an account or vault</option>{% for account in accounts %}<option value="{{ account.id }}" {% if values.get(field) == account.id %}selected{% endif %}>{{ account.name }}</option>{% endfor %}</select></label>{% endfor %}
+<label>Amount ($) <input name="amount" inputmode="decimal" value="{{ values.get('amount','') }}" required></label>
+<label>When completed <input type="date" name="transfer_date" max="{{ today }}" value="{{ values.get('transfer_date', today) }}" required></label>
+<p>The date must be on or after both starting balance dates and cannot be in the future.</p>
+<label>Note (optional) <input name="note" maxlength="200" value="{{ values.get('note','') }}"></label>
+<label><input type="checkbox" name="override_protection" value="yes"> If From is Protected, I explicitly authorize using that purpose's money for this transfer. Its funding policy will remain Protected.</label>
+<label><input type="checkbox" name="confirm_transfer" value="yes" required> I confirm this transfer is completed and has not already been included in the starting balances displayed above.</label>
+<button type="submit">Record completed transfer</button></form>
+<h2>Recent confirmed transfers</h2>
+<p>Latest 100 entries by transfer date. Later balance corrections replace the displayed balance without applying these transfers again. Recording a transfer does not mark a bill paid or set aside money for a specific bill.</p>
+<table><thead><tr><th>Date</th><th>From</th><th>To</th><th>Amount</th><th>Protection override / note</th><th>Recorded at (UTC)</th></tr></thead><tbody>
+{% for transfer in history %}<tr><td>{{ transfer.transfer_date }}</td><td>{{ names[transfer.source_id] }}</td><td>{{ names[transfer.destination_id] }}</td><td>${{ net_amount_text(transfer.amount_cents) }}</td><td>{% if transfer.protection_overridden %}Explicit override of {{ transfer.source_purpose or 'protected funds' }}<br>{% endif %}{{ transfer.note or '—' }}</td><td>{{ transfer.created_at }}</td></tr>{% else %}<tr><td colspan="6">No confirmed transfers recorded.</td></tr>{% endfor %}
+</tbody></table>
+</body></html>

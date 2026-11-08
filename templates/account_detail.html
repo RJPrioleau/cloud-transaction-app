@@ -5,6 +5,7 @@
 </head><body>
 <a href="{{ url_for('accounts.index') }}">Back to accounts and vaults</a>
 <h1>{{ account.name }}</h1>
+<p><a href="{{ url_for('accounts.transfers') }}">Record a completed transfer / view transfer history</a></p>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 {% if history %}<h2>Recorded balance: ${{ net_amount_text(history[0].amount_cents) }}</h2><p>As of {{ history[0].balance_date }}. This is a recorded balance, not an available-to-spend calculation.</p>{% else %}<p>Balance not recorded. This does not mean zero.</p>{% endif %}
 <h2>Name, type, and purpose</h2>
@@ -18,7 +19,7 @@
 <h2>How this money may be used</h2>
 <p>Current policy: <strong>{{ {'unreviewed':'Not reviewed for funding', 'available':'Available for general bill funding', 'protected':'Protected for intended purpose'}[account.funding_policy] }}</strong>.</p>
 {% if account.kind == 'vault' %}
-<p>This vault's balance stays protected for {{ account.purpose }}. Explicit transfer overrides will be added with transfer recording.</p>
+<p>This vault's balance stays protected for {{ account.purpose }}. Recording a transfer from it requires a separate explicit protection override.</p>
 {% else %}
 <p>Mark savings or a CD Protected and save its purpose above. Mark an account Available only when its full recorded balance may be considered for general bill funding. This changes planning eligibility; it does not record a transfer or reserve money for a bill.</p>
 {% set funding_values = values if values.get('action') == 'funding' else {} %}

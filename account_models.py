@@ -1,7 +1,7 @@
 """Named accounts/vaults and manually recorded balance snapshots."""
 from datetime import date, datetime, timezone
 from uuid import uuid4
-from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Integer, String
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 from database import Base
 
@@ -48,4 +48,27 @@ class AccountFundingChange(Base):
     before_policy: Mapped[str] = mapped_column(String(16))
     after_policy: Mapped[str] = mapped_column(String(16))
     purpose: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+
+
+class AccountTransfer(Base):
+    """A confirmed move and its paired balance snapshots, never applied twice."""
+    __tablename__ = "account_transfers"
+    __table_args__ = (
+        CheckConstraint("source_id != destination_id", name="ck_transfer_distinct_accounts"),
+        CheckConstraint("amount_cents > 0", name="ck_transfer_positive"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    request_key: Mapped[str] = mapped_column(String(64), unique=True)
+    source_id: Mapped[str] = mapped_column(String(36), ForeignKey("payment_accounts.id", ondelete="RESTRICT"))
+    destination_id: Mapped[str] = mapped_column(String(36), ForeignKey("payment_accounts.id", ondelete="RESTRICT"))
+    amount_cents: Mapped[int] = mapped_column(BigInteger)
+    transfer_date: Mapped[date] = mapped_column(Date)
+    source_before_id: Mapped[int] = mapped_column(Integer, ForeignKey("account_balances.id", ondelete="RESTRICT"))
+    destination_before_id: Mapped[int] = mapped_column(Integer, ForeignKey("account_balances.id", ondelete="RESTRICT"))
+    source_after_id: Mapped[int] = mapped_column(Integer, ForeignKey("account_balances.id", ondelete="RESTRICT"))
+    destination_after_id: Mapped[int] = mapped_column(Integer, ForeignKey("account_balances.id", ondelete="RESTRICT"))
+    protection_overridden: Mapped[bool] = mapped_column(Boolean, default=False)
+    source_purpose: Mapped[str | None] = mapped_column(String(200))
+    note: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
