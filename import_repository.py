@@ -1,0 +1,314 @@
+"""Saved statement reviews; each confirmed movement changes each account at most once."""
+from datetime import date, datetime
+from hashlib import sha256
+import json
+from pathlib import Path
+
+from sqlalchemy import select, update, union, or_
+
+from account_models import AccountBalance, AccountTransfer, PaymentAccount
+from account_repository import latest_balances, record_balance
+from import_models import ImportBatch, ImportRow, ImportMovement, ImportEffect, RoundupRouting, utc_now
+from movement_review import read_movement_csv, build_movement_preview, MAX_CENTS
+
+
+def lock_reviews(db):
+    # Serialize local SQLite writers before checking snapshots/row outcomes.
+    db.execute(update(PaymentAccount).values(name=PaymentAccount.name))
+    db.expire_all()
+
+
+def evidence(row):
+    item = json.loads(row.evidence_json)
+    if item['date']:
+        item['date'] = date.fromisoformat(item['date'])
+    return item
+
+
+def save_import(db, account, filename, content):
+    parsed = read_movement_csv(content)
+    digest = sha256(content).hexdigest()
+    lock_reviews(db)
+    existing = db.scalar(select(ImportBatch).where(ImportBatch.account_id == account.id, ImportBatch.file_digest == digest))
+    if existing:
+        return existing, False
+    batch = ImportBatch(account_id=account.id, filename=Path(filename).name[:255], file_digest=digest)
+    db.add(batch)
+    db.flush()
+    for item in parsed:
+        signature = [account.id, item['date'].isoformat() if item['date'] else item['raw_date'],
+                     item['description'].casefold(), item['type'].casefold(),
+                     item['amount'] if item['amount'] is not None else item['raw_amount']]
+        fingerprint = sha256(json.dumps(signature, ensure_ascii=False).encode()).hexdigest()
+        item['date'] = item['date'].isoformat() if item['date'] else None
+        db.add(ImportRow(batch_id=batch.id, row_number=item['row_number'], fingerprint=fingerprint,
+                         evidence_json=json.dumps(item, ensure_ascii=False),bank_posted=item['posted']))
+    db.flush()
+    return batch, True
+
+
+def add_roundup_routing(db, account_id, effective_date, confirmed=False):
+    if not confirmed:
+        raise ValueError('Confirm the roundup destination and effective date.')
+    if not isinstance(effective_date, date) or isinstance(effective_date, datetime):
+        raise ValueError('Choose a valid effective date.')
+    lock_reviews(db)
+    account = db.get(PaymentAccount, account_id)
+    if account is None or account.kind != 'vault':
+        raise ValueError('Choose an existing vault as the roundup destination.')
+    if db.scalar(select(RoundupRouting.id).where(RoundupRouting.effective_date == effective_date)):
+        raise ValueError('A routing rule already starts on that date. Existing rules are preserved; use a different effective date.')
+    rule = RoundupRouting(account_id=account_id, effective_date=effective_date)
+    db.add(rule)
+    db.flush()
+    return rule
+
+
+def manual_anchors(db):
+    """Derived transfer/import snapshots never move the historical coverage boundary."""
+    derived = union(select(AccountTransfer.source_after_id), select(AccountTransfer.destination_after_id),
+                    select(ImportEffect.after_balance_id).where(ImportEffect.after_balance_id.is_not(None)))
+    result = {}
+    for balance in db.scalars(select(AccountBalance).where(AccountBalance.id.not_in(derived)).order_by(
+            AccountBalance.balance_date.desc(), AccountBalance.id.desc())):
+        result.setdefault(balance.account_id, balance)
+    return result
+
+
+def review_row(db, row, counterparty_id=None, classification='auto'):
+    batch = db.get(ImportBatch, row.batch_id)
+    accounts = list(db.scalars(select(PaymentAccount).order_by(PaymentAccount.name)))
+    file_account = db.get(PaymentAccount, batch.account_id)
+    item = build_movement_preview([evidence(row)], file_account, accounts, [])['rows'][0]
+    recognized_transfer = item['kind'] != 'Other transaction'
+    if classification not in ('auto','transaction','transfer'):
+        raise ValueError('Choose automatic recognition, an external movement, or an internal transfer.')
+    if classification=='transaction' and item['kind']=='Roundup transfer candidate':
+        raise ValueError('Roundups need their destination vault; they cannot be treated as an external expense.')
+    is_transfer = classification=='transfer' or (classification=='auto' and recognized_transfer)
+    if classification=='transaction':
+        item['kind']='External movement — file account only'
+        item['source'],item['destination']=None,None
+        item['issues']=[issue for issue in item['issues'] if 'Counterparty account' not in issue and 'Both ends resolve' not in issue]
+    elif classification=='transfer' and not recognized_transfer:
+        item['kind']='Internal transfer — explicit classification'
+    amount = item['amount']
+    counterpart = db.get(PaymentAccount, counterparty_id) if counterparty_id else None
+    routing_rule_id = None
+    if counterparty_id and counterpart is None:
+        raise ValueError('Choose an existing counterparty account or vault.')
+    if item['kind'] == 'Roundup transfer candidate' and not counterpart and item['date']:
+        rule = db.scalar(select(RoundupRouting).where(RoundupRouting.effective_date <= item['date'])
+                         .order_by(RoundupRouting.effective_date.desc()).limit(1))
+        if rule:
+            candidate = db.get(PaymentAccount, rule.account_id)
+            if candidate.kind == 'vault':
+                counterpart = candidate
+                routing_rule_id = rule.id
+    if is_transfer and counterpart:
+        if amount is not None and amount < 0:
+            item['source'], item['destination'] = file_account, counterpart
+        elif amount is not None and amount > 0:
+            item['source'], item['destination'] = counterpart, file_account
+    source, destination = item['source'], item['destination']
+    if is_transfer and source and destination and source.id != destination.id:
+        item['issues'] = [issue for issue in item['issues'] if not any(text in issue for text in
+            ('Counterparty account', 'Roundup destination', 'Both ends resolve'))]
+    matching_movements, matching_manual = [], []
+    if is_transfer and source and destination and item['date'] and amount:
+        matching_movements = list(db.scalars(select(ImportMovement).where(
+            ImportMovement.kind == 'transfer', ImportMovement.movement_date == item['date'],
+            ImportMovement.amount_cents == abs(amount), ImportMovement.source_id == source.id,
+            ImportMovement.destination_id == destination.id)))
+        matching_manual = list(db.scalars(select(AccountTransfer).where(
+            AccountTransfer.transfer_date == item['date'], AccountTransfer.amount_cents == abs(amount),
+            AccountTransfer.source_id == source.id, AccountTransfer.destination_id == destination.id)))
+    elif item['date'] and amount:
+        # A changed/unclear bank description must not silently replay a known leg.
+        manual_leg = AccountTransfer.source_id==file_account.id if amount<0 else AccountTransfer.destination_id==file_account.id
+        movement_leg = ImportMovement.source_id==file_account.id if amount<0 else ImportMovement.destination_id==file_account.id
+        matching_manual = list(db.scalars(select(AccountTransfer).where(
+            AccountTransfer.transfer_date==item['date'], AccountTransfer.amount_cents==abs(amount), manual_leg)))
+        matching_movements = list(db.scalars(select(ImportMovement).where(
+            ImportMovement.kind=='transfer', ImportMovement.movement_date==item['date'],
+            ImportMovement.amount_cents==abs(amount), movement_leg)))
+    identical = list(db.scalars(select(ImportRow).where(ImportRow.fingerprint == row.fingerprint, ImportRow.id != row.id)))
+    duplicates = [other for other in identical if other.state in ('applied','included','matched')]
+    if item['date'] and amount is not None:
+        prior = list(db.scalars(select(ImportRow).join(ImportBatch,ImportBatch.id==ImportRow.batch_id)
+            .join(ImportMovement,ImportMovement.id==ImportRow.movement_id).where(
+                ImportBatch.account_id==batch.account_id, ImportBatch.id!=batch.id,
+                ImportRow.state.in_(('applied','included','matched')),
+                ImportMovement.movement_date==item['date'],
+                or_(ImportMovement.amount_cents==amount, ImportMovement.amount_cents==abs(amount)))))
+        known_ids={other.id for other in duplicates}
+        for other in prior:
+            if other.id not in known_ids and evidence(other)['amount']==amount:
+                duplicates.append(other)
+                known_ids.add(other.id)
+    date_conflicts = []
+    if item['date'] and amount:
+        low = date.fromordinal(max(date.min.toordinal(), item['date'].toordinal()-7))
+        high = date.fromordinal(min(date.max.toordinal(), item['date'].toordinal()+7))
+        manual_leg = AccountTransfer.source_id == file_account.id if amount < 0 else AccountTransfer.destination_id == file_account.id
+        movement_leg = ImportMovement.source_id == file_account.id if amount < 0 else ImportMovement.destination_id == file_account.id
+        date_conflicts.extend(db.scalars(select(AccountTransfer).where(
+            AccountTransfer.transfer_date.between(low, high), AccountTransfer.transfer_date != item['date'],
+            AccountTransfer.amount_cents == abs(amount), manual_leg)))
+        date_conflicts.extend(db.scalars(select(ImportMovement).where(
+            ImportMovement.kind == 'transfer',
+            ImportMovement.movement_date.between(low, high), ImportMovement.movement_date != item['date'],
+            ImportMovement.amount_cents == abs(amount), movement_leg)))
+    ambiguous = duplicates or any(other.state == 'pending' and evidence(other)['posted'] for other in identical)
+    return dict(row=row, item=item, batch=batch, accounts=accounts, file_account=file_account,
+                transfer=is_transfer, source=source, destination=destination,
+                movements=matching_movements, manual=matching_manual, duplicates=duplicates,
+                distinct_required=bool(ambiguous or matching_movements or matching_manual or date_conflicts),
+                date_conflicts=date_conflicts, routing_rule_id=routing_rule_id,
+                recognized_transfer=recognized_transfer, classification=classification)
+
+
+def _finish(row, state, movement, details, duplicate=None):
+    row.state, row.movement_id = state, movement.id if movement else None
+    row.duplicate_of_id = duplicate.id if duplicate else None
+    row.reviewed_at, row.decision_json = utc_now(), json.dumps(details, sort_keys=True)
+
+
+def apply_row(db, row_id, *, action='new', target_id=None, counterparty_id=None,
+              same_day=None, expected_versions=None, distinct=False, protected_ack=False,
+              confirmed=False, today=None, classification='auto', external_confirm=False):
+    if not confirmed:
+        raise ValueError('Confirm the review before saving decisions or updating balances.')
+    lock_reviews(db)
+    row = db.get(ImportRow, row_id)
+    if row is None or row.state != 'pending':
+        raise ValueError('This row is missing or already reviewed. Reopen the saved import.')
+    view = review_row(db, row, counterparty_id, classification)
+    item = view['item']
+    if not item['posted']:
+        raise ValueError('Only explicit Posted rows can be confirmed. Pending/unknown statuses stay excluded.')
+    if item['date'] is None or item['amount'] is None or not item['description'] or not item['type']:
+        raise ValueError('Date, signed amount, description, and type must be valid before confirming this row.')
+    if item['date'] > (today or date.today()) or item['type_conflict']:
+        raise ValueError('A future date or type/sign conflict needs a corrected export before confirmation.')
+    if any('Column count' in issue or 'direction conflicts' in issue or 'Roundup sign' in issue for issue in item['issues']):
+        raise ValueError('The CSV shape or movement direction conflicts with its amount. Correct the export first.')
+    details = dict(action=action, counterparty_id=counterparty_id, protected_ack=protected_ack,
+                   roundup_rule_id=view['routing_rule_id'],classification=classification,external_confirm=external_confirm)
+    if action == 'duplicate':
+        duplicate = next((r for r in view['duplicates'] if str(r.id) == str(target_id)), None)
+        if duplicate is None:
+            raise ValueError('Choose a previously reviewed row with this same account, date, and signed amount.')
+        movement = db.get(ImportMovement, duplicate.movement_id) if duplicate.movement_id else None
+        _finish(row, 'duplicate', movement, details, duplicate)
+        db.flush()
+        return row
+    if action == 'manual':
+        transfer = next((t for t in view['manual'] if str(t.id) == str(target_id)), None)
+        if transfer is None:
+            raise ValueError('Choose a manual transfer with the same date, amount, and From/To accounts.')
+        movement = db.scalar(select(ImportMovement).where(ImportMovement.manual_transfer_id == transfer.id))
+        if movement is None:
+            movement = ImportMovement(kind='transfer', account_id=view['batch'].account_id,
+                movement_date=transfer.transfer_date, amount_cents=transfer.amount_cents,
+                source_id=transfer.source_id, destination_id=transfer.destination_id, manual_transfer_id=transfer.id)
+            db.add(movement)
+            db.flush()
+        details['manual_transfer_id'] = transfer.id
+        _finish(row, 'matched', movement, details)
+        db.flush()
+        return row
+    if action == 'movement':
+        movement = next((m for m in view['movements'] if m.id == target_id), None)
+        if movement is None:
+            raise ValueError('Choose an already confirmed transfer with the same date, amount, and accounts.')
+        _finish(row, 'matched', movement, details)
+        db.flush()
+        return row
+    if action != 'new':
+        raise ValueError('Choose a valid review action.')
+    if classification=='transaction' and view['recognized_transfer'] and not external_confirm:
+        raise ValueError('Confirm that this is an external movement, not a transfer between your tracked accounts.')
+    if view['distinct_required'] and not distinct:
+        raise ValueError('Possible duplicate/matching evidence exists. Match it, or explicitly confirm this is a distinct movement.')
+    if view['transfer']:
+        source, destination = view['source'], view['destination']
+        if source is None or destination is None or source.id == destination.id or not item['amount']:
+            raise ValueError('Identify two different saved transfer accounts before applying this row.')
+        legs = [(source, -abs(item['amount'])), (destination, abs(item['amount']))]
+    else:
+        legs = [(view['file_account'], item['amount'])]
+    current, anchors = latest_balances(db), manual_anchors(db)
+    decisions = []
+    details['protected_sources'] = []
+    for account, delta in legs:
+        before, anchor = current.get(account.id), anchors.get(account.id)
+        if before is None or anchor is None:
+            raise ValueError('Record a known starting balance for each affected account first. Unknown is not zero.')
+        if (expected_versions or {}).get(account.id) != before.id:
+            raise ValueError('An affected balance changed. Review the refreshed balances and confirm again.')
+        from statement_repository import covered_by_statement
+        statement_covered = (item['date'] == anchor.balance_date and
+            covered_by_statement(db, account.id, anchor.id, row, view, distinct=distinct))
+        if item['date'] < anchor.balance_date or delta == 0 or statement_covered:
+            outcome = 'included'
+        elif item['date'] == anchor.balance_date:
+            choice = (same_day or {}).get(account.id)
+            if choice not in ('included','apply'):
+                raise ValueError('For each same-date account, choose whether its recorded balance already includes this movement.')
+            outcome = 'included' if choice == 'included' else 'applied'
+        else:
+            outcome = 'applied'
+        if outcome == 'applied':
+            if delta < 0 and account.funding_policy == 'protected' and not protected_ack:
+                raise ValueError('Explicitly acknowledge the outflow from protected funds before applying it.')
+            if delta < 0 and account.funding_policy == 'protected':
+                details['protected_sources'].append(dict(account_id=account.id, purpose=account.purpose))
+            if not 0 <= before.amount_cents + delta <= MAX_CENTS:
+                raise ValueError('This movement conflicts with a recorded balance (negative or too large). Review balances and other rows first.')
+        decisions.append((account, delta, before, anchor, outcome))
+    movement = ImportMovement(kind='transfer' if view['transfer'] else 'transaction',
+        account_id=view['batch'].account_id, movement_date=item['date'],
+        amount_cents=abs(item['amount']) if view['transfer'] else item['amount'],
+        source_id=view['source'].id if view['transfer'] else None,
+        destination_id=view['destination'].id if view['transfer'] else None)
+    db.add(movement)
+    db.flush()
+    for account, delta, before, anchor, outcome in decisions:
+        after = None
+        if outcome == 'applied':
+            after = record_balance(db, account, before.amount_cents + delta,
+                max(before.balance_date, item['date']), 'Confirmed CSV movement', today=today)
+        db.add(ImportEffect(movement_id=movement.id, account_id=account.id, delta_cents=delta,
+            outcome=outcome, anchor_balance_id=anchor.id, before_balance_id=before.id,
+            after_balance_id=after.id if after else None))
+    details['same_day'] = same_day or {}
+    details['distinct'] = distinct
+    _finish(row, 'applied' if any(d[-1] == 'applied' for d in decisions) else 'included', movement, details)
+    db.flush()
+    return row
+
+
+def apply_selected(db, batch_id, row_ids, expected_versions, *, confirmed=False, protected_ack=False):
+    if not confirmed:
+        raise ValueError('Confirm the selected Posted rows before applying them.')
+    lock_reviews(db)
+    selected = list(db.scalars(select(ImportRow).where(ImportRow.batch_id == batch_id, ImportRow.id.in_(row_ids))))
+    if len(selected) != len(set(row_ids)) or not selected or len(selected) > 50:
+        raise ValueError('Choose 1-50 rows from this saved import.')
+    selected.sort(key=lambda r: (evidence(r)['date'] or date.max, -(evidence(r)['amount'] or 0), r.id))
+    versions = dict(expected_versions)
+    results = []
+    for selected_row in selected:
+        row_id = selected_row.id
+        try:
+            with db.begin_nested():
+                row = apply_row(db, row_id, expected_versions=versions, confirmed=True, protected_ack=protected_ack)
+                state = row.state
+            results.append((row_id, state))
+            for effect in db.scalars(select(ImportEffect).where(
+                    ImportEffect.movement_id == row.movement_id, ImportEffect.outcome == 'applied')):
+                versions[effect.account_id] = effect.after_balance_id
+        except ValueError as invalid:
+            results.append((row_id, str(invalid)))
+    return results

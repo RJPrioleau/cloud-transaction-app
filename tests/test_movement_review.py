@@ -86,6 +86,15 @@ class MovementEvidenceTests(unittest.TestCase):
         self.assertTrue(result['rows'][0]['type_conflict'])
         self.assertEqual(result['rows'][0]['matches'], [])
 
+    def test_roundup_bank_type_identifies_generic_debit_and_flags_positive_sign(self):
+        result = self.preview([bank_row(description='Miscellaneous Debit', kind='ROUNDUP'),
+                               bank_row(description='Miscellaneous Debit', kind=' roundUp ', amount='1.00'),
+                               bank_row(description='Miscellaneous Debit', kind='OTHER')])
+        self.assertEqual(result['rows'][0]['kind'], 'Roundup transfer candidate')
+        self.assertEqual(result['rows'][1]['kind'], 'Roundup transfer candidate')
+        self.assertIn('Roundup sign needs review.', result['rows'][1]['issues'])
+        self.assertEqual(result['rows'][2]['kind'], 'Other transaction')
+
     def test_duplicate_and_ambiguous_manual_candidates_are_kept_for_review(self):
         transfers = [SimpleNamespace(id=index, transfer_date=date(2026, 1, 5), amount_cents=1000,
                                      source_id='checking', destination_id='vault') for index in (1, 2)]

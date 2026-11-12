@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Review completion: nearby-date transfer warnings now cover re-exports from the same account as well as opposite-side exports. A changed posting date requires review or explicit confirmation of a separate real movement before another balance effect.
+
+- Recognize roundup transfers from the bank's `ROUNDUP` Type even when Description is generic. Display bank Type alongside descriptions during export-balance confirmation. Positive roundup amounts still require review; routing remains effective-dated and explicit.
+
+- Added confirmed export balance initialization/reconciliation with visible differences, latest-Posted evidence selection, ambiguous-order review, snapshot history, stale/replay guards, and protected-decrease acknowledgment. Covered file-account movements do not replay; vault/CD transfer legs retain separate starting-date coverage. No existing financial data is reset or inferred during migration.
+
+- Added persistent CSV reviews, confirmed Posted balance effects, per-account historical/same-date decisions, explicit transfer/duplicate matching, protected-outflow acknowledgment, effective-dated roundup destinations, and pending-review visibility. Saving alone changes no balances. Uncertain and conflicting rows remain pending; cross-date transfer reconciliation remains unfinished. Added atomicity, replay, overlap, correction, migration preservation, and recovery tests. Legacy Sheets importing is unchanged.
+
 - Added read-only CSV movement preview with filename-based source identification and explicit fallback selection, exact signed cents, reported balances, type/status review, transfer/vault/Roundup candidates, and exact manual-transfer suggestions. Pending/missing/unrecognized statuses are excluded; malformed values, sign conflicts, duplicate-looking rows, and uncertain identities remain visible. No upload persistence, schema change, local balance write, or Sheets write; existing importer behavior is preserved.
 
 - Added confirmed From/To/Amount/Date transfers with paired absolute balance snapshots and preserved history. Protected sources require an explicit override without changing their policy. Rejects stale starting balances, ordinary replay, unknown/insufficient funds, invalid dates, same-account moves, and overflow. Later snapshots do not replay transfer history. Added atomic-failure, correction, migration, and backup recovery tests. No bank action or bill commitment is initiated.

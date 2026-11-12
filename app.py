@@ -17,6 +17,7 @@ from datetime import datetime
 from income_routes import income
 from bill_routes import bills
 from account_routes import accounts
+from import_routes import imports
 
 
 SPREADSHEET_NAME = os.environ.get(
@@ -35,6 +36,7 @@ app.secret_key = secrets.token_hex(32)
 app.register_blueprint(income)
 app.register_blueprint(bills)
 app.register_blueprint(accounts)
+app.register_blueprint(imports)
 
 @app.route("/")
 def home():

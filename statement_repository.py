@@ -1,0 +1,123 @@
+"""Explicit reconciliation of a file account to its reported posted balance."""
+from datetime import date
+
+from sqlalchemy import select
+
+from account_models import PaymentAccount
+from account_repository import latest_balances, record_balance
+from import_models import ImportBatch, ImportRow, StatementBalance
+from import_repository import evidence, lock_reviews, review_row
+
+
+def balance_proposal(db, batch_id):
+    batch = db.get(ImportBatch, batch_id)
+    if batch is None:
+        raise ValueError('Saved import not found.')
+    account = db.get(PaymentAccount, batch.account_id)
+    rows = list(db.scalars(select(ImportRow).where(ImportRow.batch_id == batch_id).order_by(ImportRow.row_number)))
+    posted = [(row, evidence(row)) for row in rows if row.bank_posted]
+    reason = None
+    candidates, suggested = [], None
+    if not posted or any(item['date'] is None for _, item in posted):
+        reason = 'The latest Posted date cannot be established. A complete dated export is needed.'
+    else:
+        newest = max(item['date'] for _, item in posted)
+        latest = [(row, item) for row, item in posted if item['date'] == newest]
+        # Never silently fall back to an older valid balance when the latest is invalid.
+        if newest > date.today() or any(item['reported_balance'] is None or item['reported_balance'] < 0
+                or item['amount'] is None or item['type_conflict']
+                or any('Column count' in issue for issue in item['issues']) for _, item in latest):
+            reason = 'The latest Posted rows contain an invalid date, amount, or balance. Correct the export first.'
+        else:
+            candidates = latest
+            if len(latest) == 1:
+                suggested = latest[0][0].id
+            else:
+                # Establish order from running balances; file position alone is not proof.
+                ends = set()
+                for ordered in (latest, list(reversed(latest))):
+                    if all(right['reported_balance'] - right['amount'] == left['reported_balance']
+                           for (_, left), (_, right) in zip(ordered, ordered[1:])):
+                        ends.add(ordered[-1][0].id)
+                if len(ends) == 1:
+                    suggested = ends.pop()
+                elif len({item['reported_balance'] for _, item in latest}) == 1:
+                    suggested = latest[0][0].id
+                else:
+                    reason = 'Several balances share the latest date and their order is unclear. Choose the closing Posted balance after checking your export.'
+    current = latest_balances(db).get(account.id)
+    saved = db.scalar(select(StatementBalance).where(StatementBalance.batch_id == batch_id))
+    return dict(batch=batch, account=account, candidates=candidates, suggested=suggested,
+                reason=reason, current=current, saved=saved)
+
+
+def confirm_statement_balance(db, batch_id, row_id, expected_version, *, confirmed=False,
+                              latest_confirmed=False, protected_ack=False):
+    if not confirmed or not latest_confirmed:
+        raise ValueError('Confirm the latest Posted balance and that all Posted rows in this export are included in it.')
+    lock_reviews(db)
+    proposal = balance_proposal(db, batch_id)
+    if proposal['saved']:
+        raise ValueError('This export already has a confirmed balance. It cannot be applied again.')
+    account, before = proposal['account'], proposal['current']
+    if account.kind != 'account':
+        raise ValueError('Statement balances are for the exported account. Enter vault starting balances manually.')
+    if expected_version != (before.id if before else None):
+        raise ValueError('The recorded balance changed. Review the refreshed difference and confirm again.')
+    selected = next(((row, item) for row, item in proposal['candidates'] if row.id == row_id), None)
+    if selected is None:
+        raise ValueError('Choose a valid reported balance from the latest Posted date.')
+    row, item = selected
+    if before and before.balance_date > item['date']:
+        raise ValueError('A newer balance is already recorded. This older export cannot replace it.')
+    if before and item['reported_balance'] < before.amount_cents and account.funding_policy == 'protected' and not protected_ack:
+        raise ValueError('Acknowledge the decrease in protected funds before confirming.')
+    after = record_balance(db, account, item['reported_balance'], item['date'], 'Confirmed CSV posted balance')
+    saved = StatementBalance(batch_id=batch_id, row_id=row.id,
+                             before_balance_id=before.id if before else None, after_balance_id=after.id,
+                             protected_override=bool(before and item['reported_balance'] < before.amount_cents
+                                                     and account.funding_policy == 'protected'),
+                             protected_purpose=account.purpose if account.funding_policy == 'protected' else None)
+    db.add(saved)
+    db.flush()
+    return saved
+
+
+def covered_by_statement(db, account_id, anchor_id, row, view, *, distinct=False):
+    """Exact evidence covers same-day rows; a date alone never proves coverage."""
+    baseline = db.scalar(select(StatementBalance).where(StatementBalance.after_balance_id == anchor_id))
+    if baseline is None:
+        return False
+    if baseline.batch_id == row.batch_id:
+        return True
+    if distinct:
+        return False
+    rows = list(db.scalars(select(ImportRow).where(ImportRow.batch_id == baseline.batch_id, ImportRow.bank_posted.is_(True))))
+    if any(other.fingerprint == row.fingerprint for other in rows):
+        return True
+    if not view['transfer'] or not view['source'] or not view['destination']:
+        return False
+    matches = []
+    for other in rows:
+        item = evidence(other)
+        if item['date'] != view['item']['date'] or item['amount'] is None or abs(item['amount']) != abs(view['item']['amount']):
+            continue
+        other_view = review_row(db, other)
+        if (other_view['transfer'] and other_view['source'] and other_view['destination']
+                and other_view['source'].id == view['source'].id
+                and other_view['destination'].id == view['destination'].id):
+            matches.append(other)
+    # Repeating same-day transfers cannot establish which occurrence is included.
+    if len(matches) != 1:
+        return False
+    current_rows = db.scalars(select(ImportRow).where(ImportRow.batch_id == row.batch_id, ImportRow.bank_posted.is_(True)))
+    count = 0
+    for candidate in current_rows:
+        item = evidence(candidate)
+        if item['date'] == view['item']['date'] and item['amount'] == view['item']['amount']:
+            candidate_view = review_row(db, candidate)
+            if (candidate_view['transfer'] and candidate_view['source'] and candidate_view['destination']
+                    and candidate_view['source'].id == view['source'].id
+                    and candidate_view['destination'].id == view['destination'].id):
+                count += 1
+    return count == 1

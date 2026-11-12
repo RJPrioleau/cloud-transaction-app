@@ -6,7 +6,7 @@ import secrets
 from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
 from sqlalchemy.exc import SQLAlchemyError
 from account_models import PaymentAccount, AccountFundingChange, AccountTransfer
-from sqlalchemy import select, or_
+from sqlalchemy import select, or_, func
 from sqlalchemy.orm import Session
 from account_repository import (create_account, rename_account, list_accounts, update_account,
                                 record_balance, balance_history, latest_balances,
@@ -15,6 +15,7 @@ from database import create_database_engine, session_scope
 from income_repository import parse_net_cents, net_amount_text
 from transfer_repository import record_transfer
 from movement_review import MAX_BYTES, read_movement_csv, identify_file_account, build_movement_preview
+from import_models import ImportRow
 
 accounts = Blueprint("accounts", __name__)
 
@@ -144,6 +145,8 @@ def index(account_id=None):
                 else:
                     records = list_accounts(db)
                     balances = latest_balances(db)
+                    pending_import_rows = db.scalar(select(func.count()).select_from(ImportRow).where(
+                        ImportRow.state=='pending',ImportRow.bank_posted.is_(True)))
             if request.method == "POST":
                 session.pop("account_form_token", None)
                 return redirect(url_for("accounts.index"), code=303)
@@ -152,9 +155,12 @@ def index(account_id=None):
             with session_scope(engine) as db:
                 records = list_accounts(db)
                 balances = latest_balances(db)
+                pending_import_rows = db.scalar(select(func.count()).select_from(ImportRow).where(
+                    ImportRow.state=='pending',ImportRow.bank_posted.is_(True)))
         return render_template("accounts.html", accounts=records, token=token, error=error,
                                values=request.form, renaming=account_id, balances=balances,
                                overview=funding_overview(records, balances),
+                               pending_import_rows=pending_import_rows,
                                today=date.today().isoformat(), net_amount_text=net_amount_text), status
     except SQLAlchemyError:
         current_app.logger.exception("Payment accounts unavailable")

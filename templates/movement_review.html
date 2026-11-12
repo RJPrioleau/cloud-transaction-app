@@ -5,6 +5,7 @@
 </head><body>
 <nav><a href="{{ url_for('accounts.index') }}">Accounts and vaults</a> | <a href="{{ url_for('home') }}">Sheets upload</a></nav>
 <h1>CSV movement preview</h1>
+<p><a href="/imports/saved">Save a CSV for resumable review and confirmed balance updates</a></p>
 <p>Review the original signed bank movements before the next import step. Previewing changes no account balances, transfer records, or Google Sheets data. This review is not saved; select the file again to run another preview.</p>
 <form method="post" enctype="multipart/form-data">
 <input type="hidden" name="token" value="{{ token }}">
@@ -17,7 +18,7 @@
 <h2>{{ filename }} — {{ preview.file_account.name }}</h2>
 <p>{{ preview.account_basis }}. {{ preview.rows | length }} CSV row(s), {{ preview.posted }} Posted, {{ preview.excluded }} excluded by status, {{ preview.flagged }} with review notes.</p>
 <p>Only explicit Posted status is considered for future confirmation. Pending, missing, and unrecognized statuses are excluded. Reported balances are values from individual CSV rows, not updates to your recorded account balances.</p>
-<p>Manual transfer matches are suggestions based on the same date, amount, and known From/To accounts. They are not confirmed links. No rows are removed as duplicates. Roundups are identified, but destination routing still needs the planned effective-dated setting.</p>
+<p>Manual transfer matches are suggestions based on the same date, amount, and known From/To accounts. They are not confirmed links. No rows are removed as duplicates. Roundup destinations are resolved in saved import reviews using effective-dated routing.</p>
 {% for posted,heading in [(true,'Posted movements — preview only'),(false,'Excluded status — Pending, missing, or unrecognized')] %}
 <h2>{{ heading }}</h2><div class="table-wrap"><table>
 <thead><tr><th>CSV row / date</th><th>Description</th><th>Type / status</th><th>Signed amount</th><th>Reported balance</th><th>Recognition / direction</th><th>Manual matches / review notes</th></tr></thead><tbody>

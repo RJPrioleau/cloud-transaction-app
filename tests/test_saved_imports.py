@@ -1,0 +1,469 @@
+from datetime import date
+import io
+import unittest
+from unittest.mock import patch
+
+from alembic import command
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
+
+import tests.test_account_balances as balance_tests
+from tests.test_movement_review import csv_bytes
+from account_models import PaymentAccount, AccountBalance
+from account_repository import create_account, rename_account, record_balance, change_funding_policy, latest_balances
+from database import session_scope, backup_sqlite_database, create_database_engine
+from import_models import ImportBatch, ImportRow, ImportMovement, ImportEffect, RoundupRouting
+from import_repository import (save_import, apply_row, apply_selected, manual_anchors, review_row,
+                               evidence, add_roundup_routing)
+from import_routes import imports
+from transfer_repository import record_transfer
+
+
+def bank_row(description='Example merchant', amount='-10.00', day='2026-01-11', status='Posted', kind=None):
+    kind = kind or ('DEPOSIT' if not str(amount).startswith('-') else 'WITHDRAWAL')
+    return [day, description, kind, amount, '90.00', status]
+
+
+class SavedImportTests(unittest.TestCase):
+    def setUp(self):
+        balance_tests.AccountBalanceTests.setUp(self)
+        self.client.application.register_blueprint(imports)
+        with session_scope(self.engine) as db:
+            source=db.get(PaymentAccount,self.account.id)
+            rename_account(db,source,'SoFi Checking (2695)')
+            change_funding_policy(db,source,'available',confirmed=True)
+            self.savings=create_account(db,'SoFi Savings (3475)',purpose='Savings')
+            record_balance(db,source,10000,date(2026,1,10))
+            record_balance(db,self.savings,2000,date(2026,1,10))
+
+    def save(self, rows, account=None, suffix=''):
+        with session_scope(self.engine) as db:
+            source=db.get(PaymentAccount,(account or self.account).id)
+            batch,created=save_import(db,source,'SoFiChecking2695'+suffix+'.csv',csv_bytes(rows))
+            saved=list(db.scalars(select(ImportRow).where(ImportRow.batch_id==batch.id).order_by(ImportRow.row_number)))
+            return batch,saved
+
+    def apply(self,row,**changes):
+        with session_scope(self.engine) as db:
+            fields=dict(confirmed=True,expected_versions={key:value.id for key,value in latest_balances(db).items()})
+            fields.update(changes)
+            return apply_row(db,row.id,**fields)
+
+    def amounts(self):
+        with session_scope(self.engine) as db:
+            return {key:value.amount_cents for key,value in latest_balances(db).items()}
+
+    def token(self,path):
+        response=self.client.get(path)
+        self.assertEqual(response.status_code,200)
+        with self.client.session_transaction() as cookie:
+            return cookie['saved_import_token']
+
+    def test_saving_only_stages_evidence_and_exact_file_reimport_resumes(self):
+        batch,rows=self.save([bank_row()])
+        repeated,repeated_rows=self.save([bank_row()],suffix='renamed')
+        self.assertEqual(batch.id,repeated.id)
+        self.assertEqual(rows[0].id,repeated_rows[0].id)
+        self.assertEqual(evidence(rows[0])['amount'],-1000)
+        self.assertEqual(self.amounts()[self.account.id],10000)
+        with session_scope(self.engine) as db:
+            self.assertEqual(len(list(db.scalars(select(ImportBatch)))),1)
+            self.assertEqual(list(db.scalars(select(ImportMovement))),[])
+
+    def test_source_account_identity_is_part_of_saved_file_identity(self):
+        first,_=self.save([bank_row()])
+        second,_=self.save([bank_row()],account=self.savings)
+        self.assertNotEqual(first.id,second.id)
+
+    def test_posted_purchases_income_and_fees_apply_but_pending_is_excluded(self):
+        batch,rows=self.save([bank_row('Purchase'),bank_row('Pay','20.00'),bank_row('Fee','-5.00'),bank_row('Pending','-2.00',status='Pending')])
+        with session_scope(self.engine) as db:
+            versions={key:value.id for key,value in latest_balances(db).items()}
+            results=apply_selected(db,batch.id,[r.id for r in rows],versions,confirmed=True)
+            self.assertEqual([state for id,state in results].count('applied'),3)
+        self.assertEqual(self.amounts()[self.account.id],10500)
+        with session_scope(self.engine) as db:
+            self.assertEqual(db.get(ImportRow,rows[-1].id).state,'pending')
+
+    def test_before_manual_balance_is_history_only_even_if_expense_exceeds_current_funds(self):
+        _,rows=self.save([bank_row(amount='-1000.00',day='2026-01-09')])
+        reviewed=self.apply(rows[0])
+        self.assertEqual(reviewed.state,'included')
+        self.assertEqual(self.amounts()[self.account.id],10000)
+        with session_scope(self.engine) as db:
+            effect=db.scalar(select(ImportEffect))
+            self.assertEqual(effect.outcome,'included')
+            self.assertIsNone(effect.after_balance_id)
+
+    def test_same_date_requires_each_explicit_choice(self):
+        _,rows=self.save([bank_row('First',day='2026-01-10'),bank_row('Second',day='2026-01-10')])
+        with self.assertRaises(ValueError):
+            self.apply(rows[0])
+        self.assertEqual(self.apply(rows[0],same_day={self.account.id:'included'}).state,'included')
+        self.assertEqual(self.apply(rows[1],same_day={self.account.id:'apply'}).state,'applied')
+        self.assertEqual(self.amounts()[self.account.id],9000)
+
+    def test_derived_import_snapshots_do_not_hide_older_unseen_movements(self):
+        _,later=self.save([bank_row('Later',day='2026-01-12')])
+        self.apply(later[0])
+        _,earlier=self.save([bank_row('Earlier','-5.00',day='2026-01-11')])
+        self.assertEqual(self.apply(earlier[0]).state,'applied')
+        self.assertEqual(self.amounts()[self.account.id],8500)
+        with session_scope(self.engine) as db:
+            self.assertEqual(manual_anchors(db)[self.account.id].balance_date,date(2026,1,10))
+            self.assertEqual(latest_balances(db)[self.account.id].balance_date,date(2026,1,12))
+
+    def test_manual_transfer_snapshots_do_not_extend_manual_balance_coverage(self):
+        with session_scope(self.engine) as db:
+            balances=latest_balances(db)
+            record_transfer(db,self.account.id,self.savings.id,1000,date(2026,1,12),'a'*64,
+                            balances[self.account.id].id,balances[self.savings.id].id,confirmed=True)
+        _,rows=self.save([bank_row('Earlier purchase','-5.00',day='2026-01-11')])
+        self.apply(rows[0])
+        self.assertEqual(self.amounts()[self.account.id],8500)
+
+    def test_later_manual_correction_is_authoritative_and_old_import_cannot_replay(self):
+        _,rows=self.save([bank_row()])
+        self.apply(rows[0])
+        with session_scope(self.engine) as db:
+            record_balance(db,self.account,7777,date(2026,1,12))
+        with self.assertRaises(ValueError):
+            self.apply(rows[0])
+        _,older=self.save([bank_row('Unseen old purchase','-7.00',day='2026-01-11')])
+        self.assertEqual(self.apply(older[0]).state,'included')
+        self.assertEqual(self.amounts()[self.account.id],7777)
+
+    def test_transfer_updates_both_sides_once_and_other_bank_side_matches(self):
+        _,outgoing=self.save([bank_row('To Savings - 3475')])
+        applied=self.apply(outgoing[0])
+        self.assertEqual((self.amounts()[self.account.id],self.amounts()[self.savings.id]),(9000,3000))
+        _,incoming=self.save([bank_row('From Checking - 2695','10.00')],account=self.savings)
+        with self.assertRaises(ValueError):
+            self.apply(incoming[0])
+        self.apply(incoming[0],action='movement',target_id=applied.movement_id)
+        self.assertEqual((self.amounts()[self.account.id],self.amounts()[self.savings.id]),(9000,3000))
+        with session_scope(self.engine) as db:
+            self.assertEqual(len(list(db.scalars(select(ImportEffect)))),2)
+
+    def test_each_transfer_side_respects_its_own_manual_snapshot_date(self):
+        with session_scope(self.engine) as db:
+            record_balance(db,self.account,9000,date(2026,1,12))
+        _,rows=self.save([bank_row('To Savings - 3475')])
+        self.apply(rows[0])
+        self.assertEqual((self.amounts()[self.account.id],self.amounts()[self.savings.id]),(9000,3000))
+        with session_scope(self.engine) as db:
+            outcomes={e.account_id:e.outcome for e in db.scalars(select(ImportEffect))}
+            self.assertEqual(outcomes,{self.account.id:'included',self.savings.id:'applied'})
+
+    def test_manual_match_from_both_exports_links_without_any_new_balance_write(self):
+        with session_scope(self.engine) as db:
+            balances=latest_balances(db)
+            manual=record_transfer(db,self.account.id,self.savings.id,1000,date(2026,1,11),'m'*64,
+                                  balances[self.account.id].id,balances[self.savings.id].id,confirmed=True)
+        _,outgoing=self.save([bank_row('To Savings - 3475')])
+        first=self.apply(outgoing[0],action='manual',target_id=manual.id)
+        _,incoming=self.save([bank_row('From Checking - 2695','10.00')],account=self.savings)
+        second=self.apply(incoming[0],action='manual',target_id=manual.id)
+        self.assertEqual(first.movement_id,second.movement_id)
+        with session_scope(self.engine) as db:
+            self.assertEqual(len(list(db.scalars(select(AccountBalance)))),4)
+            self.assertEqual(list(db.scalars(select(ImportEffect))),[])
+
+    def test_unclear_description_cannot_silently_replay_an_existing_transfer_leg(self):
+        _,first=self.save([bank_row('To Savings - 3475')])
+        applied=self.apply(first[0])
+        _,changed=self.save([bank_row('Bank description changed')])
+        with self.assertRaises(ValueError):
+            self.apply(changed[0])
+        self.apply(changed[0],action='movement',target_id=applied.movement_id)
+        self.assertEqual(self.amounts()[self.account.id],9000)
+
+    def test_overlapping_files_and_changed_descriptions_require_duplicate_decision(self):
+        _,first=self.save([bank_row('Merchant')])
+        self.apply(first[0])
+        _,overlap=self.save([bank_row('Merchant'),bank_row('Another','-1.00')])
+        with self.assertRaises(ValueError):
+            self.apply(overlap[0])
+        self.apply(overlap[0],action='duplicate',target_id=first[0].id)
+        _,changed=self.save([bank_row('Revised merchant text')])
+        with self.assertRaises(ValueError):
+            self.apply(changed[0])
+        self.apply(changed[0],action='duplicate',target_id=first[0].id)
+        self.assertEqual(self.amounts()[self.account.id],9000)
+
+    def test_identical_real_transactions_can_be_explicitly_confirmed_distinct(self):
+        _,rows=self.save([bank_row(),bank_row()])
+        with self.assertRaises(ValueError):
+            self.apply(rows[0])
+        self.apply(rows[0],distinct=True)
+        self.apply(rows[1],distinct=True)
+        self.assertEqual(self.amounts()[self.account.id],8000)
+
+    def test_counterparty_resolution_and_unknown_starting_balance(self):
+        _,rows=self.save([bank_row('To Unknown Account')])
+        with self.assertRaises(ValueError):
+            self.apply(rows[0])
+        self.apply(rows[0],counterparty_id=self.savings.id)
+        with session_scope(self.engine) as db:
+            unknown=create_account(db,'No balance')
+        _,other=self.save([bank_row('To No balance','-1.00')])
+        with self.assertRaises(ValueError):
+            self.apply(other[0],counterparty_id=unknown.id)
+
+    def test_roundup_rules_use_transaction_date_and_do_not_rewrite_reviewed_destinations(self):
+        with session_scope(self.engine) as db:
+            first=create_account(db,'First plan','vault','Savings')
+            second=create_account(db,'Second plan','vault','Savings')
+            record_balance(db,first,0,date(2026,1,1))
+            record_balance(db,second,0,date(2026,1,1))
+        _,rows=self.save([bank_row('Miscellaneous Debit','-0.50',kind='ROUNDUP')])
+        with self.assertRaises(ValueError):
+            self.apply(rows[0])
+        with session_scope(self.engine) as db:
+            add_roundup_routing(db,first.id,date(2026,1,1),confirmed=True)
+        applied=self.apply(rows[0])
+        with session_scope(self.engine) as db:
+            add_roundup_routing(db,second.id,date(2026,2,1),confirmed=True)
+        _,new=self.save([bank_row('Roundup Other','-0.25',day='2026-02-02')])
+        self.apply(new[0])
+        _,late_old=self.save([bank_row('Roundup Late old export','-0.10',day='2026-01-15')])
+        self.apply(late_old[0])
+        with session_scope(self.engine) as db:
+            self.assertEqual(db.get(ImportMovement,applied.movement_id).destination_id,first.id)
+        self.assertEqual((self.amounts()[first.id],self.amounts()[second.id]),(60,25))
+        with self.assertRaises(ValueError):
+            with session_scope(self.engine) as db:
+                add_roundup_routing(db,second.id,date(2026,1,1),confirmed=True)
+
+    def test_protected_outflow_requires_acknowledgment_but_preserves_policy(self):
+        with session_scope(self.engine) as db:
+            account=db.get(PaymentAccount,self.account.id)
+            account.purpose='Savings'
+            change_funding_policy(db,account,'protected',confirmed=True)
+        _,rows=self.save([bank_row()])
+        with self.assertRaises(ValueError):
+            self.apply(rows[0])
+        self.apply(rows[0],protected_ack=True)
+        with session_scope(self.engine) as db:
+            self.assertEqual(db.get(PaymentAccount,self.account.id).funding_policy,'protected')
+
+    def test_actual_posted_movements_can_update_unreviewed_accounts_without_enabling_funding(self):
+        _,rows=self.save([bank_row('Interest','1.00')],account=self.savings)
+        self.apply(rows[0])
+        self.assertEqual(self.amounts()[self.savings.id],2100)
+        with session_scope(self.engine) as db:
+            self.assertEqual(db.get(PaymentAccount,self.savings.id).funding_policy,'unreviewed')
+
+    def test_stale_versions_confirmation_and_balance_conflicts_leave_row_pending(self):
+        _,rows=self.save([bank_row(amount='-200.00')])
+        with self.assertRaises(ValueError):
+            self.apply(rows[0])
+        with self.assertRaises(ValueError):
+            self.apply(rows[0],confirmed=False)
+        with self.assertRaises(ValueError):
+            self.apply(rows[0],expected_versions={self.account.id:-1})
+        with session_scope(self.engine) as db:
+            self.assertEqual(db.get(ImportRow,rows[0].id).state,'pending')
+
+    def test_missing_unknown_pending_future_and_conflicting_rows_are_never_applied(self):
+        samples=[bank_row(status=status) for status in ('Pending','','Processing')]
+        samples += [bank_row(kind='DEPOSIT'),bank_row(day='bad'),bank_row(day='9999-01-01')]
+        _,rows=self.save(samples)
+        for row in rows:
+            with self.assertRaises(ValueError):
+                self.apply(row,distinct=True)
+        self.assertEqual(self.amounts()[self.account.id],10000)
+
+    def test_failure_between_transfer_legs_rolls_back_evidence_outcome_and_both_balances(self):
+        _,rows=self.save([bank_row('To Savings - 3475')])
+        calls=[]
+        def fail_second(*args,**kwargs):
+            calls.append(1)
+            if len(calls)==2:
+                raise RuntimeError('Synthetic destination write failure')
+            return record_balance(*args,**kwargs)
+        with patch('import_repository.record_balance',side_effect=fail_second):
+            with self.assertRaises(RuntimeError):
+                self.apply(rows[0])
+        with session_scope(self.engine) as db:
+            self.assertEqual(db.get(ImportRow,rows[0].id).state,'pending')
+            self.assertEqual(list(db.scalars(select(ImportMovement))),[])
+            self.assertEqual(list(db.scalars(select(ImportEffect))),[])
+            self.assertEqual(len(list(db.scalars(select(AccountBalance)))),2)
+
+    def test_partial_batch_keeps_same_day_or_unknown_rows_pending(self):
+        batch,rows=self.save([bank_row('Same day',day='2026-01-10'),bank_row('Clear','-1.00'),bank_row('To Unknown','-2.00')])
+        with session_scope(self.engine) as db:
+            results=apply_selected(db,batch.id,[r.id for r in rows],{k:v.id for k,v in latest_balances(db).items()},confirmed=True)
+            self.assertEqual([state for id,state in results].count('applied'),1)
+            self.assertEqual(db.get(ImportRow,rows[0].id).state,'pending')
+            self.assertEqual(db.get(ImportRow,rows[2].id).state,'pending')
+        self.assertEqual(self.amounts()[self.account.id],9900)
+
+    def test_batch_success_on_one_account_does_not_mask_stale_balance_on_another(self):
+        batch,rows=self.save([bank_row('Pay','3.00'),bank_row('From Savings - 3475','2.00')])
+        with session_scope(self.engine) as db:
+            old_versions={k:v.id for k,v in latest_balances(db).items()}
+            record_balance(db,self.savings,2500,date(2026,1,10))
+        with session_scope(self.engine) as db:
+            results=apply_selected(db,batch.id,[r.id for r in rows],old_versions,confirmed=True)
+            self.assertEqual([state for id,state in results].count('applied'),1)
+            self.assertEqual(db.get(ImportRow,rows[1].id).state,'pending')
+
+    def test_zero_movement_does_not_turn_the_manual_anchor_into_a_derived_snapshot(self):
+        _,rows=self.save([bank_row('Zero','0.00')])
+        self.apply(rows[0])
+        with session_scope(self.engine) as db:
+            self.assertEqual(manual_anchors(db)[self.account.id].balance_date,date(2026,1,10))
+            self.assertEqual(len(list(db.scalars(select(AccountBalance)))),2)
+
+    def test_database_constraints_prevent_half_reviewed_rows_and_duplicate_effects(self):
+        _,rows=self.save([bank_row()])
+        with self.assertRaises(IntegrityError):
+            with self.engine.begin() as conn:
+                conn.execute(text("UPDATE import_rows SET state='applied' WHERE id=:id"),{'id':rows[0].id})
+        self.apply(rows[0])
+        with self.assertRaises(IntegrityError):
+            with self.engine.begin() as conn:
+                conn.execute(text('INSERT INTO import_effects (movement_id,account_id,delta_cents,outcome,anchor_balance_id,before_balance_id,after_balance_id) SELECT movement_id,account_id,delta_cents,outcome,anchor_balance_id,before_balance_id,after_balance_id FROM import_effects'))
+
+    def test_populated_backup_restores_reviews_effects_and_guarded_downgrade(self):
+        batch,rows=self.save([bank_row()])
+        self.apply(rows[0])
+        backup=self.root/'saved-import-backup.sqlite3'
+        backup_sqlite_database(self.engine,backup)
+        restored=create_database_engine('sqlite:///'+str(backup))
+        try:
+            with session_scope(restored) as db:
+                self.assertEqual(db.get(ImportRow,rows[0].id).state,'applied')
+                self.assertEqual(latest_balances(db)[self.account.id].amount_cents,9000)
+                self.assertEqual(manual_anchors(db)[self.account.id].balance_date,date(2026,1,10))
+            with restored.connect() as conn:
+                self.assertEqual(conn.execute(text('PRAGMA foreign_key_check')).all(),[])
+                self.assertEqual(conn.scalar(text('PRAGMA integrity_check')),'ok')
+        finally:
+            restored.dispose()
+        with self.assertRaises(RuntimeError):
+            command.downgrade(self.config,'0011_account_transfers')
+
+    def test_saved_route_replay_resume_and_row_confirmation(self):
+        self.assertEqual(self.client.post('/imports/saved',data={}).status_code,400)
+        token=self.token('/imports/saved')
+        response=self.client.post('/imports/saved',data={'token':token,'confirm_save':'yes',
+            'file':(io.BytesIO(csv_bytes([bank_row()])),'SoFiChecking2695.csv')},content_type='multipart/form-data')
+        self.assertEqual(response.status_code,303)
+        batch_path=response.headers['Location']
+        self.assertIn(b'Example merchant',self.client.get(batch_path).data)
+        with session_scope(self.engine) as db:
+            saved=db.scalar(select(ImportRow))
+        path=f'/imports/saved/{saved.batch_id}/rows/{saved.id}'
+        token=self.token(path)
+        with session_scope(self.engine) as db:
+            fields={'balance_'+key:str(value.id) for key,value in latest_balances(db).items()}
+        fields.update(token=token,action='new',confirm_apply='yes')
+        self.assertEqual(self.client.post(path,data=fields).status_code,303)
+        self.assertEqual(self.client.post(path,data=fields).status_code,400)
+        self.assertIn(b'This outcome is saved',self.client.get(path).data)
+        self.assertEqual(self.amounts()[self.account.id],9000)
+
+    def test_batch_and_roundup_pages_render_and_validate_tokens(self):
+        batch,rows=self.save([bank_row()])
+        path='/imports/saved/'+batch.id
+        token=self.token(path)
+        with session_scope(self.engine) as db:
+            fields={'balance_'+key:str(value.id) for key,value in latest_balances(db).items()}
+        fields.update(token=token,row_ids=[str(rows[0].id)],confirm_apply='yes')
+        response=self.client.post(path,data=fields)
+        self.assertEqual(response.status_code,200)
+        self.assertIn(b'Selected-row results',response.data)
+        self.assertEqual(self.client.post(path,data=fields).status_code,400)
+        self.assertEqual(self.client.get('/imports/saved/missing').status_code,404)
+        self.assertEqual(self.client.get(path+'?page=bad').status_code,400)
+        self.assertEqual(self.client.get('/imports/roundups').status_code,200)
+        self.assertEqual(self.client.post('/imports/roundups',data={}).status_code,400)
+
+    def test_counterparty_refresh_is_read_only_and_all_evidence_is_escaped(self):
+        batch,rows=self.save([bank_row('To <Unknown>')])
+        path=f'/imports/saved/{batch.id}/rows/{rows[0].id}'
+        token=self.token(path)
+        response=self.client.post(path,data={'token':token,'action':'new','resolve':'yes',
+            'confirm_apply':'yes','counterparty_id':self.savings.id})
+        self.assertEqual(response.status_code,200)
+        self.assertIn(b'&lt;Unknown&gt;',response.data)
+        self.assertIn(b'SoFi Savings (3475)',response.data)
+        with session_scope(self.engine) as db:
+            self.assertEqual(list(db.scalars(select(ImportMovement))),[])
+
+    def test_external_recipient_is_explicitly_source_only_and_needs_acknowledgment(self):
+        _,rows=self.save([bank_row('To An External Recipient')])
+        with self.assertRaises(ValueError):
+            self.apply(rows[0])
+        with self.assertRaises(ValueError):
+            self.apply(rows[0],classification='transaction')
+        self.apply(rows[0],classification='transaction',external_confirm=True)
+        self.assertEqual((self.amounts()[self.account.id],self.amounts()[self.savings.id]),(9000,2000))
+
+    def test_pending_then_posted_reimport_applies_only_the_posted_evidence(self):
+        _,pending=self.save([bank_row(status='Pending')])
+        with self.assertRaises(ValueError):
+            self.apply(pending[0])
+        _,posted=self.save([bank_row(status='Posted')])
+        self.apply(posted[0])
+        self.assertEqual(self.amounts()[self.account.id],9000)
+        with session_scope(self.engine) as db:
+            self.assertEqual(db.get(ImportRow,pending[0].id).state,'pending')
+
+    def test_system_failure_in_partial_batch_rolls_back_prior_successes(self):
+        batch,rows=self.save([bank_row('Income','2.00'),bank_row('Expense','-1.00')])
+        calls=[]
+        def fail_second(*args,**kwargs):
+            calls.append(1)
+            if len(calls)==2:
+                raise RuntimeError('Synthetic batch failure')
+            return apply_row(*args,**kwargs)
+        with patch('import_repository.apply_row',side_effect=fail_second):
+            with self.assertRaises(RuntimeError):
+                with session_scope(self.engine) as db:
+                    apply_selected(db,batch.id,[r.id for r in rows],{k:v.id for k,v in latest_balances(db).items()},confirmed=True)
+        self.assertEqual(self.amounts()[self.account.id],10000)
+        with session_scope(self.engine) as db:
+            self.assertTrue(all(db.get(ImportRow,r.id).state=='pending' for r in rows))
+            self.assertEqual(list(db.scalars(select(ImportMovement))),[])
+
+    def test_other_bank_side_with_different_date_is_not_silently_applied_again(self):
+        _, first = self.save([bank_row('To Savings')])
+        self.apply(first[0])
+        before = self.amounts()
+        _, other = self.save([bank_row('From Checking', '10.00', day='2026-01-12')], account=self.savings)
+        with self.assertRaises(ValueError):
+            self.apply(other[0])
+        self.assertEqual(self.amounts(), before)
+        with session_scope(self.engine) as db:
+            view = review_row(db, db.get(ImportRow, other[0].id))
+            self.assertTrue(view['date_conflicts'])
+
+    def test_same_bank_side_with_changed_posting_date_requires_distinct_confirmation(self):
+        _, first = self.save([bank_row('To Savings')])
+        self.apply(first[0])
+        before = self.amounts()
+        _, repeated = self.save([bank_row('To Savings', day='2026-01-12')])
+        with self.assertRaisesRegex(ValueError, 'distinct movement'):
+            self.apply(repeated[0])
+        self.assertEqual(self.amounts(), before)
+        with session_scope(self.engine) as db:
+            self.assertEqual(db.get(ImportRow, repeated[0].id).state, 'pending')
+        self.apply(repeated[0], distinct=True)
+        after = self.amounts()
+        self.assertEqual(after[self.account.id], before[self.account.id] - 1000)
+        self.assertEqual(after[self.savings.id], before[self.savings.id] + 1000)
+
+    def test_new_schema_preserves_populated_legacy_records(self):
+        command.downgrade(self.config,'0011_account_transfers')
+        with self.engine.connect() as conn:
+            balances=conn.execute(text('SELECT * FROM account_balances ORDER BY id')).all()
+            accounts=conn.execute(text('SELECT * FROM payment_accounts ORDER BY id')).all()
+        command.upgrade(self.config,'head')
+        with self.engine.connect() as conn:
+            self.assertEqual(conn.execute(text('SELECT * FROM account_balances ORDER BY id')).all(),balances)
+            self.assertEqual(conn.execute(text('SELECT * FROM payment_accounts ORDER BY id')).all(),accounts)
+            self.assertEqual(conn.scalar(text('SELECT count(*) FROM import_batches')),0)

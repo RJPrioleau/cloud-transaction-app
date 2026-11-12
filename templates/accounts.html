@@ -6,19 +6,21 @@
 <body>
 <a href="{{ url_for('bills.index') }}">Back to bills and subscriptions</a>
 <h1>Accounts and Vaults</h1>
+<p><a href="/imports/saved">Saved CSV reviews / confirm balance updates</a></p>
 <p><a href="{{ url_for('accounts.movement_review') }}">Preview CSV movements and transfer matches</a></p>
 <p><a href="{{ url_for('accounts.transfers') }}">Record a completed transfer / view transfer history</a></p>
-<p>Record each account and vault separately. Do not include vault money again in another account's balance. These are manual balance records, not a bank connection.</p>
+<p>Record each account and vault separately. Do not include vault money again in another account's balance. Checking/savings exports can supply confirmed Posted balances through Saved CSV reviews. Enter vault/CD starting balances once with their dates; identified imported transfers then track their movements.</p>
 {% if unavailable %}<p role="alert">Account database unavailable. Back up your database and run <code>python -m alembic upgrade head</code>, or check the database connection.</p>
 {% else %}
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if pending_import_rows %}<p role="status">{{ pending_import_rows }} Posted CSV row(s) await review. Recorded balances include confirmed outcomes only. <a href="/imports/saved">Resume saved reviews</a>.</p>{% endif %}
 <h2>Funding overview</h2>
 {% if overview.dates %}
 <ul><li>Known recorded balances: ${{ net_amount_text(overview.recorded) }}</li>
 <li>Available for general bill funding: ${{ net_amount_text(overview.available) }}</li>
 <li>Protected for intended purposes: ${{ net_amount_text(overview.protected) }}</li>
 <li>Not reviewed for funding: ${{ net_amount_text(overview.unreviewed) }}</li></ul>
-<p>Balance dates: {{ overview.dates | min }} through {{ overview.dates | max }}. Each account or vault is counted once using its latest recorded balance. These totals are based on manual records, before bill commitments; they are not an available-to-spend calculation.</p>
+<p>Balance dates: {{ overview.dates | min }} through {{ overview.dates | max }}. Each account or vault is counted once using its latest recorded balance. These totals include manual records and confirmed import outcomes, before bill commitments; they are not an available-to-spend calculation.</p>
 {% else %}<p>No recorded balances yet.</p>{% endif %}
 {% if overview.unknown %}<p role="status">Incomplete balances: {{ overview.unknown }} account(s) or vault(s) have no recorded balance and are excluded from every total.</p>{% endif %}
 <p>Vaults stay protected for their purpose. Ordinary accounts count toward general bill funding only after you explicitly mark them available in Details. Use Protected for savings or a CD. Completed transfers can be recorded above; bill set-asides are not tracked yet.</p>

@@ -1,0 +1,9 @@
+{% extends 'import_base.html' %}{% block body %}
+<h1>Roundup destination history</h1><p>Choose the vault receiving roundups and when that destination started. Saved imports use each movement's date. Already-reviewed movements keep their recorded destination. Missing rules leave roundups pending; no destination is guessed.</p>
+<form method="post"><input type="hidden" name="token" value="{{ token }}">
+<label>Destination vault <select name="account_id" required><option value="">Choose a vault</option>{% for vault in vaults %}<option value="{{ vault.id }}" {% if values.get('account_id')==vault.id %}selected{% endif %}>{{ vault.name }}</option>{% endfor %}</select></label>
+<label>Effective from <input type="date" name="effective_date" value="{{ values.get('effective_date','') }}" required></label>
+<p>For the first rule, choose the date this routing actually began so older exports can resolve correctly. A later destination needs a new effective date. Existing same-date rules are preserved.</p>
+<label><input type="checkbox" name="confirm" value="yes" required> Confirm this destination and its effective date.</label><button type="submit">Add routing rule</button></form>
+<h2>Saved rules</h2><table><thead><tr><th>Effective from</th><th>Destination</th><th>Recorded at (UTC)</th></tr></thead><tbody>{% for rule in rules %}<tr><td>{{ rule.effective_date }}</td><td>{{ names[rule.account_id] }}</td><td>{{ rule.created_at }}</td></tr>{% else %}<tr><td colspan="3">No routing configured.</td></tr>{% endfor %}</tbody></table>
+{% endblock %}

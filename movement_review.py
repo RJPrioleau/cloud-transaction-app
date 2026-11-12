@@ -157,9 +157,9 @@ def build_movement_preview(rows, file_account, accounts, transfers):
             row['source'], row['destination'] = (file_account, endpoint) if to else (endpoint, file_account)
             if amount is not None and (amount >= 0 if to else amount <= 0):
                 row['issues'].append('Description direction conflicts with the signed amount.')
-        elif re.match(r'^Roundup\b', description, re.IGNORECASE):
+        elif re.match(r'^Roundup\b', description, re.IGNORECASE) or row['type'].strip().casefold() == 'roundup':
             row['kind'], row['source'] = 'Roundup transfer candidate', file_account
-            row['issues'].append('Roundup destination needs effective-dated configuration; no destination was guessed.')
+            row['issues'].append('Roundup destination is resolved during saved review using effective-dated routing; none was guessed here.')
             if amount is not None and amount >= 0:
                 row['issues'].append('Roundup sign needs review.')
         elif 'transfer' in row['type'].casefold():

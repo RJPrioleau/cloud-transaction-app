@@ -1,0 +1,260 @@
+"""Saved CSV review with explicit confirmation before balance effects."""
+from datetime import date
+from pathlib import Path
+import secrets
+
+from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
+from sqlalchemy import select, func
+from sqlalchemy.exc import SQLAlchemyError
+
+from account_models import PaymentAccount, AccountBalance
+from account_repository import list_accounts, latest_balances
+from database import create_database_engine, session_scope
+from import_models import ImportBatch, ImportRow, ImportMovement, ImportEffect, RoundupRouting
+from import_repository import (save_import, evidence, review_row, manual_anchors, apply_row,
+                               apply_selected, add_roundup_routing)
+from movement_review import MAX_BYTES, identify_file_account
+from income_repository import net_amount_text
+from statement_repository import balance_proposal, confirm_statement_balance
+
+imports = Blueprint('imports', __name__, url_prefix='/imports')
+
+
+def money(value):
+    if value is None:
+        return 'Invalid / missing'
+    return ('-' if value < 0 else '') + '$' + net_amount_text(abs(value))
+
+
+def form_token():
+    return session.setdefault('saved_import_token', secrets.token_urlsafe(32))
+
+
+def valid_token(token):
+    return secrets.compare_digest(token, request.form.get('token', ''))
+
+
+def versions():
+    try:
+        return {key.removeprefix('balance_'):int(value) for key,value in request.form.items()
+                if key.startswith('balance_') and value}
+    except ValueError:
+        raise ValueError('Reopen the review to refresh recorded balances.') from None
+
+
+def unavailable(error):
+    current_app.logger.error('Saved import database unavailable (%s)', type(error).__name__)
+    return 'Saved import database unavailable. Check the connection and migration status after backing up your data.', 503
+
+
+@imports.route('/saved', methods=['GET','POST'])
+def index():
+    token = form_token()
+    if request.method == 'POST' and not valid_token(token):
+        return 'Form expired. Reopen saved imports.', 400
+    engine = create_database_engine(current_app.config.get('DATABASE_URL'))
+    error, status = None, 200
+    try:
+        if request.method == 'POST':
+            try:
+                with session_scope(engine) as db:
+                    uploaded = request.files.get('file')
+                    if uploaded is None or not uploaded.filename or Path(uploaded.filename).suffix.casefold() != '.csv':
+                        raise ValueError('Choose a CSV export to save for review.')
+                    accounts = list_accounts(db)
+                    selected_id = request.form.get('file_account_id','')
+                    account = next((a for a in accounts if a.id == selected_id),None) if selected_id else identify_file_account(uploaded.filename,accounts)
+                    if account is None:
+                        raise ValueError("Select the file's saved account and choose the CSV again; filename identity is uncertain.")
+                    if request.form.get('confirm_save') != 'yes':
+                        raise ValueError('Confirm saving this statement evidence locally for later review.')
+                    batch, created = save_import(db,account,uploaded.filename,uploaded.stream.read(MAX_BYTES+1))
+                    batch_id = batch.id
+                session.pop('saved_import_token',None)
+                return redirect(url_for('imports.statement_balance',batch_id=batch_id),code=303)
+            except ValueError as invalid:
+                error,status = str(invalid),400
+        with session_scope(engine) as db:
+            accounts = list_accounts(db)
+            batches = list(db.scalars(select(ImportBatch).order_by(ImportBatch.created_at.desc()).limit(100)))
+            names = {a.id:a.name for a in accounts}
+        return render_template('imports.html',accounts=accounts,batches=batches,names=names,
+                               error=error,token=token,values=request.form),status
+    except SQLAlchemyError as error:
+        return unavailable(error)
+    finally:
+        engine.dispose()
+
+
+@imports.route('/saved/<batch_id>',methods=['GET','POST'])
+def batch(batch_id):
+    token = form_token()
+    if request.method == 'POST' and not valid_token(token):
+        return 'Form expired. Reopen this saved import.',400
+    try:
+        page = int(request.args.get('page','1'))
+        if page < 1:
+            raise ValueError
+    except ValueError:
+        return 'Choose a valid review page.',400
+    engine = create_database_engine(current_app.config.get('DATABASE_URL'))
+    error,status,results = None,200,[]
+    try:
+        if request.method == 'POST':
+            try:
+                with session_scope(engine) as db:
+                    if db.get(ImportBatch,batch_id) is None:
+                        abort(404)
+                    try:
+                        ids = [int(value) for value in request.form.getlist('row_ids')]
+                    except ValueError:
+                        raise ValueError('Select valid rows from this import.') from None
+                    results = apply_selected(db,batch_id,ids,versions(),
+                        confirmed=request.form.get('confirm_apply')=='yes', protected_ack=request.form.get('protected_ack')=='yes')
+                session.pop('saved_import_token',None)
+                token = form_token()
+            except ValueError as invalid:
+                error,status = str(invalid),400
+        with session_scope(engine) as db:
+            saved = db.get(ImportBatch,batch_id)
+            if saved is None:
+                abort(404)
+            accounts=list_accounts(db)
+            source=db.get(PaymentAccount,saved.account_id)
+            rows=list(db.scalars(select(ImportRow).where(ImportRow.batch_id==batch_id)
+                      .order_by(ImportRow.row_number).offset((page-1)*50).limit(50)))
+            entries=[dict(row=row,item=evidence(row)) for row in rows]
+            total=db.scalar(select(func.count()).select_from(ImportRow).where(ImportRow.batch_id==batch_id))
+            pending=db.scalar(select(func.count()).select_from(ImportRow).where(ImportRow.batch_id==batch_id,ImportRow.state=='pending'))
+            balances=latest_balances(db)
+        return render_template('import_batch.html',saved=saved,source=source,entries=entries,total=total,pending=pending,
+            page=page,balances=balances,accounts=accounts,token=token,error=error,results=results,money=money),status
+    except SQLAlchemyError as error:
+        return unavailable(error)
+    finally:
+        engine.dispose()
+
+
+@imports.route('/saved/<batch_id>/balance', methods=['GET', 'POST'])
+def statement_balance(batch_id):
+    token = form_token()
+    if request.method == 'POST' and not valid_token(token):
+        return 'Form expired. Reopen the export balance review.', 400
+    engine = create_database_engine(current_app.config.get('DATABASE_URL'))
+    error, status = None, 200
+    try:
+        with session_scope(engine) as db:
+            if db.get(ImportBatch, batch_id) is None:
+                abort(404)
+        if request.method == 'POST':
+            try:
+                try:
+                    selected = int(request.form.get('row_id', ''))
+                    previous = int(request.form['previous']) if request.form.get('previous') else None
+                except ValueError:
+                    raise ValueError('Choose a reported balance and refresh this review if needed.') from None
+                with session_scope(engine) as db:
+                    confirm_statement_balance(db, batch_id, selected, previous,
+                        confirmed=request.form.get('confirm') == 'yes',
+                        latest_confirmed=request.form.get('latest_confirmed') == 'yes',
+                        protected_ack=request.form.get('protected_ack') == 'yes')
+                session.pop('saved_import_token', None)
+                return redirect(url_for('imports.batch', batch_id=batch_id), code=303)
+            except ValueError as invalid:
+                error, status = str(invalid), 400
+        with session_scope(engine) as db:
+            proposal = balance_proposal(db, batch_id)
+        return render_template('statement_balance.html', proposal=proposal,
+                               token=token, error=error, money=money), status
+    except SQLAlchemyError as error:
+        return unavailable(error)
+    finally:
+        engine.dispose()
+
+
+@imports.route('/saved/<batch_id>/rows/<int:row_id>',methods=['GET','POST'])
+def row(batch_id,row_id):
+    token=form_token()
+    if request.method=='POST' and not valid_token(token):
+        return 'Form expired. Reopen this movement review.',400
+    engine=create_database_engine(current_app.config.get('DATABASE_URL'))
+    error,status=None,200
+    counterpart=request.form.get('counterparty_id') or None
+    try:
+        if request.method=='POST':
+            try:
+                with session_scope(engine) as db:
+                    saved_row=db.get(ImportRow,row_id)
+                    if saved_row is None or saved_row.batch_id!=batch_id:
+                        abort(404)
+                    action='resolve' if request.form.get('resolve')=='yes' else request.form.get('action','new')
+                    target=request.form.get({'manual':'manual_id','movement':'movement_id','duplicate':'duplicate_id'}.get(action,''))
+                    choices={key.removeprefix('same_day_'):value for key,value in request.form.items() if key.startswith('same_day_')}
+                    if action != 'resolve':
+                        apply_row(db,row_id,action=action,target_id=target,counterparty_id=counterpart,
+                            same_day=choices,expected_versions=versions(),distinct=request.form.get('distinct')=='yes',
+                            protected_ack=request.form.get('protected_ack')=='yes',confirmed=request.form.get('confirm_apply')=='yes',
+                            classification=request.form.get('classification','auto'),external_confirm=request.form.get('external_confirm')=='yes')
+                if action != 'resolve':
+                    session.pop('saved_import_token',None)
+                    return redirect(url_for('imports.row',batch_id=batch_id,row_id=row_id),code=303)
+            except ValueError as invalid:
+                error,status=str(invalid),400
+        with session_scope(engine) as db:
+            saved_row=db.get(ImportRow,row_id)
+            if saved_row is None or saved_row.batch_id!=batch_id:
+                abort(404)
+            try:
+                view=review_row(db,saved_row,counterpart,request.form.get('classification','auto'))
+            except ValueError as invalid:
+                error,status=str(invalid),400
+                view=review_row(db,saved_row)
+            balances,anchors=latest_balances(db),manual_anchors(db)
+            effects=list(db.scalars(select(ImportEffect).where(ImportEffect.movement_id==saved_row.movement_id))) if saved_row.movement_id else []
+            movement=db.get(ImportMovement,saved_row.movement_id) if saved_row.movement_id else None
+        values=request.form.to_dict()
+        values.pop('confirm_apply',None)
+        values.pop('protected_ack',None)
+        values.pop('distinct',None)
+        values.pop('external_confirm',None)
+        return render_template('import_row.html',view=view,balances=balances,anchors=anchors,effects=effects,
+            movement=movement,names={a.id:a.name for a in view['accounts']},
+            duplicate_labels={r.id:evidence(r)['description'] for r in view['duplicates']},
+            token=token,values=values,error=error,money=money),status
+    except SQLAlchemyError as error:
+        return unavailable(error)
+    finally:
+        engine.dispose()
+
+
+@imports.route('/roundups',methods=['GET','POST'])
+def roundups():
+    token=form_token()
+    if request.method=='POST' and not valid_token(token):
+        return 'Form expired. Reopen roundup routing.',400
+    engine=create_database_engine(current_app.config.get('DATABASE_URL'))
+    error,status=None,200
+    try:
+        if request.method=='POST':
+            try:
+                try:
+                    effective=date.fromisoformat(request.form.get('effective_date',''))
+                except ValueError:
+                    raise ValueError('Choose a valid effective date.') from None
+                with session_scope(engine) as db:
+                    add_roundup_routing(db,request.form.get('account_id'),effective,
+                                       confirmed=request.form.get('confirm')=='yes')
+                session.pop('saved_import_token',None)
+                return redirect(url_for('imports.roundups'),code=303)
+            except ValueError as invalid:
+                error,status=str(invalid),400
+        with session_scope(engine) as db:
+            accounts=list_accounts(db)
+            rules=list(db.scalars(select(RoundupRouting).order_by(RoundupRouting.effective_date.desc())))
+            names={a.id:a.name for a in accounts}
+        return render_template('roundup_routing.html',vaults=[a for a in accounts if a.kind=='vault'],
+            rules=rules,names=names,error=error,token=token,values=request.form),status
+    except SQLAlchemyError as error:
+        return unavailable(error)
+    finally:
+        engine.dispose()

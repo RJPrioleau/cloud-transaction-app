@@ -1,0 +1,22 @@
+{% extends 'import_base.html' %}{% block body %}
+<h1>Confirm the export's Posted balance</h1>
+<p>{{ proposal.batch.filename }} — {{ proposal.account.name }}</p>
+<p>The export can establish or update this account's recorded balance. This is an absolute balance, not an additional deposit or withdrawal. Transfers to vaults/CDs are reviewed afterward and use their separate starting balances.</p>
+{% if proposal.saved %}
+<p>This export's balance was already confirmed. It cannot replace your balance again.</p>
+{% else %}
+<p>Currently recorded: {% if proposal.current %}{{ money(proposal.current.amount_cents) }} as of {{ proposal.current.balance_date }}{% else %}Unknown — no starting balance needed for this exported account{% endif %}.</p>
+{% if proposal.reason %}<p class="notice">{{ proposal.reason }}</p>{% endif %}
+{% if proposal.candidates and proposal.account.kind=='account' %}
+<form method="post"><input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="previous" value="{{ proposal.current.id if proposal.current else '' }}">
+<table><thead><tr><th>Use</th><th>Posted date / CSV row</th><th>Description / bank type</th><th>Reported balance</th><th>Difference from recorded balance</th></tr></thead><tbody>
+{% for row,item in proposal.candidates %}<tr><td><input type="radio" name="row_id" value="{{ row.id }}" required {% if row.id==proposal.suggested %}checked{% endif %} aria-label="Use balance from CSV row {{ row.row_number }}"></td><td>{{ item.date }} / {{ row.row_number }}</td><td>{{ item.description }}<br>{{ item.type }}</td><td>{{ money(item.reported_balance) }}</td><td>{{ money(item.reported_balance-proposal.current.amount_cents) if proposal.current else 'Initial balance' }}</td></tr>{% endfor %}
+</tbody></table>
+<label><input type="checkbox" name="latest_confirmed" value="yes" required> This is the account's closing Posted balance in this export. It includes all Posted transactions shown, including those on its latest date, and excludes pending transactions.</label>
+<p>Those included transactions will not be added/subtracted again from this account. Other accounts/vaults retain their own starting dates and balance history. An older export cannot replace a newer recorded balance.</p>
+{% if proposal.account.funding_policy=='protected' %}<label><input type="checkbox" name="protected_ack" value="yes"> I acknowledge any decrease in protected funds. Keep the protection policy.</label>{% endif %}
+<label><input type="checkbox" name="confirm" value="yes" required> Confirm the reported balance and difference shown above, preserving existing history.</label>
+<button type="submit">Confirm balance and continue to movements</button></form>
+{% endif %}{% endif %}
+<p><a href="{{ url_for('imports.batch',batch_id=proposal.batch.id) }}">Review movements / continue without replacing the balance</a></p>
+{% endblock %}
