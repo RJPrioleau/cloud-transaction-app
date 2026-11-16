@@ -17,6 +17,8 @@ Current priority:
 
 ## Current Features
 
+- Debt inventory at `/debts`: separate liability records, optional financial terms, per-card new-purchase assumptions, and confirmed dated outstanding balances with correction history. Unknown is distinct from zero. This does not calculate payoff dates, record payments, or modify asset balances/Sheets. Enter balances as full amounts owed, not payment amounts; provide their as-of date and source/correction reason.
+
 - Saved CSV reviews at `/imports/saved`: resume unfinished reviews, confirm Posted balance movements, and match existing transfers without applying them twice. Saving alone changes no balances; unresolved rows remain pending.
 - Effective-dated roundup vault destinations at `/imports/roundups`; local account balances and saved financial evidence remain private and do not synchronize through Git.
 - Saved exports offer their latest Posted account balance for confirmation, displaying the difference first. Checking/savings need no manual opening balance; vaults/CDs need separate starting balances and dates. Covered transactions are not applied twice, and identified transfers can update their other account/vault leg.

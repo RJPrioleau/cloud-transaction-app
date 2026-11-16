@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added separate debt inventory and dated liability balance history (`0014_debt_inventory`). Supports optional terms, precise APRs, per-card purchase assumptions, unknown balances, source/reason and same-date correction links, stale/replay guards, atomic opening balances, and guarded populated downgrade. No payoff, payment, asset-balance, forecast, or Sheets behavior is changed.
+
 - Review completion: nearby-date transfer warnings now cover re-exports from the same account as well as opposite-side exports. A changed posting date requires review or explicit confirmation of a separate real movement before another balance effect.
 
 - Recognize roundup transfers from the bank's `ROUNDUP` Type even when Description is generic. Display bank Type alongside descriptions during export-balance confirmation. Positive roundup amounts still require review; routing remains effective-dated and explicit.

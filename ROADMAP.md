@@ -1,5 +1,10 @@
 # Roadmap
 
+## Debt And Expense Phase — Approved Slice 1
+
+- [x] Debt inventory and dated balance history: separate liabilities, optional terms, explicit status, per-card purchase assumptions, confirmed absolute balances, and preserved corrections. See `docs/PRODUCT.md`. Visual acceptance pending.
+- [ ] Separately approve the first supported single-debt interest calculation after reviewing contractual inputs. No payoff, strategy comparison, allocation, expense recommendation, or Sheets redesign is part of Slice 1.
+
 This roadmap records approved project direction and implementation milestones. The importer/refactor baseline is verified through `22d38f3` with 45 tests. Monthly/yearly subscription recurrence, externally labeled coverage, and subscription controls are implemented, verified, and accepted by the user, as specified in `docs/PRODUCT.md`. Obligation editing/account support is also implemented. Older phase entries below retain context; they are not an accurate summary of completed refactoring.
 
 - [x] Implement approved monthly/yearly subscriptions within the selected forecast horizon, separate charge history, future-only amount changes, inactive/covered suppression, and visible externally covered subscriptions. Existing entries opt in explicitly. User visual acceptance recorded on 2026-10-29; see `docs/PRODUCT.md` for the durable contract.

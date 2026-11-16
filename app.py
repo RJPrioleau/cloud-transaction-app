@@ -18,6 +18,7 @@ from income_routes import income
 from bill_routes import bills
 from account_routes import accounts
 from import_routes import imports
+from debt_routes import debts
 
 
 SPREADSHEET_NAME = os.environ.get(
@@ -37,6 +38,7 @@ app.register_blueprint(income)
 app.register_blueprint(bills)
 app.register_blueprint(accounts)
 app.register_blueprint(imports)
+app.register_blueprint(debts)
 
 @app.route("/")
 def home():

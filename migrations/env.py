@@ -5,6 +5,7 @@ import income_models  # Register the mapped tables with Base.metadata.
 import bill_models
 import account_models
 import import_models
+import debt_models
 
 
 config = context.config

@@ -1,0 +1,44 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Debt inventory</title><style>body{font-family:Arial,sans-serif;max-width:1100px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,select,textarea,button{padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.6rem;border-bottom:1px solid #ccc}.table-wrap{overflow-x:auto}[role=alert]{color:#a00}dt{font-weight:bold;margin-top:.75rem}dd{white-space:pre-wrap}</style></head><body>
+<nav><a href="{{ url_for('home') }}">Home</a> | <a href="{{ url_for('debts.inventory') }}">Debt inventory</a></nav>
+<h1>{{ debt.name if debt else 'Debt inventory' }}</h1>
+<p>Debt balances are amounts owed, separate from money held in accounts or vaults. Saving a debt balance does not record a payment, change a bill, or update Google Sheets. No payoff projections are calculated here.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if debt %}
+{% set current=balances.get(debt.id) %}
+<p><strong>Latest recorded outstanding balance: {% if current %}${{ money(current.amount_cents) }} as of {{ current.balance_date }}{% else %}Unknown{% endif %}</strong></p>
+<dl><dt>Debt type / status</dt><dd>{{ kinds[debt.debt_type] }} / {{ debt.status.replace('_',' ') | capitalize }}</dd>
+<dt>APR</dt><dd>{{ apr_text(debt.apr_units) }}</dd>
+<dt>Minimum monthly payment</dt><dd>{{ '$'+money(debt.minimum_payment_cents) if debt.minimum_payment_cents is not none else 'Unknown' }}</dd>
+<dt>Next payment due date</dt><dd>{{ debt.next_due_date or 'Unknown' }}</dd>
+<dt>Original loan amount</dt><dd>{{ '$'+money(debt.original_amount_cents) if debt.original_amount_cents is not none else 'Unknown' }}</dd>
+<dt>Remaining term (months)</dt><dd>{{ debt.remaining_term_months if debt.remaining_term_months is not none else 'Unknown' }}</dd>
+<dt>Promotional APR / expiration</dt><dd>{{ apr_text(debt.promotional_apr_units) }} / {{ debt.promotional_expiration or 'Unknown' }}</dd>
+<dt>Interest calculation method (as reported)</dt><dd>{{ debt.interest_method or 'Unknown' }}</dd>
+<dt>Prepayment restrictions / penalties</dt><dd>{{ debt.prepayment_notes or 'Unknown — no assumption of unrestricted prepayment' }}</dd>
+{% if debt.debt_type=='credit_card' %}<dt>New purchases expected (future projection assumption)</dt><dd>{{ 'Unknown' if debt.new_purchases_expected is none else 'Yes' if debt.new_purchases_expected else 'No' }}</dd>{% endif %}</dl>
+<h2>Record a balance / correction</h2>
+<p>Enter the full outstanding balance, not a payment amount or adjustment. The newest as-of date wins; a later entry on the same date corrects that date. Earlier records remain visible. Backdated entries do not replace a newer-date balance. Status is not inferred from a zero balance.</p>
+{% else %}
+<div class="table-wrap"><table><thead><tr><th>Debt</th><th>Type / status</th><th>Outstanding balance</th><th>APR</th><th>Next due</th></tr></thead><tbody>
+{% for item in debts %}{% set balance=balances.get(item.id) %}<tr><td><a href="{{ url_for('debts.inventory',debt_id=item.id) }}">{{ item.name }}</a></td><td>{{ kinds[item.debt_type] }} / {{ item.status.replace('_',' ') }}</td><td>{% if balance %}${{ money(balance.amount_cents) }} as of {{ balance.balance_date }}{% else %}Unknown{% endif %}</td><td>{{ apr_text(item.apr_units) }}</td><td>{{ item.next_due_date or 'Unknown' }}</td></tr>{% else %}<tr><td colspan="5">No debts recorded yet.</td></tr>{% endfor %}</tbody></table></div>
+<h2>Add a debt</h2><p>Leave unavailable financial details blank. Blank means unknown; zero is an explicit known value. APR fields are percentages, not decimal fractions.</p>
+{% endif %}
+<form method="post"><input type="hidden" name="token" value="{{ token }}">
+{% if not debt %}
+<label>Account name <input name="name" maxlength="200" value="{{ values.get('name','') }}" required></label>
+<label>Debt type <select name="debt_type" required>{% for key,label in kinds.items() %}<option value="{{ key }}" {% if values.get('debt_type')==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<label>Status <select name="status"><option value="active">Active</option><option value="paid_off" {% if values.get('status')=='paid_off' %}selected{% endif %}>Paid off</option></select></label>
+{% for field,label in [('apr','APR (%)'),('minimum_payment','Minimum monthly payment ($)'),('original_amount','Original loan amount ($)'),('remaining_term_months','Remaining term (whole months)'),('promotional_apr','Promotional APR (%)')] %}<label>{{ label }} <input name="{{ field }}" value="{{ values.get(field,'') }}" inputmode="decimal"></label>{% endfor %}
+{% for field,label in [('next_due_date','Next payment due date'),('promotional_expiration','Promotional APR expiration')] %}<label>{{ label }} <input type="date" name="{{ field }}" value="{{ values.get(field,'') }}"></label>{% endfor %}
+<label>Interest calculation method (optional, from your agreement) <input name="interest_method" maxlength="200" value="{{ values.get('interest_method','') }}"></label>
+<label>Prepayment restrictions or penalties (optional) <textarea name="prepayment_notes" maxlength="2000">{{ values.get('prepayment_notes','') }}</textarea></label>
+<label>For credit cards: new purchases expected <select name="new_purchases_expected"><option value="no">No — current planning assumption</option><option value="yes" {% if values.get('new_purchases_expected')=='yes' %}selected{% endif %}>Yes</option><option value="unknown" {% if values.get('new_purchases_expected')=='unknown' %}selected{% endif %}>Unknown</option></select></label>
+{% else %}<input type="hidden" name="previous" value="{{ current.id if current else '' }}">{% endif %}
+<label>Outstanding balance ($) {{ '(required)' if debt else '(optional)' }} <input name="balance" inputmode="decimal" value="{{ values.get('balance','') }}" {% if debt %}required{% endif %}></label>
+<label>Balance as-of date <input type="date" name="balance_date" max="{{ today }}" value="{{ values.get('balance_date',today) }}" {% if debt %}required{% endif %}></label>
+<label>Balance source / correction reason (required when recording a balance) <textarea name="note" maxlength="500" {% if debt %}required{% endif %}>{{ values.get('note','') }}</textarea></label>
+<label><input type="checkbox" name="confirm" value="yes" required> Confirm saving these facts and preserving balance history. This does not record a payment.</label>
+<button type="submit">{{ 'Save balance entry' if debt else 'Create debt account' }}</button></form>
+{% if debt %}<h2>Balance history</h2><div class="table-wrap"><table><thead><tr><th>Entry</th><th>As of</th><th>Outstanding</th><th>Source / reason</th><th>Audit</th></tr></thead><tbody>{% for row in history %}<tr><td>#{{ row.id }}</td><td>{{ row.balance_date }}</td><td>${{ money(row.amount_cents) }}</td><td>{{ row.note }}</td><td>Recorded {{ row.created_at }} UTC{% if row.supersedes_id %}; corrects entry #{{ row.supersedes_id }}{% endif %}</td></tr>{% else %}<tr><td colspan="5">No balance recorded. Outstanding balance is unknown.</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+</body></html>
