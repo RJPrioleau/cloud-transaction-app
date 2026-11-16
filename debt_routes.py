@@ -9,10 +9,48 @@ from sqlalchemy.exc import SQLAlchemyError
 from database import create_database_engine, session_scope
 from debt_models import DebtAccount
 from debt_repository import (DEBT_TYPES, apr_text, create_debt, debt_history,
-    latest_debt_balances, optional_date, record_debt_balance)
+    latest_debt_balances, optional_date, record_debt_balance, parse_apr)
+from debt_calculations import fixed_payment_projection
 from income_repository import parse_net_cents, net_amount_text
 
 debts = Blueprint('debts', __name__)
+
+
+@debts.route('/debts/projection', methods=['GET', 'POST'])
+@debts.route('/debts/<debt_id>/projection', methods=['GET', 'POST'])
+def projection(debt_id=None):
+    values = request.form.to_dict() if request.method == 'POST' else {}
+    debt, recorded = None, None
+    if debt_id:
+        engine = create_database_engine(current_app.config.get('DATABASE_URL'))
+        try:
+            with session_scope(engine) as db:
+                debt = db.get(DebtAccount, debt_id)
+                if debt is None:
+                    abort(404)
+                if debt.debt_type != 'credit_card':
+                    return 'This estimate currently supports credit-card scenarios only.', 400
+                recorded = latest_debt_balances(db).get(debt.id)
+            if request.method == 'GET':
+                values = dict(balance=net_amount_text(recorded.amount_cents) if recorded else '',
+                    apr=apr_text(debt.apr_units).removesuffix('%') if debt.apr_units is not None else '',
+                    payment=net_amount_text(debt.minimum_payment_cents))
+        except SQLAlchemyError as unavailable:
+            current_app.logger.error('Debt projection facts unavailable (%s)', type(unavailable).__name__)
+            return 'Debt facts unavailable. Check the connection and migration status.', 503
+        finally:
+            engine.dispose()
+    result, error, status = None, None, 200
+    if request.method == 'POST':
+        try:
+            if request.form.get('assumptions') != 'yes':
+                raise ValueError('Confirm the fixed-rate, no-new-purchases assumptions for this scenario.')
+            result = fixed_payment_projection(parse_net_cents(values.get('balance', '')),
+                parse_apr(values.get('apr', '')), parse_net_cents(values.get('payment', '')))
+        except ValueError as invalid:
+            error, status = str(invalid), 400
+    return render_template('debt_projection.html', debt=debt, recorded=recorded, values=values,
+        result=result, error=error, money=net_amount_text, apr_text=apr_text), status
 
 
 @debts.route('/debts', methods=['GET', 'POST'])

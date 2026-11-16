@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Credit-card payoff estimate</title><style>body{font-family:Arial,sans-serif;max-width:1100px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,button{padding:.5rem}table{width:100%;border-collapse:collapse}td,th{text-align:right;padding:.5rem;border-bottom:1px solid #ccc}.table-wrap{overflow-x:auto}[role=alert]{color:#a00}.notice{background:#fff3cd;padding:1rem}</style></head><body>
+<nav><a href="{{ url_for('debts.inventory') }}">Debt inventory</a>{% if debt %} | <a href="{{ url_for('debts.inventory',debt_id=debt.id) }}">{{ debt.name }} / history</a>{% endif %}</nav>
+<h1>Credit-card payoff estimate{% if debt %}: {{ debt.name }}{% endif %}</h1>
+<p class="notice">Approximation: interest is starting monthly balance × APR ÷ 12, rounded to the nearest cent (half up), then the payment is applied. Your issuer's daily accrual, posting dates, and rounding can differ. The monthly payment stays fixed; this is not the issuer's future minimum-payment formula.</p>
+<p>This scenario assumes one unchanged APR, no new purchases, fees, or additional payments. Pending payments are not subtracted automatically. Calculating saves no scenario, balance, payment, or allocation and does not update Google Sheets.</p>
+{% if recorded %}<p>Prefilled balance was recorded as of {{ recorded.balance_date }}. Review its age and accuracy. Edited scenario values do not correct the saved debt.</p>{% endif %}
+{% if debt and debt.new_purchases_expected is not sameas false %}<p class="notice">The saved card's new-purchase assumption is Yes or Unknown. This scenario still requires explicitly choosing no new purchases; it does not change that saved assumption.</p>{% endif %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<form method="post">
+<label>Starting outstanding balance ($) <input name="balance" inputmode="decimal" value="{{ values.get('balance','') }}" required></label>
+<label>Unchanged APR (%) <input name="apr" inputmode="decimal" value="{{ values.get('apr','') }}" required></label>
+<label>Fixed monthly payment ($) <input name="payment" inputmode="decimal" value="{{ values.get('payment','') }}" required></label>
+<label><input type="checkbox" name="assumptions" value="yes" required> Use the assumptions above for this estimate only.</label>
+<button type="submit">Calculate estimate</button></form>
+{% if result is not none %}
+<h2>Estimated result</h2>
+<p>Starting balance ${{ money(result.starting_cents) }}; APR {{ apr_text(result.apr_units) }}; fixed monthly payment ${{ money(result.payment_cents) }}.</p>
+{% if result.paid_off %}<p><strong>Estimated time to payoff: {{ result.months }} month(s).</strong> Total estimated interest: ${{ money(result.total_interest_cents) }}. Total estimated payments: ${{ money(result.total_paid_cents) }}.</p>
+{% else %}<p class="notice">No payoff within the {{ result.limit_months }}-month calculation limit. Remaining projected balance: ${{ money(result.remaining_cents) }}. Interest within this window: ${{ money(result.total_interest_cents) }}; payments within this window: ${{ money(result.total_paid_cents) }}. These are not lifetime totals.</p>{% endif %}
+<p>Month numbers are relative periods, not calendar payment dates. Interest is charged before each month's payment; the final payment is reduced to the amount owed.</p>
+<details><summary>Monthly estimated schedule ({{ result.months }} rows)</summary><div class="table-wrap"><table><thead><tr><th>Month</th><th>Opening balance</th><th>Interest</th><th>Payment</th><th>Principal paid</th><th>Closing balance</th></tr></thead><tbody>{% for row in result.rows %}<tr><td>{{ row.month }}</td><td>${{ money(row.opening_cents) }}</td><td>${{ money(row.interest_cents) }}</td><td>${{ money(row.payment_cents) }}</td><td>${{ money(row.principal_cents) }}</td><td>${{ money(row.closing_cents) }}</td></tr>{% endfor %}</tbody></table></div></details>
+{% endif %}</body></html>

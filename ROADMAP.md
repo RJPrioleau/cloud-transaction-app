@@ -3,7 +3,8 @@
 ## Debt And Expense Phase — Approved Slice 1
 
 - [x] Debt inventory and dated balance history: separate liabilities, optional terms, explicit status, per-card purchase assumptions, confirmed absolute balances, and preserved corrections. See `docs/PRODUCT.md`. Visual acceptance pending.
-- [ ] Separately approve the first supported single-debt interest calculation after reviewing contractual inputs. No payoff, strategy comparison, allocation, expense recommendation, or Sheets redesign is part of Slice 1.
+- [x] Separately approved fixed-payment single-card estimate: unchanged APR/12 monthly approximation, no new purchases, editable unsaved scenario and schedule. Visual acceptance pending. Issuer-specific accrual/minimum-payment formulas remain unsupported.
+- [ ] Separately scope issuer-specific calculations or multi-debt strategy comparison. No strategy comparison, allocation, expense recommendation, or Sheets redesign is included in the fixed-payment estimate.
 
 This roadmap records approved project direction and implementation milestones. The importer/refactor baseline is verified through `22d38f3` with 45 tests. Monthly/yearly subscription recurrence, externally labeled coverage, and subscription controls are implemented, verified, and accepted by the user, as specified in `docs/PRODUCT.md`. Obligation editing/account support is also implemented. Older phase entries below retain context; they are not an accurate summary of completed refactoring.
 

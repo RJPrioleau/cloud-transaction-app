@@ -4,6 +4,14 @@
 
 Cloud Transaction App is a personal financial workflow tool. It imports transaction exports, detects duplicates against a Google Sheets budget workbook, adds new transactions to the selected month sheet, and generates report/log files after each upload.
 
+## Fixed-Payment Credit-Card Estimate
+
+User approved a first single-card scenario with one unchanged APR, a fixed monthly payment, no new purchases/fees/extra payments, and pending payments excluded until posted. `/debts/projection` provides a standalone unsaved calculator; credit-card detail pages link to `/debts/<id>/projection`, prefilling the latest dated debt balance, recorded APR, and current minimum as editable scenario values. Unknown inputs remain blank and block calculation. The balance date is shown for review; stale facts are not silently updated. An explicit scenario acknowledgment is required, including when the saved card's new-purchase assumption is Yes or Unknown. No personal scenario values are embedded in code or documentation.
+
+`debt_calculations.py` uses beginning-of-period balance times APR/12, rounds monthly interest half up to cents using integer arithmetic, and then applies the fixed payment. This is a planning approximation, not a reproduction of issuer daily accrual, billing dates, future minimums, or payment-posting rules. Results show relative month numbers, estimated interest/total payments/time to payoff, and a reconciled schedule with a capped final payment. No calendar payoff date is invented without an agreed start/payment-date model. Zero-interest and already-zero balances are supported; missing/negative/overflow inputs and payments that cannot reduce the balance are rejected. Calculations stop at 1,200 months; unfinished results show remaining balance and window-only totals, never a fabricated payoff or lifetime total.
+
+Calculating neither saves scenario inputs nor changes debt metadata/history, asset balances, bills, allocations, pending payments, or Sheets. No migration or new dependency is required. Fixed monthly payment remains an estimate; issuer-specific minimum formulas, interest methods, promotions, multi-debt comparisons, and scenario persistence are later slices. User visual acceptance remains pending.
+
 ## Debt Inventory And Dated Balance History (2026-11-16)
 
 User approved Development Slice 1 only: debt creation, viewing, and dated balance/correction history. `/debts` creates and lists credit cards, vehicle loans, personal loans, other installment debts, and other revolving debts; `/debts/<id>` shows facts and records absolute outstanding balances. Debt liabilities are stored separately from asset accounts/vaults and never participate in asset funding totals. No debts are inferred from existing bills, workbook cells, or account names.

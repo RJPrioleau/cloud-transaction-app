@@ -17,6 +17,8 @@ Current priority:
 
 ## Current Features
 
+- Unsaved credit-card payoff estimate at `/debts/projection`, also linked from credit-card details. Enter balance, unchanged APR, and fixed monthly payment; review the approximate monthly schedule. Recorded card facts can prefill inputs, but calculations never change them. Pending payments are not automatically subtracted.
+
 - Debt inventory at `/debts`: separate liability records, optional financial terms, per-card new-purchase assumptions, and confirmed dated outstanding balances with correction history. Unknown is distinct from zero. This does not calculate payoff dates, record payments, or modify asset balances/Sheets. Enter balances as full amounts owed, not payment amounts; provide their as-of date and source/correction reason.
 
 - Saved CSV reviews at `/imports/saved`: resume unfinished reviews, confirm Posted balance movements, and match existing transfers without applying them twice. Saving alone changes no balances; unresolved rows remain pending.
