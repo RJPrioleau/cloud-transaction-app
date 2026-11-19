@@ -5,6 +5,7 @@ from uuid import uuid4
 from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, Integer, String, ForeignKey, Text, UniqueConstraint, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from account_models import PaymentAccount
+from debt_models import DebtBillLink
 
 from database import Base
 
@@ -42,6 +43,9 @@ class BillOccurrence(Base):
     amount_basis: Mapped[str | None] = mapped_column(String(16))
     payment_account_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("payment_accounts.id", ondelete="RESTRICT"))
     payment_account: Mapped[PaymentAccount | None] = relationship(lazy="selectin")
+    debt_plan: Mapped[DebtBillLink | None] = relationship(
+        primaryjoin='BillOccurrence.bill_schedule_id == foreign(DebtBillLink.bill_schedule_id)',
+        viewonly=True, uselist=False, lazy='selectin')
     amount_cents: Mapped[int] = mapped_column(BigInteger)
     due_date: Mapped[date] = mapped_column(Date)
     funding_buffer_days: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
@@ -55,7 +59,11 @@ class BillOccurrence(Base):
 
     @property
     def funding_needed_cents(self):
-        return self.amount_cents if self.charge_is_owed else 0
+        if not self.charge_is_owed:
+            return 0
+        if self.debt_plan and self.due_date > date.today():
+            return self.debt_plan.baseline_cents
+        return self.amount_cents
 
 
 class SubscriptionChange(Base):

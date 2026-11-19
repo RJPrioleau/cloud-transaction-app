@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added confirmed one-to-one debt/recurring-bill links and regular payment baselines (`0015_debt_bill_links`). Future planning stays at the baseline even if the lender minimum or a confirmed charge falls to zero. Explicit changes preserve audit history and refresh only future unconfirmed estimates; historical/confirmed charge amounts and debt facts remain unchanged. No extra-payment targets, payment reconciliation, fee splits, or Sheets writes.
+
 - Added an unsaved fixed-payment credit-card payoff estimate, standalone or prefilled from debt inventory. Uses explicitly acknowledged unchanged-APR/no-new-purchases assumptions and APR/12 monthly interest with half-up cent rounding. Includes relative-month schedule, final-payment capping, non-amortization validation, and bounded incomplete results. No recorded financial facts, payments, pending activity, or Sheets data are changed.
 
 - Added separate debt inventory and dated liability balance history (`0014_debt_inventory`). Supports optional terms, precise APRs, per-card purchase assumptions, unknown balances, source/reason and same-date correction links, stale/replay guards, atomic opening balances, and guarded populated downgrade. No payoff, payment, asset-balance, forecast, or Sheets behavior is changed.

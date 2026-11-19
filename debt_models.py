@@ -58,3 +58,27 @@ class DebtBalance(Base):
     note: Mapped[str] = mapped_column(String(500))
     supersedes_id: Mapped[int | None] = mapped_column(Integer, ForeignKey('debt_balances.id', ondelete='RESTRICT'))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
+
+class DebtBillLink(Base):
+    """One explicit identity link and user-controlled regular payment baseline."""
+    __tablename__ = 'debt_bill_links'
+    __table_args__ = (CheckConstraint('baseline_cents >= 0', name='ck_debt_link_baseline'),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    debt_id: Mapped[str] = mapped_column(String(36), ForeignKey('debt_accounts.id', ondelete='RESTRICT'), unique=True)
+    bill_schedule_id: Mapped[str] = mapped_column(String(36), ForeignKey('bill_schedules.id', ondelete='RESTRICT'), unique=True)
+    baseline_cents: Mapped[int] = mapped_column(BigInteger)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
+
+class DebtBillChange(Base):
+    __tablename__ = 'debt_bill_changes'
+    __table_args__ = (CheckConstraint('after_cents >= 0', name='ck_debt_link_change_amount'),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    link_id: Mapped[str] = mapped_column(String(36), ForeignKey('debt_bill_links.id', ondelete='RESTRICT'))
+    request_key: Mapped[str] = mapped_column(String(64), unique=True)
+    before_cents: Mapped[int | None] = mapped_column(BigInteger)
+    after_cents: Mapped[int] = mapped_column(BigInteger)
+    note: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)

@@ -17,6 +17,8 @@ Current priority:
 
 ## Current Features
 
+- Explicit one-to-one recurring bill/debt links, available from debt details. A confirmed regular monthly baseline controls future planning even when a lender temporarily requires less or zero. Baseline changes have decision history; past/confirmed bill amounts and debt balances are preserved. Extra payments and fee reconciliation remain separate future work.
+
 - Unsaved credit-card payoff estimate at `/debts/projection`, also linked from credit-card details. Enter balance, unchanged APR, and fixed monthly payment; review the approximate monthly schedule. Recorded card facts can prefill inputs, but calculations never change them. Pending payments are not automatically subtracted.
 
 - Debt inventory at `/debts`: separate liability records, optional financial terms, per-card new-purchase assumptions, and confirmed dated outstanding balances with correction history. Unknown is distinct from zero. This does not calculate payoff dates, record payments, or modify asset balances/Sheets. Enter balances as full amounts owed, not payment amounts; provide their as-of date and source/correction reason.

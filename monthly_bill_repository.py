@@ -7,6 +7,7 @@ from sqlalchemy import select
 from bill_models import BillOccurrence, BillSchedule
 from bill_repository import create_bill, validate_bill
 from recurring_dates import scheduled_dates
+from debt_models import DebtBillLink
 
 
 def month_start(day):
@@ -14,6 +15,9 @@ def month_start(day):
 
 
 def estimate_amount(session, schedule, target_month):
+    link = session.scalar(select(DebtBillLink).where(DebtBillLink.bill_schedule_id == schedule.id))
+    if link is not None:
+        return link.baseline_cents, 'starting'
     target_month = month_start(target_month)
     ordinal = (target_month.year - 1) * 12 + target_month.month - 1
     year, month = divmod(max(0, ordinal - 3), 12)
@@ -30,6 +34,8 @@ def estimate_amount(session, schedule, target_month):
 
 
 def amount_basis_text(charge):
+    if charge.debt_plan and charge.due_date > date.today():
+        return 'Regular debt payment baseline (not remaining due or payment status)'
     if charge.amount_confirmed_at:
         return "Confirmed amount (not payment status)"
     if charge.amount_basis == "starting":

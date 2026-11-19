@@ -2,6 +2,16 @@
 
 ## Current Purpose
 
+### Explicit Debt / Bill Links And Regular Payment Baselines
+
+User approved one explicit link between a debt and an existing recurring monthly Bill, with a regular monthly planning baseline. `/debts/<id>/bill` creates the link or confirms a baseline change with a source/reason, consumed form token, database-unique submission key, stale revision check after the local write lock, and before/after UTC decision history. Debt and bill identities are unique on both sides. Names never create links automatically. No duplicate bill or second outgoing debt obligation is generated. Relinking/unlinking and automated paid-off handling remain outside this slice.
+
+The baseline is initially selected by the user from the regular lender payment, then changes only by explicit baseline confirmation. It is neither a preferred extra-payment target nor a remaining-due field. Lender minimum changes, extra payments, and reduced/zero confirmed charges never automatically reduce it. Extra contributions belong to the later payoff plan. Future linked estimates use the baseline instead of the three-month average. Linking/changing a baseline refreshes only unconfirmed charges due after today; earlier, today's, and confirmed charge records remain unchanged, as do original schedule metadata and debt facts.
+
+For future linked occurrences, Bills/forecast funding amounts use the baseline even if the confirmed charge differs; forecast displays a differing confirmed charge separately for review. A higher confirmed charge also does not silently change the user-controlled baseline. This is a planned contribution, not a claim that the lender currently requires that amount. Past/today's funding figures retain their recorded charge behavior. Current remaining-due/payment tracking, actual principal/interest allocation, payment/fee splits, fee-method rules, reservations, payoff strategy calculations, and Sheets writes are deferred. A combined bank withdrawal must eventually reconcile into components totaling the withdrawal; a payment fee must not reduce debt principal. No fee is included automatically in this regular-payment baseline.
+
+Migration `0015_debt_bill_links` adds two empty tables (`debt_bill_links`, `debt_bill_changes`) and infers no links or amounts. It changes no existing records; populated downgrade is refused. Initial user-approved links are applied separately to the private local data after verified backup, migration rehearsal, and pre-existing-record comparisons. Real names/values are not committed as seed data. Existing single-machine/concurrency limitations remain.
+
 Cloud Transaction App is a personal financial workflow tool. It imports transaction exports, detects duplicates against a Google Sheets budget workbook, adds new transactions to the selected month sheet, and generates report/log files after each upload.
 
 ## Fixed-Payment Credit-Card Estimate

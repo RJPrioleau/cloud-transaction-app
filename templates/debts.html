@@ -2,6 +2,7 @@
 <title>Debt inventory</title><style>body{font-family:Arial,sans-serif;max-width:1100px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,select,textarea,button{padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.6rem;border-bottom:1px solid #ccc}.table-wrap{overflow-x:auto}[role=alert]{color:#a00}dt{font-weight:bold;margin-top:.75rem}dd{white-space:pre-wrap}</style></head><body>
 <nav><a href="{{ url_for('home') }}">Home</a> | <a href="{{ url_for('debts.inventory') }}">Debt inventory</a></nav>
 <h1>{{ debt.name if debt else 'Debt inventory' }}</h1>
+{% if debt %}<p><a href="{{ url_for('debts.bill_link',debt_id=debt.id) }}">Link a recurring bill / regular payment baseline</a></p>{% endif %}
 {% if not debt or debt.debt_type=='credit_card' %}<p><a href="{{ url_for('debts.projection',debt_id=debt.id) if debt else url_for('debts.projection') }}">Estimate a fixed-payment credit-card payoff</a></p>{% endif %}
 <p>Debt balances are amounts owed, separate from money held in accounts or vaults. Saving a debt balance does not record a payment, change a bill, or update Google Sheets. No payoff projections are calculated here.</p>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}

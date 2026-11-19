@@ -2,6 +2,8 @@
 
 ## Debt And Expense Phase — Approved Slice 1
 
+- [x] Explicit recurring bill/debt links and user-controlled regular monthly baselines, with audit/replay/stale safeguards. Future unconfirmed estimates use the baseline; confirmed and historical amounts are preserved. Current remaining due, payment/fee splits, extra allocations, and automatic paid-off handling remain deferred. See `docs/PRODUCT.md`.
+
 - [x] Debt inventory and dated balance history: separate liabilities, optional terms, explicit status, per-card purchase assumptions, confirmed absolute balances, and preserved corrections. See `docs/PRODUCT.md`. Visual acceptance pending.
 - [x] Separately approved fixed-payment single-card estimate: unchanged APR/12 monthly approximation, no new purchases, editable unsaved scenario and schedule. Visual acceptance pending. Issuer-specific accrual/minimum-payment formulas remain unsupported.
 - [ ] Separately scope issuer-specific calculations or multi-debt strategy comparison. No strategy comparison, allocation, expense recommendation, or Sheets redesign is included in the fixed-payment estimate.

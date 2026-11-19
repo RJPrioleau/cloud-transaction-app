@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Debt / bill link</title>
+<style>body{font-family:Arial,sans-serif;max-width:1000px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,select,textarea,button{padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.6rem;border-bottom:1px solid #ccc}[role=alert]{color:#a00}</style></head><body>
+<nav><a href="{{ url_for('debts.inventory',debt_id=debt.id) }}">Debt details</a> | <a href="{{ url_for('bills.index') }}">Bills</a></nav>
+<h1>Regular monthly payment: {{ debt.name }}</h1>
+<p>Link this debt to one existing recurring monthly Bill. This identifies the same obligation; it does not add another bill or record a payment.</p>
+<p>The planning baseline is the regular monthly payment you intend to maintain, even when previous extra payments make the lender's current amount due smaller or zero. Only your explicit confirmation changes this baseline. Extra debt payments belong to the future payoff plan; there is no preferred-payment target.</p>
+<p>Saving updates only future unconfirmed estimates (after today). Past, today's, and confirmed charge amounts remain unchanged. For future linked occurrences, the Bills and forecast funding amount uses the baseline even when a separately confirmed charge is lower or zero. Review any difference between a confirmed charge and the baseline; neither value overwrites the other.</p>
+<p>Payment reconciliation, remaining-due tracking, and payment/fee splits are not implemented. Payment fees are not included in this baseline.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<form method="post"><input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="revision" value="{{ link.revision if link else 0 }}">
+{% if link %}<p>Linked bill: {% for schedule in schedules if schedule.id==link.bill_schedule_id %}{{ schedule.name }}{% endfor %}. Identity is preserved; relinking/unlinking is outside this slice.</p><input type="hidden" name="schedule_id" value="{{ link.bill_schedule_id }}">
+{% else %}<label>Recurring monthly Bill <select name="schedule_id" required><option value="">Select explicitly — names are not automatically matched</option>{% for schedule in schedules %}<option value="{{ schedule.id }}" {% if values.get('schedule_id')==schedule.id %}selected{% endif %}>{{ schedule.name }}</option>{% endfor %}</select></label>{% endif %}
+<label>Regular monthly planning baseline ($) <input name="baseline" inputmode="decimal" value="{{ values.get('baseline','') }}" required></label>
+<label>Decision source / reason <textarea name="note" maxlength="500" required>{{ values.get('note','') }}</textarea></label>
+<label><input type="checkbox" name="confirm" value="yes" required> Confirm this bill identity and regular payment baseline. Preserve recorded financial history.</label>
+<button type="submit">Save link / baseline</button></form>
+<h2>Decision history</h2><table><thead><tr><th>Recorded (UTC)</th><th>Previous baseline</th><th>New baseline</th><th>Source / reason</th></tr></thead><tbody>{% for change in changes %}<tr><td>{{ change.created_at }}</td><td>{{ '$'+money(change.before_cents) if change.before_cents is not none else 'Initial link' }}</td><td>${{ money(change.after_cents) }}</td><td>{{ change.note }}</td></tr>{% else %}<tr><td colspan="4">No decisions saved.</td></tr>{% endfor %}</tbody></table>
+</body></html>

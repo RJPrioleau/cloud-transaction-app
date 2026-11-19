@@ -7,13 +7,60 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from database import create_database_engine, session_scope
-from debt_models import DebtAccount
+from debt_models import DebtAccount, DebtBillLink, DebtBillChange
+from bill_models import BillSchedule
+from debt_bill_repository import save_debt_bill_link
 from debt_repository import (DEBT_TYPES, apr_text, create_debt, debt_history,
     latest_debt_balances, optional_date, record_debt_balance, parse_apr)
 from debt_calculations import fixed_payment_projection
 from income_repository import parse_net_cents, net_amount_text
 
 debts = Blueprint('debts', __name__)
+
+
+@debts.route('/debts/<debt_id>/bill', methods=['GET', 'POST'])
+def bill_link(debt_id):
+    key = 'debt_bill_token_' + debt_id
+    token = session.setdefault(key, secrets.token_urlsafe(32))
+    if request.method == 'POST' and not secrets.compare_digest(token, request.form.get('token', '')):
+        return 'Form expired. Reopen the debt/bill link.', 400
+    engine = create_database_engine(current_app.config.get('DATABASE_URL'))
+    error, status = None, 200
+    try:
+        with session_scope(engine) as db:
+            if db.get(DebtAccount, debt_id) is None:
+                abort(404)
+        if request.method == 'POST':
+            try:
+                try:
+                    revision = int(request.form.get('revision', ''))
+                except ValueError:
+                    raise ValueError('Refresh the link form before confirming.') from None
+                with session_scope(engine) as db:
+                    save_debt_bill_link(db, debt_id, request.form.get('schedule_id'),
+                        parse_net_cents(request.form.get('baseline', '')), expected_revision=revision,
+                        request_key=token, note=request.form.get('note', ''),
+                        confirmed=request.form.get('confirm') == 'yes')
+                session.pop(key, None)
+                return redirect(url_for('debts.bill_link', debt_id=debt_id), code=303)
+            except ValueError as invalid:
+                error, status = str(invalid), 400
+        with session_scope(engine) as db:
+            debt = db.get(DebtAccount, debt_id)
+            link = db.scalar(select(DebtBillLink).where(DebtBillLink.debt_id == debt_id))
+            schedules = list(db.scalars(select(BillSchedule).order_by(BillSchedule.name)))
+            changes = list(db.scalars(select(DebtBillChange).where(DebtBillChange.link_id == link.id)
+                .order_by(DebtBillChange.id.desc()))) if link else []
+        values = request.form if request.method == 'POST' else dict(
+            schedule_id=link.bill_schedule_id if link else '',
+            baseline=net_amount_text(link.baseline_cents if link else debt.minimum_payment_cents))
+        return render_template('debt_bill_link.html', debt=debt, link=link, schedules=schedules,
+            changes=changes, values=values, token=token, error=error, money=net_amount_text), status
+    except SQLAlchemyError as unavailable:
+        current_app.logger.error('Debt/bill planning unavailable (%s)', type(unavailable).__name__)
+        return 'Debt/bill planning unavailable. Check migration and connection status.', 503
+    finally:
+        engine.dispose()
 
 
 @debts.route('/debts/projection', methods=['GET', 'POST'])
