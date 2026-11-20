@@ -1,0 +1,111 @@
+"""Read-only, unsaved bill funding preview. Never materialize or reserve money."""
+from datetime import date, timedelta
+from hashlib import sha256
+import json
+
+from sqlalchemy import select, func
+
+from account_models import PaymentAccount
+from bill_models import BillOccurrence, BillSchedule, SubscriptionSchedule
+from debt_models import DebtBillLink
+from income_models import OfficialPayDate, IncomeSource
+from monthly_bill_repository import estimate_amount, amount_basis_text
+from recurring_dates import scheduled_dates
+
+MAX_ROWS = 2000
+
+
+def checklist(db, today=None):
+    today = today or date.today()
+    accounts = list(db.scalars(select(PaymentAccount).order_by(PaymentAccount.name, PaymentAccount.id)))
+    names = {a.id: a.name for a in accounts}
+    cutoff = db.scalar(select(func.min(OfficialPayDate.official_pay_date)).where(OfficialPayDate.official_pay_date > today))
+    if cutoff is None:
+        return dict(today=today, cutoff=None, payday_sources=[], accounts=accounts, rows=[], version=None)
+    sources = list(db.scalars(select(IncomeSource.name).join(OfficialPayDate,
+        OfficialPayDate.income_source_id == IncomeSource.id).where(OfficialPayDate.official_pay_date == cutoff).distinct()))
+    stored = list(db.scalars(select(BillOccurrence)))
+    plans = {p.bill_schedule_id: p for p in db.scalars(select(DebtBillLink))}
+    rows = []
+
+    def add(key, name, amount, due, buffer, account_id, basis, virtual=False, confirmed_amount=None):
+        deadline = due - timedelta(days=buffer)
+        if deadline > cutoff:
+            return
+        if len(rows) >= MAX_ROWS:
+            raise ValueError('Too many eligible bill occurrences. Review schedules and funding buffers before calculating.')
+        rows.append(dict(key=key, name=name, amount_cents=amount, due_date=due, deadline=deadline,
+            account_id=account_id, account_name=names.get(account_id) if account_id else None,
+            basis=basis, virtual=virtual, confirmed_amount=confirmed_amount,
+            past_due=due < today, funding_overdue=deadline < today))
+
+    monthly_seen, subscription_seen = set(), set()
+    for charge in stored:
+        if charge.bill_schedule_id:
+            monthly_seen.add((charge.bill_schedule_id, charge.bill_month))
+            key = f'monthly:{charge.bill_schedule_id}:{charge.bill_month}'
+        elif charge.subscription_schedule_id:
+            subscription_seen.add((charge.subscription_schedule_id, charge.due_date))
+            key = f'subscription:{charge.subscription_schedule_id}:{charge.due_date}'
+        else:
+            key = f'bill:{charge.id}'
+        if not charge.charge_is_owed:
+            continue
+        plan = plans.get(charge.bill_schedule_id)
+        amount = plan.baseline_cents if plan and charge.due_date >= today else charge.amount_cents
+        basis = 'Regular debt payment baseline' if plan and charge.due_date >= today else amount_basis_text(charge)
+        add(key, charge.name, amount, charge.due_date, charge.funding_buffer_days, charge.payment_account_id,
+            basis, confirmed_amount=charge.amount_cents if charge.amount_confirmed_at else None)
+
+    def dates(schedule, frequency):
+        # Funding deadlines, not due dates, define eligibility. Generate far enough
+        # beyond payday to include a later bill whose buffer ends before payday.
+        ordinal = cutoff.toordinal() + schedule.funding_buffer_days + 1
+        if ordinal > date.max.toordinal():
+            raise ValueError('The funding window exceeds the supported calendar range.')
+        return scheduled_dates(schedule.anchor_date, frequency, today, date.fromordinal(ordinal))
+
+    for schedule in db.scalars(select(BillSchedule)):
+        for due in dates(schedule, 'monthly'):
+            month = due.replace(day=1)
+            if (schedule.id, month) in monthly_seen:
+                continue
+            amount, basis = estimate_amount(db, schedule, month)
+            label = ('Regular debt payment baseline' if schedule.id in plans else
+                     'Estimated — starting estimate' if basis == 'starting' else
+                     'Estimated — confirmed monthly history')
+            add(f'monthly:{schedule.id}:{month}', schedule.name, amount, due,
+                schedule.funding_buffer_days, schedule.payment_account_id, label, virtual=True)
+    for schedule in db.scalars(select(SubscriptionSchedule).where(SubscriptionSchedule.state == 'active')):
+        for due in dates(schedule, schedule.frequency):
+            if (schedule.id, due) not in subscription_seen:
+                add(f'subscription:{schedule.id}:{due}', schedule.name, schedule.amount_cents, due,
+                    schedule.funding_buffer_days, schedule.payment_account_id, 'Scheduled subscription', virtual=True)
+    rows.sort(key=lambda r: (r['past_due'], r['deadline'], r['due_date'], r['name'], r['key']))
+    version = sha256(json.dumps(dict(cutoff=cutoff, rows=rows), default=str, sort_keys=True).encode()).hexdigest()
+    return dict(today=today, cutoff=cutoff, payday_sources=sources, accounts=accounts, rows=rows, version=version)
+
+
+def transfer_totals(preview, default_account_id, selected_keys):
+    if preview['cutoff'] is None:
+        raise ValueError('No future saved payday. Add a pay date before calculating a transfer checklist.')
+    default = next((a for a in preview['accounts'] if a.id == default_account_id and a.kind == 'account'), None)
+    if default is None:
+        raise ValueError('Select the existing account that is your main savings.')
+    selected = set(selected_keys)
+    known = {row['key'] for row in preview['rows']}
+    if not selected.issubset(known):
+        raise ValueError('The checklist changed or a selected bill is invalid. Review the refreshed list.')
+    names = {a.id: a.name for a in preview['accounts']}
+    groups = {}
+    for row in preview['rows']:
+        if row['key'] not in selected:
+            continue
+        destination = row['account_id'] or default.id
+        if destination not in names:
+            raise ValueError('A payment account is missing. Correct that bill before calculating.')
+        group = groups.setdefault(destination, dict(account_id=destination, name=names[destination], rows=[], total_cents=0))
+        group['rows'].append(row)
+        group['total_cents'] += row['amount_cents']
+    ordered = sorted(groups.values(), key=lambda g: (g['name'], g['account_id']))
+    return dict(groups=ordered, total_cents=sum(g['total_cents'] for g in ordered), selected_count=len(selected))
