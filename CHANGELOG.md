@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added unsaved snowball/avalanche scenarios with editable hypothetical extra funding ($0 default), linked baseline prefills and temporary unlinked payment inputs. Same-envelope rollover, capped payments, monthly allocations, payoff months, and complete-only interest-savings comparison use an explicit APR/12 approximation. No affordability calculation, saved strategy, migration, financial-record changes, or Sheets writes.
+
 - Added confirmed one-to-one debt/recurring-bill links and regular payment baselines (`0015_debt_bill_links`). Future planning stays at the baseline even if the lender minimum or a confirmed charge falls to zero. Explicit changes preserve audit history and refresh only future unconfirmed estimates; historical/confirmed charge amounts and debt facts remain unchanged. No extra-payment targets, payment reconciliation, fee splits, or Sheets writes.
 
 - Added an unsaved fixed-payment credit-card payoff estimate, standalone or prefilled from debt inventory. Uses explicitly acknowledged unchanged-APR/no-new-purchases assumptions and APR/12 monthly interest with half-up cent rounding. Includes relative-month schedule, final-payment capping, non-amortization validation, and bounded incomplete results. No recorded financial facts, payments, pending activity, or Sheets data are changed.

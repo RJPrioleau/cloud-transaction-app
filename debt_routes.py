@@ -13,9 +13,48 @@ from debt_bill_repository import save_debt_bill_link
 from debt_repository import (DEBT_TYPES, apr_text, create_debt, debt_history,
     latest_debt_balances, optional_date, record_debt_balance, parse_apr)
 from debt_calculations import fixed_payment_projection
+from debt_strategy import compare_strategies
 from income_repository import parse_net_cents, net_amount_text
 
 debts = Blueprint('debts', __name__)
+
+
+@debts.route('/debts/compare', methods=['GET', 'POST'])
+def compare():
+    engine = create_database_engine(current_app.config.get('DATABASE_URL'))
+    try:
+        with session_scope(engine) as db:
+            records = list(db.scalars(select(DebtAccount).order_by(DebtAccount.name, DebtAccount.id)))
+            balances = latest_debt_balances(db)
+            links = {link.debt_id: link for link in db.scalars(select(DebtBillLink))}
+    except SQLAlchemyError as unavailable:
+        current_app.logger.error('Debt comparison facts unavailable (%s)', type(unavailable).__name__)
+        return 'Debt facts unavailable. Check migration and connection status.', 503
+    finally:
+        engine.dispose()
+    active = [debt for debt in records if debt.status == 'active']
+    values = request.form.to_dict() if request.method == 'POST' else {'extra': '0.00'}
+    if request.method == 'GET':
+        for debt in active:
+            balance, link = balances.get(debt.id), links.get(debt.id)
+            values['balance_' + debt.id] = net_amount_text(balance.amount_cents) if balance else ''
+            values['apr_' + debt.id] = apr_text(debt.apr_units).removesuffix('%') if debt.apr_units is not None else ''
+            values['payment_' + debt.id] = net_amount_text(link.baseline_cents if link else debt.minimum_payment_cents)
+    result, error, status = None, None, 200
+    if request.method == 'POST':
+        try:
+            if request.form.get('assumptions') != 'yes':
+                raise ValueError('Confirm the approximate monthly calculation and scenario-only payments.')
+            scenarios = [dict(id=debt.id, name=debt.name,
+                balance_cents=parse_net_cents(values.get('balance_' + debt.id, '')),
+                apr_units=parse_apr(values.get('apr_' + debt.id, '')),
+                payment_cents=parse_net_cents(values.get('payment_' + debt.id, ''))) for debt in active]
+            result = compare_strategies(scenarios, parse_net_cents(values.get('extra', '')))
+        except ValueError as invalid:
+            error, status = str(invalid), 400
+    return render_template('debt_comparison.html', debts=active, excluded=[d for d in records if d.status != 'active'],
+        balances=balances, links=links, values=values, result=result, error=error,
+        money=net_amount_text, apr_text=apr_text), status
 
 
 @debts.route('/debts/<debt_id>/bill', methods=['GET', 'POST'])
