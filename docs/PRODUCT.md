@@ -2,6 +2,10 @@
 
 ## Current Purpose
 
+### Assign Received Deposits to Income Sources
+
+Open a confirmed incoming external movement in Saved CSV Imports and choose its income source. A deposit already covered by a recorded balance is eligible. Pending rows, duplicate rows, withdrawals, and transfers between tracked accounts are excluded. Each movement can be assigned once, with its posted date and amount shown under Received deposits on the income source page. The assignment has no balance effects and leaves expected pay and the payday calendar intact. An income source can receive a deposit without a scheduled payday. The optional Reimbursement and One-time tags can be used independently or together and edited from the saved import row. They are labels for received deposits and do not change projections or savings balances. Description rules, scheduled-payday reconciliation, and assignment corrections are deferred.
+
 ### Read-Only Bill Transfer Checklist for the Next Paycheck
 
 User approved `/bills/funding`: total selected bill funding requirements by destination, automatically planning for the earliest saved payday on or after today across income sources. The next distinct saved payday is the inclusive funding-deadline cutoff, so a bill due on that day is covered by the earlier check. Multiple sources on the same date count as one date for the window. A bill due after payday qualifies when its funding buffer places its deadline within the window. The user explicitly chooses their existing main-savings account as the default for unassigned bills; existing payment-account assignments take precedence. No account is inferred from its name. The default and selections apply to this calculation only, without changing assignments or saving preferences.

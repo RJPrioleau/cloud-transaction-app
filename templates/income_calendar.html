@@ -27,6 +27,18 @@
 {% else %}<li>No income sources yet.</li>{% endfor %}
 </ul>
 {% if source %}
+<h2>{{ source.name }} — Received deposits</h2>
+{% if deposits %}
+<table>
+<thead><tr><th>Posted date</th><th>Received amount</th><th>Tags</th></tr></thead>
+<tbody>
+{% for deposit, assignment in deposits %}
+<tr><td>{{ deposit.movement_date }}</td><td>${{ net_amount_text(deposit.amount_cents) }}</td>
+<td>{% if assignment.reimbursement %}Reimbursement{% endif %}{% if assignment.reimbursement and assignment.one_time %}, {% endif %}{% if assignment.one_time %}One-time{% endif %}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% else %}<p>No CSV deposits assigned to this source yet.</p>{% endif %}
 <h2>{{ source.name }} — Draft official pay dates</h2>
 <form method="post">
 <input type="hidden" name="token" value="{{ token }}">

@@ -16,6 +16,8 @@ from import_models import ImportBatch, ImportRow, ImportMovement, ImportEffect, 
 from import_repository import (save_import, apply_row, apply_selected, manual_anchors, review_row,
                                evidence, add_roundup_routing)
 from import_routes import imports
+from income_models import IncomeDeposit
+from income_repository import create_income_source
 from transfer_repository import record_transfer
 
 
@@ -84,6 +86,68 @@ class SavedImportTests(unittest.TestCase):
         self.assertEqual(self.amounts()[self.account.id],10500)
         with session_scope(self.engine) as db:
             self.assertEqual(db.get(ImportRow,rows[-1].id).state,'pending')
+
+    def test_assign_confirmed_historical_deposit_without_changing_balances_or_paydays(self):
+        batch, rows = self.save([bank_row('Example irregular income', '25.17', day='2026-01-09')])
+        reviewed = self.apply(rows[0])
+        self.assertEqual(reviewed.state, 'included')
+        with session_scope(self.engine) as db:
+            source = create_income_source(db, 'Example freelance')
+            other = create_income_source(db, 'Example payroll')
+        path = f'/imports/saved/{batch.id}/rows/{reviewed.id}'
+        self.assertIn(b'Assign income source', self.client.get(path).data)
+        before = self.amounts()
+        response = self.client.post(path, data={
+            'token': self.token(path), 'action': 'assign_income', 'income_source_id': source.id,
+            'reimbursement': 'yes',
+        }, follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'Assigned to', response.data)
+        self.assertIn(b'name="reimbursement" value="yes" checked', response.data)
+        response = self.client.post(path, data={
+            'token': self.token(path), 'action': 'assign_income', 'income_source_id': other.id,
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(b'already has an income source', response.data)
+        page = self.client.get(f'/income/{source.id}').data
+        self.assertIn(b'$25.17', page)
+        self.assertIn(b'2026-01-09', page)
+        self.assertIn(b'No draft dates yet', page)
+        self.assertIn(b'Reimbursement', page)
+        self.assertNotIn(b'One-time', page)
+        response = self.client.post(path, data={
+            'token': self.token(path), 'action': 'update_income_tags',
+            'reimbursement': 'yes', 'one_time': 'yes',
+        })
+        self.assertEqual(response.status_code, 303)
+        self.assertIn(b'Reimbursement, One-time', self.client.get(f'/income/{source.id}').data)
+        response = self.client.post(path, data={
+            'token': self.token(path), 'action': 'update_income_tags', 'one_time': 'yes',
+        })
+        self.assertEqual(response.status_code, 303)
+        page = self.client.get(f'/income/{source.id}').data
+        self.assertIn(b'One-time', page)
+        self.assertNotIn(b'Reimbursement', page)
+        self.assertNotIn(b'$25.17', self.client.get(f'/income/{other.id}').data)
+        self.assertEqual(self.amounts(), before)
+        with session_scope(self.engine) as db:
+            self.assertEqual(db.get(IncomeDeposit, reviewed.movement_id).income_source_id, source.id)
+
+    def test_income_assignment_rejects_unconfirmed_rows_withdrawals_and_unknown_source(self):
+        batch, rows = self.save([bank_row('Pending deposit', '20.00', status='Pending'),
+                                bank_row('Purchase'), bank_row('Posted deposit', '20.00')])
+        purchase = self.apply(rows[1])
+        deposit = self.apply(rows[2])
+        with session_scope(self.engine) as db:
+            source = create_income_source(db, 'Example payroll')
+        for row, source_id in ((rows[0], source.id), (purchase, source.id), (deposit, 'missing')):
+            path = f'/imports/saved/{batch.id}/rows/{row.id}'
+            response = self.client.post(path, data={
+                'token': self.token(path), 'action': 'assign_income', 'income_source_id': source_id,
+            })
+            self.assertEqual(response.status_code, 400)
+        with session_scope(self.engine) as db:
+            self.assertEqual(list(db.scalars(select(IncomeDeposit))), [])
 
     def test_before_manual_balance_is_history_only_even_if_expense_exceeds_current_funds(self):
         _,rows=self.save([bank_row(amount='-1000.00',day='2026-01-09')])

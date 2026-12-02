@@ -5,7 +5,7 @@ import secrets
 
 from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
 from sqlalchemy import select, func
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from account_models import PaymentAccount, AccountBalance
 from account_repository import list_accounts, latest_balances
@@ -14,7 +14,9 @@ from import_models import ImportBatch, ImportRow, ImportMovement, ImportEffect, 
 from import_repository import (save_import, evidence, review_row, manual_anchors, apply_row,
                                apply_selected, add_roundup_routing)
 from movement_review import MAX_BYTES, identify_file_account
-from income_repository import net_amount_text
+from income_deposits import assign_deposit, is_income_candidate, update_deposit_tags
+from income_models import IncomeDeposit, IncomeSource
+from income_repository import list_income_sources, net_amount_text
 from statement_repository import balance_proposal, confirm_statement_balance
 
 imports = Blueprint('imports', __name__, url_prefix='/imports')
@@ -182,15 +184,22 @@ def row(batch_id,row_id):
     counterpart=request.form.get('counterparty_id') or None
     try:
         if request.method=='POST':
+            action='resolve' if request.form.get('resolve')=='yes' else request.form.get('action','new')
             try:
                 with session_scope(engine) as db:
                     saved_row=db.get(ImportRow,row_id)
                     if saved_row is None or saved_row.batch_id!=batch_id:
                         abort(404)
-                    action='resolve' if request.form.get('resolve')=='yes' else request.form.get('action','new')
-                    target=request.form.get({'manual':'manual_id','movement':'movement_id','duplicate':'duplicate_id'}.get(action,''))
-                    choices={key.removeprefix('same_day_'):value for key,value in request.form.items() if key.startswith('same_day_')}
-                    if action != 'resolve':
+                    if action == 'assign_income':
+                        assign_deposit(db, saved_row, request.form.get('income_source_id'),
+                            reimbursement=request.form.get('reimbursement') == 'yes',
+                            one_time=request.form.get('one_time') == 'yes')
+                    elif action == 'update_income_tags':
+                        update_deposit_tags(db, saved_row, reimbursement=request.form.get('reimbursement') == 'yes',
+                            one_time=request.form.get('one_time') == 'yes')
+                    elif action != 'resolve':
+                        target=request.form.get({'manual':'manual_id','movement':'movement_id','duplicate':'duplicate_id'}.get(action,''))
+                        choices={key.removeprefix('same_day_'):value for key,value in request.form.items() if key.startswith('same_day_')}
                         apply_row(db,row_id,action=action,target_id=target,counterparty_id=counterpart,
                             same_day=choices,expected_versions=versions(),distinct=request.form.get('distinct')=='yes',
                             protected_ack=request.form.get('protected_ack')=='yes',confirmed=request.form.get('confirm_apply')=='yes',
@@ -200,6 +209,10 @@ def row(batch_id,row_id):
                     return redirect(url_for('imports.row',batch_id=batch_id,row_id=row_id),code=303)
             except ValueError as invalid:
                 error,status=str(invalid),400
+            except IntegrityError:
+                if action != 'assign_income':
+                    raise
+                error,status='The income assignment conflicted with a saved change. Review the deposit.',409
         with session_scope(engine) as db:
             saved_row=db.get(ImportRow,row_id)
             if saved_row is None or saved_row.batch_id!=batch_id:
@@ -212,6 +225,10 @@ def row(batch_id,row_id):
             balances,anchors=latest_balances(db),manual_anchors(db)
             effects=list(db.scalars(select(ImportEffect).where(ImportEffect.movement_id==saved_row.movement_id))) if saved_row.movement_id else []
             movement=db.get(ImportMovement,saved_row.movement_id) if saved_row.movement_id else None
+            income_candidate = is_income_candidate(saved_row, movement)
+            assignment = db.get(IncomeDeposit, movement.id) if income_candidate else None
+            income_source = db.get(IncomeSource, assignment.income_source_id) if assignment else None
+            income_sources = list_income_sources(db) if income_candidate and assignment is None else []
         values=request.form.to_dict()
         values.pop('confirm_apply',None)
         values.pop('protected_ack',None)
@@ -220,7 +237,8 @@ def row(batch_id,row_id):
         return render_template('import_row.html',view=view,balances=balances,anchors=anchors,effects=effects,
             movement=movement,names={a.id:a.name for a in view['accounts']},
             duplicate_labels={r.id:evidence(r)['description'] for r in view['duplicates']},
-            token=token,values=values,error=error,money=money),status
+            token=token,values=values,error=error,money=money,income_candidate=income_candidate,
+            income_source=income_source,income_sources=income_sources,assignment=assignment),status
     except SQLAlchemyError as error:
         return unavailable(error)
     finally:

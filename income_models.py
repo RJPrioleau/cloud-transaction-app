@@ -1,8 +1,8 @@
-"""Income-calendar projections; these records never represent actual deposits."""
+"""Income sources, calendar projections, and links to received deposits."""
 from datetime import date, datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Index, String
+from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Index, String, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import Base
@@ -53,3 +53,17 @@ class OfficialPayDate(Base):
     expected_net_override_cents: Mapped[int | None] = mapped_column(BigInteger)
     review_status: Mapped[str] = mapped_column(String(16), default="draft", server_default="draft")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_timestamp)
+
+
+class IncomeDeposit(Base):
+    __tablename__ = "income_deposits"
+
+    movement_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("import_movements.id", ondelete="RESTRICT"), primary_key=True
+    )
+    income_source_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("income_sources.id", ondelete="RESTRICT"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_timestamp)
+    reimbursement: Mapped[bool] = mapped_column(default=False, server_default=false())
+    one_time: Mapped[bool] = mapped_column(default=False, server_default=false())

@@ -7,6 +7,34 @@
 <p>Reviewed at {{ row.reviewed_at }} UTC. This outcome is saved; reopening it does not adjust balances again.</p>
 {% if movement %}<p>{{ movement.kind | capitalize }} dated {{ movement.movement_date }} — {{ money(movement.amount_cents) }}{% if movement.source_id %}, From {{ names[movement.source_id] }} to {{ names[movement.destination_id] }}{% endif %}{% if movement.manual_transfer_id %}; linked to existing manual transfer #{{ movement.manual_transfer_id }} without another balance update{% endif %}.</p>{% endif %}
 {% if row.duplicate_of_id %}<p>Marked as duplicate of a previously reviewed row; no additional balance effects.</p>{% endif %}
+{% if income_candidate %}
+<h2>Income source</h2>
+{% if income_source %}
+<p>Assigned to <a href="{{ url_for('income.calendar', source_id=income_source.id) }}">{{ income_source.name }}</a>.</p>
+{% endif %}
+{% if income_source or income_sources %}
+<form method="post">
+<input type="hidden" name="token" value="{{ token }}">
+<input type="hidden" name="action" value="{{ 'update_income_tags' if income_source else 'assign_income' }}">
+{% if not income_source %}
+<label>Assign this deposit to <select name="income_source_id" required>
+<option value="">Choose an income source</option>
+{% for source in income_sources %}<option value="{{ source.id }}">{{ source.name }}</option>{% endfor %}
+</select></label>
+{% endif %}
+<fieldset>
+<legend>Optional tags</legend>
+{% set reimbursement_checked = assignment.reimbursement if assignment else values.get('reimbursement') == 'yes' %}
+{% set one_time_checked = assignment.one_time if assignment else values.get('one_time') == 'yes' %}
+<label><input type="checkbox" name="reimbursement" value="yes" {% if reimbursement_checked %}checked{% endif %}> Reimbursement</label>
+<label><input type="checkbox" name="one_time" value="yes" {% if one_time_checked %}checked{% endif %}> One-time</label>
+</fieldset>
+<button type="submit">{{ 'Save tags' if income_source else 'Assign income source' }}</button>
+</form>
+{% else %}
+<p><a href="{{ url_for('income.calendar') }}">Add an income source</a> before assigning this deposit.</p>
+{% endif %}
+{% endif %}
 {% if effects %}<table><thead><tr><th>Affected account</th><th>Signed movement</th><th>Decision</th></tr></thead><tbody>{% for effect in effects %}<tr><td>{{ names[effect.account_id] }}</td><td>{{ money(effect.delta_cents) }}</td><td>{{ 'Updated recorded balance' if effect.outcome=='applied' else 'Already included / no additional balance effect' }}</td></tr>{% endfor %}</tbody></table>{% endif %}
 {% else %}
 {% if item.issues %}<ul>{% for issue in item.issues %}<li>{{ issue }}</li>{% endfor %}</ul>{% endif %}

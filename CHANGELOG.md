@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added manual income-source assignment for confirmed incoming external CSV movements, including historical deposits already included in balances. Source pages show received amounts and posted dates separately from projections. Migration `0016_income_deposits` adds links to existing movements. Optional editable Reimbursement and One-time tags distinguish individual deposits on the source page.
+
 - The bill transfer checklist automatically plans for the first saved payday on or after today and includes funding deadlines through the following distinct saved payday, including that day. Both dates are required.
 
 - Added a read-only bill transfer checklist through the next saved payday, with inclusive funding deadlines, explicit main-savings default, assigned-account grouping, selected-bill totals, separate past-due review, and stale-checklist detection. Missing recurring occurrences are previewed without persistence; linked debt baselines and estimate labels are preserved. No financial records, assignments, or Sheets data change.

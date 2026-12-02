@@ -7,6 +7,7 @@ from flask import Blueprint, abort, current_app, redirect, render_template, requ
 from sqlalchemy.exc import SQLAlchemyError
 
 from database import create_database_engine, session_scope
+from income_deposits import received_deposits
 from income_models import IncomeSource, OfficialPayDate
 from subscription_repository import outgoing_forecast
 from monthly_bill_repository import amount_basis_text
@@ -160,6 +161,7 @@ def calendar(source_id=None):
                 else:
                     sources = list_income_sources(db)
                     dates = list_official_pay_dates(db, source_id) if source else []
+                    deposits = received_deposits(db, source_id) if source else []
             if request.method == "POST":
                 return redirect(url_for("income.calendar", source_id=destination), code=303)
         except ValueError as invalid:
@@ -168,8 +170,9 @@ def calendar(source_id=None):
                 source = db.get(IncomeSource, source_id) if source_id else None
                 sources = list_income_sources(db)
                 dates = list_official_pay_dates(db, source_id) if source else []
+                deposits = received_deposits(db, source_id) if source else []
         return render_template(
-            "income_calendar.html", sources=sources, source=source, dates=dates,
+            "income_calendar.html", sources=sources, source=source, dates=dates, deposits=deposits,
             token=token, error=error, values=request.form,
             net_amount_text=net_amount_text, expected_net_cents=expected_net_cents,
         ), status

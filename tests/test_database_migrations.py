@@ -53,7 +53,7 @@ class DatabaseMigrationTests(unittest.TestCase):
         engine = create_database_engine(self.url)
         try:
             self.assertEqual(set(inspect(engine).get_table_names()), {
-                "alembic_version", "income_sources", "official_pay_dates", "bill_occurrences", "payment_accounts", "subscription_changes", "subscription_schedules", "bill_schedules", "account_balances", "account_funding_changes", "account_transfers", "import_batches", "import_movements", "import_rows", "import_effects", "roundup_routing", "statement_balances", "debt_accounts", "debt_balances", "debt_bill_links", "debt_bill_changes",
+                "alembic_version", "income_sources", "official_pay_dates", "bill_occurrences", "payment_accounts", "subscription_changes", "subscription_schedules", "bill_schedules", "account_balances", "account_funding_changes", "account_transfers", "import_batches", "import_movements", "import_rows", "import_effects", "roundup_routing", "statement_balances", "debt_accounts", "debt_balances", "debt_bill_links", "debt_bill_changes", "income_deposits",
             })
             self.assertEqual(
                 {c["name"] for c in inspect(engine).get_columns("official_pay_dates")},
@@ -172,7 +172,7 @@ class DatabaseMigrationTests(unittest.TestCase):
             with restored.connect() as connection:
                 self.assertEqual(connection.scalar(text("PRAGMA integrity_check")), "ok")
                 self.assertEqual(connection.execute(text("PRAGMA foreign_key_check")).all(), [])
-                self.assertEqual(connection.scalar(text("SELECT version_num FROM alembic_version")), "0015_debt_bill_links")
+                self.assertEqual(connection.scalar(text("SELECT version_num FROM alembic_version")), "0017_income_deposit_tags")
         finally:
             restored.dispose()
 
