@@ -2,6 +2,14 @@
 
 ## Current Purpose
 
+### Bill Pay Lab Funding
+
+Bill Pay Lab at `/bills/lab` is the workflow for reviewing recorded balances and funding a pay cycle. Current cycle begins with the latest saved payday on or before today. Next cycle begins with the first saved payday after today. Each uses the following distinct payday as its inclusive funding-deadline cutoff. Earlier deadlines still due during the current cycle and past-due rows shown in that cycle are unchecked for review. The Lab uses confirmed charge amounts where available, otherwise planning amounts and projected occurrences. Unassigned bills use an explicitly chosen destination. Existing set-asides retain their destination until released.
+
+The Lab shows one funding action per destination with a bill breakdown. The amount still needed subtracts set-asides for those specific bills. Existing balances reduce the move only when the operator explicitly chooses to keep part of the destination balance for those bills. That portion is assigned in funding-deadline order. Confirming a completed transfer uses the selected source, approved balance review, and existing transfer protection rules. A transfer and its set-asides save or roll back together. Set-asides alone never change balances. Active set-asides across cycles limit use of both source and destination balances inside the Lab. Older or external account activity may leave a shortfall, which the Lab flags.
+
+Reopening the Lab shows funded and remaining amounts. Releasing an allocation retains its history and leaves the transfer and snapshot balances intact. A saved commitment never expires merely because its cycle ends. Balance adjustments use the existing account pages. Payment Sent/Cleared tracking, withdrawal matching, and Sheets posting remain separate slices.
+
 ### Assign Received Deposits to Income Sources
 
 Open a confirmed incoming external movement in Saved CSV Imports and choose its income source. A deposit already covered by a recorded balance is eligible. Pending rows, duplicate rows, withdrawals, and transfers between tracked accounts are excluded. Each movement can be assigned once, with its posted date and amount shown under Received deposits on the income source page. The assignment has no balance effects and leaves expected pay and the payday calendar intact. An income source can receive a deposit without a scheduled payday. The optional Reimbursement and One-time tags can be used independently or together and edited from the saved import row. They are labels for received deposits and do not change projections or savings balances. Description rules, scheduled-payday reconciliation, and assignment corrections are deferred.

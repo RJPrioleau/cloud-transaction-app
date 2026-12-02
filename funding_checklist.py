@@ -15,31 +15,36 @@ from recurring_dates import scheduled_dates
 MAX_ROWS = 2000
 
 
-def checklist(db, today=None):
+def checklist(db, today=None, *, window=None):
     today = today or date.today()
     accounts = list(db.scalars(select(PaymentAccount).order_by(PaymentAccount.name, PaymentAccount.id)))
     names = {a.id: a.name for a in accounts}
-    pay_date = OfficialPayDate.official_pay_date
-    paydays = list(db.scalars(
-        select(pay_date).where(pay_date >= today).distinct().order_by(pay_date).limit(2)
-    ))
-    payday = paydays[0] if paydays else None
-    cutoff = paydays[1] if len(paydays) == 2 else None
+    if window is None:
+        pay_date = OfficialPayDate.official_pay_date
+        paydays = list(db.scalars(
+            select(pay_date).where(pay_date >= today).distinct().order_by(pay_date).limit(2)
+        ))
+        payday = paydays[0] if paydays else None
+        cutoff = paydays[1] if len(paydays) == 2 else None
+        start = today
+    else:
+        payday, cutoff = window
+        start = payday
     if cutoff is None:
         return dict(today=today, payday=payday, cutoff=None, accounts=accounts, rows=[], version=None)
     stored = list(db.scalars(select(BillOccurrence)))
     plans = {p.bill_schedule_id: p for p in db.scalars(select(DebtBillLink))}
     rows = []
 
-    def add(key, name, amount, due, buffer, account_id, basis, virtual=False, confirmed_amount=None):
+    def add(key, name, amount, due, buffer, account_id, basis, virtual=False, confirmed_amount=None, occurrence_id=None):
         deadline = due - timedelta(days=buffer)
-        if deadline > cutoff:
+        if deadline > cutoff or (window is not None and due < start):
             return
         if len(rows) >= MAX_ROWS:
             raise ValueError('Too many eligible bill occurrences. Review schedules and funding buffers before calculating.')
         rows.append(dict(key=key, name=name, amount_cents=amount, due_date=due, deadline=deadline,
             account_id=account_id, account_name=names.get(account_id) if account_id else None,
-            basis=basis, virtual=virtual, confirmed_amount=confirmed_amount,
+            basis=basis, virtual=virtual, confirmed_amount=confirmed_amount, occurrence_id=occurrence_id,
             past_due=due < today, funding_overdue=deadline < today))
 
     monthly_seen, subscription_seen = set(), set()
@@ -58,7 +63,7 @@ def checklist(db, today=None):
         amount = plan.baseline_cents if plan and charge.due_date >= today else charge.amount_cents
         basis = 'Regular debt payment baseline' if plan and charge.due_date >= today else amount_basis_text(charge)
         add(key, charge.name, amount, charge.due_date, charge.funding_buffer_days, charge.payment_account_id,
-            basis, confirmed_amount=charge.amount_cents if charge.amount_confirmed_at else None)
+            basis, confirmed_amount=charge.amount_cents if charge.amount_confirmed_at else None, occurrence_id=charge.id)
 
     def dates(schedule, frequency):
         # Funding deadlines, not due dates, define eligibility. Generate far enough
@@ -66,7 +71,7 @@ def checklist(db, today=None):
         ordinal = cutoff.toordinal() + schedule.funding_buffer_days + 1
         if ordinal > date.max.toordinal():
             raise ValueError('The funding window exceeds the supported calendar range.')
-        return scheduled_dates(schedule.anchor_date, frequency, today, date.fromordinal(ordinal))
+        return scheduled_dates(schedule.anchor_date, frequency, start, date.fromordinal(ordinal))
 
     for schedule in db.scalars(select(BillSchedule)):
         for due in dates(schedule, 'monthly'):

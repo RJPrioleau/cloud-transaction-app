@@ -17,6 +17,7 @@ Current priority:
 
 ## Current Features
 
+- **Bill Pay Lab** at `/bills/lab` groups funding for the current or next pay cycle. Review account balances, confirm one completed transfer per destination or set aside money already there, and pick up where you left off with saved per-bill funding.
 - Read-only transfer checklist at `/bills/funding`: select main savings as the default for unassigned bills, plan automatically for the first saved payday on or after today and review funding deadlines through the following distinct payday, inclusive, and calculate one total per destination with bill breakdowns. Past-due records are unchecked for review. Deselect already-funded/paid items for this calculation; no balances are subtracted, and no transfers, reservations, or recurring charge records are saved.
 
 - Unsaved snowball/avalanche comparison at `/debts/compare`: review recorded inputs and linked regular baselines, start with $0 extra, and explore hypothetical additions. Both strategies retain the same payment envelope with rollover; outputs include monthly allocations, estimated interest, and relative payoff months. Uses an explicitly acknowledged APR/12 approximation for all debt types, not lender-specific calculations or an affordability recommendation. Bills and financial records are unchanged.

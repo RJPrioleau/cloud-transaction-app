@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bill Pay Lab</title>
+  <style>
+    :root { color-scheme: light; color: #182729; background: #f3f6f5; font: 16px system-ui, sans-serif; }
+    body { margin: 0 auto; max-width: 68rem; padding: 1.5rem; }
+    a { color: #18594d; }
+    nav, .controls { display: flex; gap: 1rem; align-items: end; flex-wrap: wrap; }
+    [aria-current] { font-weight: 700; text-decoration-thickness: 3px; }
+    section, article { border: 1px solid #ccdbd7; background: white; border-radius: .75rem; padding: 1.2rem; margin: 1.25rem 0; }
+    article { background: #f8faf9; }
+    h2, h3 { margin-top: 0; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: .65rem; border-bottom: 1px solid #dee7e4; }
+    .amount { white-space: nowrap; }
+    .field { display: grid; gap: .25rem; }
+    button, select, input:not([type=checkbox]) { font: inherit; padding: .4rem; max-width: 100%; }
+    button { border: 1px solid #18594d; border-radius: .35rem; background: #18594d; color: white; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: default; }
+    .confirm { display: block; margin: .75rem 0; }
+    .notice { padding: .7rem; background: #fff4dc; }
+    [role=status] { padding: .7rem; background: #dff2e8; }
+    small { display: block; }
+  </style>
+</head>
+<body>
+  <nav aria-label="Main navigation">
+    <a href="{{ url_for('home') }}">Dashboard</a>
+    <a href="{{ url_for('bills.index') }}">Bills</a>
+    <a href="{{ url_for('funding.lab') }}" aria-current="page">Bill Pay Lab</a>
+  </nav>
+  <h1>Bill Pay Lab</h1>
+  <nav aria-label="Pay cycle">
+    <a href="{{ url_for('funding.lab', cycle='current', default=default_id) }}" {% if cycle == 'current' %}aria-current="page"{% endif %}>Current cycle</a>
+    <a href="{{ url_for('funding.lab', cycle='next', default=default_id) }}" {% if cycle == 'next' %}aria-current="page"{% endif %}>Next cycle</a>
+  </nav>
+  {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+  {% if message %}<p role="status">{{ message }}</p>{% endif %}
+  {% if plan.cutoff %}
+  <p>Paycheck dated <strong>{{ plan.payday }}</strong>. Covers funding deadlines through <strong>{{ plan.cutoff }}</strong>, including that day.</p>
+  {% else %}
+  <p class="notice">There aren't two saved paydays for this cycle. <a href="{{ url_for('income.calendar') }}">Review the pay calendar</a>.</p>
+  {% endif %}
+
+  <section>
+    <h2>Review balances</h2>
+    <p>Open an account to confirm or update its balance before recording funding. Set-asides include commitments from all cycles.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Account</th><th>Recorded balance</th><th>As of</th><th>Set aside</th></tr></thead>
+      <tbody>
+      {% for id, account in plan.accounts.items() %}
+        {% set balance = plan.balances.get(id) %}
+        <tr><td><a href="{{ url_for('accounts.detail', account_id=id) }}">{{ account.name }}</a><small>{{ account.funding_policy | capitalize }}</small></td>
+          <td class="amount">{{ '$' + money(balance.amount_cents) if balance else 'Unknown' }}</td>
+          <td>{{ balance.balance_date if balance else '—' }}</td>
+          <td class="amount">${{ money(plan.reserved.get(id, 0)) }}
+          {% if balance and balance.amount_cents < plan.reserved.get(id, 0) %}<small>Recorded balance is below the amount set aside.</small>{% endif %}</td>
+        </tr>
+      {% else %}<tr><td colspan="4">Add accounts before planning transfers.</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+
+  {% if plan.cutoff %}
+  <section>
+    <h2>Fund bills by destination</h2>
+    {% if plan.unassigned or default_id %}
+    <form method="get" class="controls">
+      <input type="hidden" name="cycle" value="{{ cycle }}">
+      <label class="field">Destination for unassigned bills
+        <select name="default">
+          <option value="">Choose an account</option>
+          {% for id, account in plan.accounts.items() %}<option value="{{ id }}" {% if id == default_id %}selected{% endif %}>{{ account.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <button>Show plan</button>
+    </form>
+    {% endif %}
+    {% if plan.unassigned %}
+    <ul>{% for row in plan.unassigned %}<li>{{ row.name }} · ${{ money(row.remaining) }} · due {{ row.due_date }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% for id, rows in plan.groups.items() %}
+    {% set remaining = rows | rejectattr('conflict') | rejectattr('needs_review') | sum(attribute='remaining') %}
+    <article>
+      <h3>{{ plan.accounts[id].name }}</h3>
+      <form method="post" data-funding>
+        <input type="hidden" name="token" value="{{ token }}">
+        <input type="hidden" name="version" value="{{ plan.version }}">
+        <input type="hidden" name="destination" value="{{ id }}">
+        <div class="table-wrap"><table>
+          <thead><tr><th>Include bill</th><th>Due</th><th>Funding deadline</th><th>Needed</th><th>Set aside</th><th>Still needed</th></tr></thead>
+          <tbody>
+          {% for row in rows %}
+          <tr>
+            <td><label>
+              {% if row.remaining and not row.conflict %}<input type="checkbox" name="bill" value="{{ row.key }}" data-cents="{{ row.remaining }}" {% if not row.needs_review %}checked{% endif %}>{% endif %}
+              {{ row.name }}</label>
+              {% if row.earlier %}<small>Earlier cycle deadline</small>{% endif %}
+              {% if row.past_due %}<small>Past due. Include if it still needs funding.</small>{% endif %}
+              {% if row.conflict %}<small>Release the set-aside in the former destination before funding here.</small>{% endif %}
+              {% if row.virtual %}<small>Projected occurrence</small>{% endif %}
+              {% if row.confirmed_amount is not none %}<small>Confirmed amount</small>{% endif %}
+            </td>
+            <td>{{ row.due_date }}</td><td>{{ row.deadline }}</td>
+            <td class="amount">${{ money(row.amount_cents) }}</td><td class="amount">${{ money(row.assigned) }}</td>
+            <td class="amount">{% if row.remaining %}${{ money(row.remaining) }}{% else %}Funded{% endif %}</td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+        {% if rows | rejectattr('conflict') | sum(attribute='remaining') %}
+        <p>Only enter money to keep here if you’re choosing to set it aside for these bills.</p>
+        <div class="controls">
+          <label class="field">Keep in destination ($)<input name="keep" inputmode="decimal" value="0.00"></label>
+          <label class="field">Move into destination ($)<input name="transfer_amount" inputmode="decimal" value="{{ money(remaining) }}" required></label>
+          <label class="field">Transfer from
+            <select name="source">
+              <option value="">Choose after making the transfer</option>
+              {% for source, account in plan.accounts.items() if source != id %}<option value="{{ source }}">{{ account.name }}</option>{% endfor %}
+            </select>
+          </label>
+          <label class="field">Transfer date<input name="transfer_date" type="date" value="{{ plan.today }}" max="{{ plan.today }}"></label>
+        </div>
+        <label class="confirm"><input type="checkbox" name="override" value="yes"> I authorize the use of protected money for this funding, if applicable.</label>
+        <label class="confirm"><input type="checkbox" name="confirm" value="yes" required> I reviewed the recorded balances and will set aside these amounts. Any transfer was completed and is still missing from the recorded balances.</label>
+        <button>Confirm funding for {{ plan.accounts[id].name }}</button>
+        {% endif %}
+      </form>
+    </article>
+    {% else %}
+      {% if not plan.unassigned %}<p>No bills in this funding window.</p>{% endif %}
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if plan.active %}
+  <section>
+    <h2>Active set-asides</h2>
+    <p>Release a set-aside to free its allocation. This leaves the account balance and any recorded transfer as they are.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Bill</th><th>Destination</th><th>Amount</th><th>Recorded</th><th></th></tr></thead>
+      <tbody>
+      {% for item in plan.active %}
+      <tr><td>{{ item.bill_name }}</td><td>{{ plan.accounts[item.account_id].name }}</td>
+        <td class="amount">${{ money(item.amount_cents) }}</td><td>{{ item.created_at.date() }}</td>
+        <td><form method="post">
+          <input type="hidden" name="token" value="{{ token }}">
+          <input type="hidden" name="version" value="{{ plan.version }}">
+          <input type="hidden" name="allocation_id" value="{{ item.id }}">
+          <button name="action" value="release" aria-label="Release set-aside for {{ item.bill_name }}">Release</button>
+        </form></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+  {% endif %}
+  <script>
+    for (const form of document.querySelectorAll('form[data-funding]')) {
+      const keep = form.elements.keep;
+      if (!keep) continue;
+      const move = form.elements.transfer_amount;
+      move.readOnly = true;
+      function refresh() {
+        const selected = form.querySelectorAll('input[data-cents]:checked');
+        const total = Array.from(selected).reduce((sum, bill) => sum + BigInt(bill.dataset.cents), 0n);
+        const value = keep.value.trim() || '0';
+        const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value);
+        const kept = match ? BigInt(match[1]) * 100n + BigInt((match[2] || '').padEnd(2, '0')) : null;
+        keep.setCustomValidity(kept === null || kept > total ? 'Enter an amount between zero and the selected bills total.' : '');
+        const remaining = kept !== null && kept <= total ? total - kept : 0n;
+        move.value = String(remaining / 100n) + '.' + String(remaining % 100n).padStart(2, '0');
+        form.elements.source.required = remaining > 0n;
+        form.elements.transfer_date.required = remaining > 0n;
+        form.querySelector('button').disabled = selected.length === 0;
+      }
+      form.addEventListener('input', refresh);
+      refresh();
+    }
+  </script>
+</body>
+</html>

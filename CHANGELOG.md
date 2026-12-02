@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added Bill Pay Lab with current and next pay cycles, recorded balance review, grouped funding by destination, confirmed transfers, and persistent per-bill set-asides. Release and stale-state checks protect against reallocation and duplicate recording.
+
 - Added manual income-source assignment for confirmed incoming external CSV movements, including historical deposits already included in balances. Source pages show received amounts and posted dates separately from projections. Migration `0016_income_deposits` adds links to existing movements. Optional editable Reimbursement and One-time tags distinguish individual deposits on the source page.
 
 - The bill transfer checklist automatically plans for the first saved payday on or after today and includes funding deadlines through the following distinct saved payday, including that day. Both dates are required.
