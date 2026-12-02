@@ -2,7 +2,7 @@
 
 ## Debt And Expense Phase — Approved Slice 1
 
-- [x] Separately approved read-only bill transfer checklist: next saved payday cutoff inclusive, funding deadlines, per-destination totals with main-savings default, unsaved deselection and recurrence previews. No commitment/transfer/payment writes or affordability claim. Visual acceptance pending.
+- [x] Separately approved read-only bill transfer checklist: automatic next-paycheck window through the following distinct saved payday, inclusive, funding deadlines, per-destination totals with main-savings default, unsaved deselection and recurrence previews. No commitment/transfer/payment writes or affordability claim. Visual acceptance pending.
 
 - [x] Explicit recurring bill/debt links and user-controlled regular monthly baselines, with audit/replay/stale safeguards. Future unconfirmed estimates use the baseline; confirmed and historical amounts are preserved. Current remaining due, payment/fee splits, extra allocations, and automatic paid-off handling remain deferred. See `docs/PRODUCT.md`.
 

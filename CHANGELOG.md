@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The bill transfer checklist automatically plans for the first saved payday on or after today and includes funding deadlines through the following distinct saved payday, including that day. Both dates are required.
+
 - Added a read-only bill transfer checklist through the next saved payday, with inclusive funding deadlines, explicit main-savings default, assigned-account grouping, selected-bill totals, separate past-due review, and stale-checklist detection. Missing recurring occurrences are previewed without persistence; linked debt baselines and estimate labels are preserved. No financial records, assignments, or Sheets data change.
 
 - Added unsaved snowball/avalanche scenarios with editable hypothetical extra funding ($0 default), linked baseline prefills and temporary unlinked payment inputs. Same-envelope rollover, capped payments, monthly allocations, payoff months, and complete-only interest-savings comparison use an explicit APR/12 approximation. No affordability calculation, saved strategy, migration, financial-record changes, or Sheets writes.

@@ -22,7 +22,7 @@ def index():
                     {r['key'] for r in preview['rows'] if not r['past_due']})
         if request.method == 'POST':
             if not preview['version'] or request.form.get('version') != preview['version']:
-                raise ValueError('Bills or the next payday changed. Review the refreshed list and calculate again.')
+                raise ValueError('Bills or the paycheck window changed. Review the refreshed list and calculate again.')
             totals = transfer_totals(preview, default_id, selected)
     except ValueError as invalid:
         error, status = str(invalid), 400

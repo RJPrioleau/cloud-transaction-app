@@ -3,12 +3,12 @@ from datetime import date, timedelta
 from hashlib import sha256
 import json
 
-from sqlalchemy import select, func
+from sqlalchemy import select
 
 from account_models import PaymentAccount
 from bill_models import BillOccurrence, BillSchedule, SubscriptionSchedule
 from debt_models import DebtBillLink
-from income_models import OfficialPayDate, IncomeSource
+from income_models import OfficialPayDate
 from monthly_bill_repository import estimate_amount, amount_basis_text
 from recurring_dates import scheduled_dates
 
@@ -19,11 +19,14 @@ def checklist(db, today=None):
     today = today or date.today()
     accounts = list(db.scalars(select(PaymentAccount).order_by(PaymentAccount.name, PaymentAccount.id)))
     names = {a.id: a.name for a in accounts}
-    cutoff = db.scalar(select(func.min(OfficialPayDate.official_pay_date)).where(OfficialPayDate.official_pay_date > today))
+    pay_date = OfficialPayDate.official_pay_date
+    paydays = list(db.scalars(
+        select(pay_date).where(pay_date >= today).distinct().order_by(pay_date).limit(2)
+    ))
+    payday = paydays[0] if paydays else None
+    cutoff = paydays[1] if len(paydays) == 2 else None
     if cutoff is None:
-        return dict(today=today, cutoff=None, payday_sources=[], accounts=accounts, rows=[], version=None)
-    sources = list(db.scalars(select(IncomeSource.name).join(OfficialPayDate,
-        OfficialPayDate.income_source_id == IncomeSource.id).where(OfficialPayDate.official_pay_date == cutoff).distinct()))
+        return dict(today=today, payday=payday, cutoff=None, accounts=accounts, rows=[], version=None)
     stored = list(db.scalars(select(BillOccurrence)))
     plans = {p.bill_schedule_id: p for p in db.scalars(select(DebtBillLink))}
     rows = []
@@ -82,13 +85,15 @@ def checklist(db, today=None):
                 add(f'subscription:{schedule.id}:{due}', schedule.name, schedule.amount_cents, due,
                     schedule.funding_buffer_days, schedule.payment_account_id, 'Scheduled subscription', virtual=True)
     rows.sort(key=lambda r: (r['past_due'], r['deadline'], r['due_date'], r['name'], r['key']))
-    version = sha256(json.dumps(dict(cutoff=cutoff, rows=rows), default=str, sort_keys=True).encode()).hexdigest()
-    return dict(today=today, cutoff=cutoff, payday_sources=sources, accounts=accounts, rows=rows, version=version)
+    version = sha256(json.dumps(
+        dict(payday=payday, cutoff=cutoff, rows=rows), default=str, sort_keys=True
+    ).encode()).hexdigest()
+    return dict(today=today, payday=payday, cutoff=cutoff, accounts=accounts, rows=rows, version=version)
 
 
 def transfer_totals(preview, default_account_id, selected_keys):
     if preview['cutoff'] is None:
-        raise ValueError('No future saved payday. Add a pay date before calculating a transfer checklist.')
+        raise ValueError('Save a planned payday and a later payday before calculating a transfer checklist.')
     default = next((a for a in preview['accounts'] if a.id == default_account_id and a.kind == 'account'), None)
     if default is None:
         raise ValueError('Select the existing account that is your main savings.')

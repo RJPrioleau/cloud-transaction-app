@@ -26,6 +26,7 @@ class FundingChecklistTests(unittest.TestCase):
         with session_scope(self.engine) as db:
             source=create_income_source(db,'Example payroll')
             self.source_id=source.id
+            create_official_pay_date(db,source.id,self.today+timedelta(days=1))
             create_official_pay_date(db,source.id,self.cutoff)
             self.savings=create_account(db,'Example bills savings')
 
@@ -44,17 +45,30 @@ class FundingChecklistTests(unittest.TestCase):
     def test_deadlines_include_payday_and_due_dates_after_payday(self):
         self.bill('Before',days=5)
         self.bill('On cutoff',days=10,buffer=3)
+        self.bill('Due on cutoff',days=7,buffer=0)
         self.bill('Too late',days=11,buffer=3)
         rows=self.preview()['rows']
-        self.assertEqual({r['name'] for r in rows},{'Before','On cutoff'})
+        self.assertEqual({r['name'] for r in rows},{'Before','On cutoff','Due on cutoff'})
         self.assertEqual(next(r for r in rows if r['name']=='On cutoff')['deadline'],self.cutoff)
 
-    def test_next_payday_is_strictly_after_today_across_all_sources(self):
+    def test_window_uses_distinct_paydays_starting_today_across_all_sources(self):
         with session_scope(self.engine) as db:
             create_official_pay_date(db,self.source_id,self.today)
             other=create_income_source(db,'Other payroll')
-            create_official_pay_date(db,other.id,self.today+timedelta(days=2))
-        self.assertEqual(self.preview()['cutoff'],self.today+timedelta(days=2))
+            create_official_pay_date(db,other.id,self.today)
+        preview=self.preview()
+        self.assertEqual(preview['payday'],self.today)
+        self.assertEqual(preview['cutoff'],self.today+timedelta(days=1))
+
+    def test_one_payday_needs_a_following_payday(self):
+        with self.engine.begin() as conn:
+            conn.execute(text('DELETE FROM official_pay_dates WHERE official_pay_date = :cutoff'),
+                         {'cutoff': self.cutoff.isoformat()})
+        self.assertIsNone(self.preview()['cutoff'])
+        response=self.client.get('/bills/funding')
+        self.assertEqual(response.status_code,200)
+        self.assertIn(b'Save a later payday',response.data)
+        self.assertNotIn(b'Calculate totals by destination',response.data)
 
     def test_no_future_payday_shows_no_guessed_total(self):
         with self.engine.begin() as conn:
@@ -62,7 +76,7 @@ class FundingChecklistTests(unittest.TestCase):
         self.assertIsNone(self.preview()['cutoff'])
         response=self.client.get('/bills/funding')
         self.assertEqual(response.status_code,200)
-        self.assertIn(b'No saved payday after today',response.data)
+        self.assertIn(b'No saved payday today or later',response.data)
         self.assertNotIn(b'Selected funding total',response.data)
 
     def test_grouping_uses_default_only_for_unassigned_and_does_not_subtract_balances(self):
