@@ -181,6 +181,11 @@ def save_balance_form(db, account, amount):
 
 @accounts.route("/accounts/<account_id>", methods=["GET", "POST"])
 def detail(account_id):
+    lab_cycle = request.args.get("lab_cycle")
+    lab_context = ({"lab_cycle": lab_cycle, "lab_default": request.args.get("lab_default", "")}
+                   if lab_cycle in ("current", "next") else {})
+    lab_url = (url_for("funding.lab", cycle=lab_cycle, default=lab_context["lab_default"])
+               if lab_context else None)
     token_key = "account_detail_token_" + account_id
     token = session.setdefault(token_key, secrets.token_urlsafe(32))
     if request.method == "POST" and not secrets.compare_digest(token, request.form.get("token", "")):
@@ -210,7 +215,10 @@ def detail(account_id):
                         raise ValueError("Choose Save details or Record balance.")
             if request.method == "POST":
                 session.pop(token_key, None)
-                return redirect(url_for("accounts.detail", account_id=account_id), code=303)
+                if action == "balance" and lab_url:
+                    session["bill_lab_message"] = "Balance recorded."
+                    return redirect(lab_url, code=303)
+                return redirect(url_for("accounts.detail", account_id=account_id, **lab_context), code=303)
         except ValueError as invalid:
             error, status = str(invalid), 400
         with session_scope(engine) as db:
@@ -221,7 +229,8 @@ def detail(account_id):
         values = request.form if request.method == "POST" else {}
         return render_template("account_detail.html", account=account, history=history, values=values,
                                token=token, error=error, today=date.today().isoformat(),
-                               net_amount_text=net_amount_text, funding_history=funding_history), status
+                               net_amount_text=net_amount_text, funding_history=funding_history,
+                               lab_url=lab_url), status
     except SQLAlchemyError:
         current_app.logger.exception("Account balance history unavailable")
         return render_template("accounts.html", unavailable=True), 503

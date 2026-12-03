@@ -38,7 +38,7 @@
     <a href="{{ url_for('funding.lab', cycle='current', default=default_id) }}" {% if cycle == 'current' %}aria-current="page"{% endif %}>Current cycle</a>
     <a href="{{ url_for('funding.lab', cycle='next', default=default_id) }}" {% if cycle == 'next' %}aria-current="page"{% endif %}>Next cycle</a>
   </nav>
-  {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+  {% if error %}<p class="notice" id="funding-error" role="alert" tabindex="-1"><strong>Nothing was saved.</strong> {{ error }}</p>{% endif %}
   {% if message %}<p role="status">{{ message }}</p>{% endif %}
   {% if plan.cutoff %}
   <p>Paycheck dated <strong>{{ plan.payday }}</strong>. Covers funding deadlines through <strong>{{ plan.cutoff }}</strong>, including that day.</p>
@@ -54,7 +54,7 @@
       <tbody>
       {% for id, account in plan.accounts.items() %}
         {% set balance = plan.balances.get(id) %}
-        <tr><td><a href="{{ url_for('accounts.detail', account_id=id) }}">{{ account.name }}</a><small>{{ account.funding_policy | capitalize }}</small></td>
+        <tr><td><a href="{{ url_for('accounts.detail', account_id=id, lab_cycle=cycle, lab_default=default_id) }}">{{ account.name }}</a><small>{{ account.funding_policy | capitalize }}</small></td>
           <td class="amount">{{ '$' + money(balance.amount_cents) if balance else 'Unknown' }}</td>
           <td>{{ balance.balance_date if balance else '—' }}</td>
           <td class="amount">${{ money(plan.reserved.get(id, 0)) }}
@@ -160,6 +160,7 @@
   </section>
   {% endif %}
   <script>
+    document.getElementById('funding-error')?.focus();
     for (const form of document.querySelectorAll('form[data-funding]')) {
       const keep = form.elements.keep;
       if (!keep) continue;

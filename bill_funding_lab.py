@@ -11,6 +11,7 @@ from account_repository import latest_balances
 from bill_funding_models import BillSetAside
 from funding_checklist import checklist
 from income_models import OfficialPayDate
+from income_repository import net_amount_text
 from transfer_repository import record_transfer
 
 
@@ -85,9 +86,19 @@ def confirm_funding(db, *, cycle, default_id, version, destination, selected, ke
         raise ValueError("Confirm use of protected money before setting it aside.")
     transfer = None
     if transfer_amount:
+        if source not in plan["accounts"] or source == destination:
+            raise ValueError("Choose a different account to transfer from.")
+        source_name = plan["accounts"][source].name
         source_balance = balances.get(source)
-        if source_balance is None or transfer_amount > source_balance.amount_cents - reserved[source]:
-            raise ValueError("Choose a source with a confirmed balance covering the transfer and its existing set-asides.")
+        if source_balance is None:
+            raise ValueError(f"{source_name} has no recorded balance. Record its current balance first.")
+        available = max(0, source_balance.amount_cents - reserved[source])
+        if transfer_amount > available:
+            raise ValueError(
+                f"{source_name} can cover ${net_amount_text(available)} after existing set-asides. "
+                f"This transfer needs ${net_amount_text(transfer_amount)}. "
+                "Choose another source or update the balance if it has changed."
+            )
         transfer = record_transfer(db, source, destination, transfer_amount, transfer_date, secrets.token_hex(32),
                                    source_balance.id, dest_balance.id, confirmed=True, override_protection=override,
                                    note="Confirmed in Bill Pay Lab", today=plan["today"])
@@ -105,7 +116,7 @@ def locked_plan(db, cycle, default_id, version, today=None):
     db.execute(update(PaymentAccount).values(name=PaymentAccount.name))
     plan = funding_plan(db, cycle, default_id, today)
     if version != plan["version"]:
-        raise ValueError("Bills, balances, or set-asides changed. Review the refreshed plan before saving.")
+        raise ValueError("This plan was out of date. The latest bills, balances, and set-asides are shown below. Review them before trying again.")
     return plan
 
 

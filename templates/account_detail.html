@@ -4,6 +4,7 @@
 <style>body{font-family:Arial,sans-serif;max-width:1000px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input:not([type=checkbox]),select{display:block;padding:.5rem}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.7rem;border-bottom:1px solid #ccc}[role=alert]{color:#a00}</style>
 </head><body>
 <a href="{{ url_for('accounts.index') }}">Back to accounts and vaults</a>
+{% if lab_url %} | <a href="{{ lab_url }}">Back to Bill Pay Lab</a>{% endif %}
 <h1>{{ account.name }}</h1>
 <p><a href="{{ url_for('accounts.transfers') }}">Record a completed transfer / view transfer history</a></p>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
@@ -37,7 +38,7 @@
 <label>As of <input type="date" name="balance_date" max="{{ today }}" value="{{ balance_values.get('balance_date', today) }}" required></label>
 <label>Note (optional) <input name="note" maxlength="200" value="{{ balance_values.get('note','') }}"></label>
 <label><input type="checkbox" name="confirm_balance" value="yes" required {% if balance_values.get('confirm_balance') == 'yes' %}checked{% endif %}> I confirm this balance is the amount held here on that date.</label>
-<button type="submit">Record balance</button></form>
+<button type="submit">{{ 'Record balance and return to Bill Pay Lab' if lab_url else 'Record balance' }}</button></form>
 <h2>Balance history</h2>
 <table><thead><tr><th>As of</th><th>Balance</th><th>Note</th><th>Recorded at (UTC)</th></tr></thead><tbody>
 {% for balance in history %}<tr><td>{{ balance.balance_date }}</td><td>${{ net_amount_text(balance.amount_cents) }}</td><td>{{ balance.note or '—' }}</td><td>{{ balance.created_at }}</td></tr>{% else %}<tr><td colspan="4">No recorded balances.</td></tr>{% endfor %}

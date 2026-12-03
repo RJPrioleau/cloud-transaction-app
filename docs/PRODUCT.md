@@ -8,7 +8,7 @@ Bill Pay Lab at `/bills/lab` is the workflow for reviewing recorded balances and
 
 The Lab shows one funding action per destination with a bill breakdown. The amount still needed subtracts set-asides for those specific bills. Existing balances reduce the move only when the operator explicitly chooses to keep part of the destination balance for those bills. That portion is assigned in funding-deadline order. Confirming a completed transfer uses the selected source, approved balance review, and existing transfer protection rules. A transfer and its set-asides save or roll back together. Set-asides alone never change balances. Active set-asides across cycles limit use of both source and destination balances inside the Lab. Older or external account activity may leave a shortfall, which the Lab flags.
 
-Reopening the Lab shows funded and remaining amounts. Releasing an allocation retains its history and leaves the transfer and snapshot balances intact. A saved commitment never expires merely because its cycle ends. Balance adjustments use the existing account pages. Payment Sent/Cleared tracking, withdrawal matching, and Sheets posting remain separate slices.
+Reopening the Lab shows funded and remaining amounts. Releasing an allocation retains its history and leaves the transfer and snapshot balances intact. A saved commitment never expires merely because its cycle ends. Account pages opened from the Lab link back to the same cycle and destination selection and return there automatically after recording a balance. Payment Sent/Cleared tracking, withdrawal matching, and Sheets posting remain separate slices.
 
 ### Assign Received Deposits to Income Sources
 

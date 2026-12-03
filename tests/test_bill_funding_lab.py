@@ -48,6 +48,22 @@ class BillFundingLabTests(unittest.TestCase):
         with self.client.session_transaction() as cookie:
             return cookie["bill_lab_token"]
 
+    def test_balance_update_returns_to_the_same_lab_plan(self):
+        lab = f"{self.path}?cycle=next&default={self.destination}"
+        account = f"/accounts/{self.checking}?lab_cycle=next&lab_default={self.destination}"
+        self.assertIn(account.replace("&", "&amp;").encode(), self.client.get(lab).data)
+        page = self.client.get(account)
+        self.assertIn(b"Back to Bill Pay Lab", page.data)
+        self.assertIn(b"Record balance and return to Bill Pay Lab", page.data)
+        with self.client.session_transaction() as cookie:
+            token = cookie[f"account_detail_token_{self.checking}"]
+        data = dict(token=token, action="balance", balance="25.00",
+                    balance_date=self.today.isoformat(), confirm_balance="yes")
+        response = self.client.post(account, data=data, follow_redirects=True)
+        self.assertEqual(response.history[0].location, lab)
+        self.assertIn(b"Balance recorded.", response.data)
+        self.assertIn(b"$25.00", response.data)
+
     def test_grouped_transfer_and_checking_set_aside_persist(self):
         response = self.client.get(self.path)
         self.assertEqual(response.status_code, 200)
@@ -62,10 +78,17 @@ class BillFundingLabTests(unittest.TestCase):
             "keep": "0", "transfer_amount": "265.00", "source": self.source,
             "transfer_date": self.today.isoformat(), "confirm": "yes",
         }
+        insufficient = self.client.post(self.path, data={**data, "source": self.checking})
+        self.assertEqual(insufficient.status_code, 400)
+        self.assertIn(b"Nothing was saved.", insufficient.data)
+        self.assertIn(b"Example checking can cover $20.00 after existing set-asides.", insufficient.data)
+        self.assertIn(b"This transfer needs $265.00.", insufficient.data)
         self.assertEqual(self.client.post(self.path, data=data).status_code, 400)
         data["override"] = "yes"
         self.assertEqual(self.client.post(self.path, data=data).status_code, 303)
-        self.assertEqual(self.client.post(self.path, data=data).status_code, 400)
+        stale = self.client.post(self.path, data=data)
+        self.assertEqual(stale.status_code, 400)
+        self.assertIn(b"This plan was out of date.", stale.data)
         plan = self.plan()
         self.assertTrue(all(row["remaining"] == 0 for row in plan["groups"][self.destination]
                             if row["due_date"] >= self.today))
