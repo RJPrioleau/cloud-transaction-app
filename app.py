@@ -2,7 +2,7 @@ import os
 import webbrowser
 import threading
 import secrets
-from budget_sheet import clear_test_imports, import_transactions_to_worksheet, open_budget_worksheet
+from budget_sheet import clear_test_imports, import_transactions_to_worksheet, open_budget_worksheet, worksheet_write_lock
 from upload_processing import process_uploaded_files
 from upload_report import (
     build_budget_summary,
@@ -35,6 +35,7 @@ def open_browser():
     webbrowser.open("http://127.0.0.1:5000")
 app = Flask(__name__)
 app.secret_key = secrets.token_hex(32)
+app.config.update(BUDGET_SPREADSHEET_NAME=SPREADSHEET_NAME, BUDGET_CREDENTIALS_FILE=CREDENTIALS_FILE)
 app.register_blueprint(income)
 app.register_blueprint(bills)
 app.register_blueprint(accounts)
@@ -70,7 +71,8 @@ def reset_test():
 
     try:
         worksheet = open_budget_worksheet(CREDENTIALS_FILE, SPREADSHEET_NAME, "TEST")
-        cleared_ranges = clear_test_imports(worksheet)
+        with worksheet_write_lock:
+            cleared_ranges = clear_test_imports(worksheet)
         return render_template("reset_test.html", completed=True, changed=bool(cleared_ranges))
     except Exception as error:
         return render_template("upload_error.html", error_message=str(error)), 500

@@ -1,17 +1,21 @@
 """Read-only transfer arithmetic, separate from confirmed moves/reservations."""
 from datetime import date
+from pathlib import Path
 import secrets
 
-from flask import Blueprint, current_app, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
 from sqlalchemy.exc import SQLAlchemyError
 
 from database import create_database_engine, session_scope
+from budget_sheet import open_budget_worksheet, post_cleared_payment
 from bill_funding_lab import (
     clear_sent_payment, confirm_funding, funding_plan, mark_payment_sent, release_funding,
     undo_payment_sent, withdrawal_suggestions,
 )
 from funding_checklist import checklist, transfer_totals
 from income_repository import net_amount_text, parse_net_cents
+from cleared_payment_sheet import cleared_sheet_entry
+from transaction_processor import CATEGORY_RULES
 
 funding = Blueprint('funding', __name__)
 
@@ -40,6 +44,53 @@ def index():
         engine.dispose()
     return render_template('funding_checklist.html', preview=preview, totals=totals, error=error,
         selected=selected, default_id=default_id, money=net_amount_text), status
+
+
+@funding.route('/bills/lab/payments/<int:payment_id>/sheets', methods=['GET', 'POST'])
+def payment_sheet(payment_id):
+    token = session.setdefault('payment_sheet_token', secrets.token_urlsafe(32))
+    if request.method == 'POST' and not secrets.compare_digest(token, request.form.get('token', '')):
+        return 'Form expired. Reopen the payment before posting to Sheets.', 400
+    engine = create_database_engine(current_app.config.get('DATABASE_URL'))
+    try:
+        with session_scope(engine) as db:
+            entry = cleared_sheet_entry(db, payment_id)
+    except ValueError as invalid:
+        return str(invalid), 409
+    except SQLAlchemyError as unavailable:
+        current_app.logger.error('Cleared payment unavailable (%s)', type(unavailable).__name__)
+        return 'The cleared payment could not be loaded. Check the database connection.', 503
+    finally:
+        engine.dispose()
+    if entry is None:
+        abort(404)
+
+    workbook = current_app.config.get('BUDGET_SPREADSHEET_NAME')
+    credentials = current_app.config.get('BUDGET_CREDENTIALS_FILE')
+    transaction = entry['transaction']
+    result, error, status = None, None, 200
+    if request.method == 'POST':
+        transaction['budget_name'] = category = request.form.get('category', '').strip()
+        if not category or len(category) > 200:
+            error, status = 'Enter the exact budget category from your workbook.', 400
+        elif request.form.get('confirm') != 'yes':
+            error, status = 'Confirm the workbook, worksheet, and category before posting.', 400
+        elif not workbook or not credentials or not Path(credentials).is_file():
+            error, status = 'Configure Google Sheets service-account credentials before posting.', 400
+        else:
+            try:
+                worksheet = open_budget_worksheet(credentials, workbook, entry['worksheet'])
+                result = post_cleared_payment(worksheet, transaction, expected_category=request.form.get('expected_category'))
+                if result[0] == 'conflict':
+                    status = 409
+            except ValueError as invalid:
+                error, status = str(invalid), 409
+            except Exception as unavailable:
+                current_app.logger.error('Payment Sheets posting unavailable (%s)', type(unavailable).__name__)
+                error, status = 'Sheets could not confirm the result. Review or retry the same payment.', 502
+    categories = sorted({name for _, name in CATEGORY_RULES} | {'Apple Music', 'iCloud +', 'MISC'})
+    return render_template('bill_payment_sheet.html', entry=entry, workbook=workbook, token=token,
+                           result=result, error=error, categories=categories, money=net_amount_text), status
 
 
 @funding.route('/bills/lab', methods=['GET', 'POST'])

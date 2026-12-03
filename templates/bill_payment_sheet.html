@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Review cleared payment for Sheets</title>
+  <style>
+    body { margin: 2rem auto; max-width: 42rem; padding: 0 1rem; color: #182729; background: #f3f6f5; font: 16px system-ui, sans-serif; }
+    main { padding: 1.25rem; background: white; border: 1px solid #ccdbd7; border-radius: .75rem; }
+    a { color: #18594d; }
+    label { display: block; margin: 1rem 0; }
+    dt { font-weight: 700; }
+    dd { margin: 0 0 .6rem; overflow-wrap: anywhere; }
+    input, button { font: inherit; }
+    input:not([type=checkbox]), button { padding: .4rem; }
+    [role=alert] { padding: .7rem; background: #fff4dc; }
+  </style>
+</head>
+<body>
+<p><a href="{{ url_for('funding.lab') }}">Back to Bill Pay Lab</a></p>
+<main>
+  {% set transaction = entry.transaction %}
+  <h1>{{ entry.payment.bill_name }}</h1>
+  <h2>Review cleared payment for Sheets</h2>
+  <dl>
+    <dt>Workbook</dt><dd>{{ workbook or 'Not configured' }}</dd>
+    <dt>Worksheet</dt><dd>{{ entry.worksheet }}</dd>
+    <dt>Posted withdrawal</dt><dd>{{ transaction.date }} · ${{ money(entry.payment.amount_cents) }}</dd>
+    <dt>Account label</dt><dd>{{ transaction.account }}</dd>
+    <dt>Bank description</dt><dd>{{ transaction.description }}</dd>
+  </dl>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if result and result[0] in ('added', 'existing', 'updated') %}
+    <p role="status">
+      {% if result[0] == 'added' %}Posted to row {{ result[1] }}.
+      {% elif result[0] == 'existing' %}Already in row {{ result[1] }}. No duplicate was added.
+      {% else %}Updated the category in row {{ result[1] }}.{% endif %}
+      Budget category <strong>{{ transaction.budget_name }}</strong>.
+    </p>
+  {% elif result and result[0] == 'conflict' %}
+    <p role="alert">Row {{ result[1] }} already contains this withdrawal under <strong>{{ result[2] or 'a blank category' }}</strong>. Choose whether to change that row to <strong>{{ transaction.budget_name }}</strong>.</p>
+    <form method="post">
+      <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="confirm" value="yes">
+      <input type="hidden" name="expected_category" value="{{ result[2] }}">
+      <input type="hidden" name="category" value="{{ transaction.budget_name }}">
+      <button>Update category in Sheets</button>
+    </form>
+    <p><a href="{{ url_for('funding.payment_sheet', payment_id=entry.payment.id) }}">Review again</a></p>
+  {% else %}
+    <form method="post">
+      <input type="hidden" name="token" value="{{ token }}">
+      <label>Budget category as written in the workbook
+        <input name="category" list="categories" value="{{ transaction.budget_name }}" maxlength="200" required>
+      </label>
+      <datalist id="categories">{% for category in categories %}<option value="{{ category }}">{% endfor %}</datalist>
+      <label><input type="checkbox" name="confirm" value="yes" required> I confirm the workbook, worksheet, and category above.</label>
+      <button>Post cleared payment to Sheets</button>
+    </form>
+  {% endif %}
+</main>
+</body>
+</html>

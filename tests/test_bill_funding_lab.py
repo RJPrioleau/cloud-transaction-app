@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 import unittest
+from unittest.mock import Mock, patch
 
 from sqlalchemy import event, select
 
@@ -15,6 +16,7 @@ from import_repository import apply_row, save_import
 from income_repository import create_income_source, create_official_pay_date
 import tests.test_account_balances as account_tests
 from tests.test_movement_review import csv_bytes
+from transaction_processor import MONTH_CHOICES
 
 
 class BillFundingLabTests(unittest.TestCase):
@@ -228,3 +230,51 @@ class BillFundingLabTests(unittest.TestCase):
         response = self.client.get(self.path)
         self.assertIn(b"Recently cleared payments", response.data)
         self.assertIn(b"No matching confirmed withdrawal yet.", response.data)
+
+        sheet_path = f"{self.path}/payments/{adobe.id}/sheets"
+        credentials = self.root / "synthetic-credentials.json"
+        credentials.touch()
+        self.client.application.config.update(BUDGET_SPREADSHEET_NAME="Synthetic budget",
+                                              BUDGET_CREDENTIALS_FILE=str(credentials))
+        worksheet = Mock()
+        worksheet.get_all_values.return_value = []
+        month = MONTH_CHOICES[self.today.month - 1]
+        with patch("funding_routes.open_budget_worksheet", return_value=worksheet) as open_sheet:
+            preview = self.client.get(sheet_path)
+            self.assertIn(b"Bank Adobe Payment", preview.data)
+            self.assertIn(month.encode(), preview.data)
+            open_sheet.assert_not_called()
+            with self.client.session_transaction() as cookie:
+                sheet_token = cookie["payment_sheet_token"]
+            review = dict(token=sheet_token, category="Adobe", confirm="yes")
+            self.assertEqual(self.client.post(sheet_path, data={**review, "confirm": ""}).status_code, 400)
+            open_sheet.assert_not_called()
+            response = self.client.post(sheet_path, data=review)
+            self.assertIn(b"Posted to row 69", response.data)
+            open_sheet.assert_called_once_with(str(credentials), "Synthetic budget", month)
+            self.assertIn({"range": "I69:I69", "values": [["Adobe"]]}, worksheet.batch_update.call_args.args[0])
+
+            row = [""] * 16
+            row[7], row[8], row[10], row[14], row[15] = (
+                self.today.strftime("%m/%d/%Y"), "MISC", "20.00", "Example checking", "Bank Adobe Payment")
+            worksheet.get_all_values.return_value = [[] for _ in range(68)] + [row]
+            worksheet.batch_update.reset_mock()
+            response = self.client.post(sheet_path, data=review)
+            self.assertEqual(response.status_code, 409)
+            self.assertIn(b"<strong>MISC</strong>", response.data)
+            worksheet.batch_update.assert_not_called()
+
+            worksheet.get.return_value = [['="MISC"']]
+            response = self.client.post(sheet_path, data={**review, "expected_category": "MISC"})
+            self.assertEqual(response.status_code, 409)
+            worksheet.batch_update.assert_not_called()
+
+            worksheet.get.return_value = [["MISC"]]
+            response = self.client.post(sheet_path, data={**review, "expected_category": "MISC"})
+            self.assertIn(b"Updated the category", response.data)
+            worksheet.batch_update.assert_called_once_with([{"range": "I69", "values": [["Adobe"]]}])
+            row[8] = "Adobe"
+            worksheet.batch_update.reset_mock()
+            response = self.client.post(sheet_path, data=review)
+            self.assertIn(b"No duplicate was added", response.data)
+            worksheet.batch_update.assert_not_called()

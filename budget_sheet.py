@@ -1,7 +1,15 @@
+from threading import Lock
+
 import gspread
 from google.oauth2.service_account import Credentials
 
-from transaction_processor import split_new_and_duplicate_transactions
+from transaction_processor import (
+    BUDGET_NAME_COL, START_ROW, build_existing_transaction_key, build_transaction_key,
+    split_new_and_duplicate_transactions,
+)
+
+
+worksheet_write_lock = Lock()
 
 
 def clear_test_imports(worksheet):
@@ -42,17 +50,49 @@ def open_budget_worksheet(credentials_path, spreadsheet_name, month):
 
 
 def import_transactions_to_worksheet(worksheet, transactions):
-    existing_rows = worksheet.get_all_values()
-    new_transactions, duplicate_transactions = split_new_and_duplicate_transactions(
-        existing_rows[68:], transactions
-    )
-    if new_transactions:
-        destination_row = find_first_empty_transaction_row(existing_rows)
-        worksheet.batch_update(
-            build_transaction_batch_updates(destination_row, new_transactions)
+    with worksheet_write_lock:
+        existing_rows = worksheet.get_all_values()
+        new_transactions, duplicate_transactions = split_new_and_duplicate_transactions(
+            existing_rows[START_ROW - 1:], transactions
         )
+        if new_transactions:
+            destination_row = find_first_empty_transaction_row(existing_rows)
+            worksheet.batch_update(
+                build_transaction_batch_updates(destination_row, new_transactions)
+            )
 
     return new_transactions, duplicate_transactions
+
+
+def post_cleared_payment(worksheet, transaction, expected_category=None):
+    """Post a single withdrawal or explicitly correct one matching category cell."""
+    with worksheet_write_lock:
+        rows = worksheet.get_all_values()
+        key = build_transaction_key(transaction)
+        matches = [(number, row[BUDGET_NAME_COL - 1])
+                   for number, row in enumerate(rows[START_ROW - 1:], START_ROW)
+                   if len(row) >= 16 and build_existing_transaction_key(row) == key]
+        if len(matches) > 1:
+            raise ValueError("Multiple rows match this withdrawal. Review those rows in Sheets before proceeding.")
+        if not matches:
+            if expected_category is not None:
+                raise ValueError("The matching row changed or moved. Review the withdrawal again before posting.")
+            number = find_first_empty_transaction_row(rows)
+            worksheet.batch_update(build_transaction_batch_updates(number, [transaction]))
+            return "added", number, None
+
+        number, category = matches[0]
+        if category == transaction["budget_name"]:
+            return "existing", number, category
+        if expected_category is None or category != expected_category:
+            return "conflict", number, category
+        cell = f"I{number}"
+        raw = worksheet.get(cell, value_render_option="FORMULA")
+        raw_category = raw[0][0] if raw and raw[0] else ""
+        if raw_category != expected_category or str(raw_category).startswith("="):
+            raise ValueError("The category cell changed or contains a formula. Review it directly in Sheets.")
+        worksheet.batch_update([{"range": cell, "values": [[transaction["budget_name"]]]}])
+        return "updated", number, category
 
 
 def find_first_empty_transaction_row(existing_rows, start_row=69):
