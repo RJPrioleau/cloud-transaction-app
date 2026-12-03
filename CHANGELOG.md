@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added manual matching of sent bill payments to eligible confirmed CSV withdrawals. A match marks the bill cleared and releases only its set-asides, with no additional balance posting.
+
+- Added Bill Pay Lab payment tracking for funded bills, with amount, sent date, funding account, and a cross-cycle list awaiting clearance. Undo Sent allows corrections while preserving set-asides and payment history.
+
 - Added Bill Pay Lab with current and next pay cycles, recorded balance review, grouped funding by destination, confirmed transfers, and persistent per-bill set-asides. Release and stale-state checks protect against reallocation and duplicate recording.
 
 - Added manual income-source assignment for confirmed incoming external CSV movements, including historical deposits already included in balances. Source pages show received amounts and posted dates separately from projections. Migration `0016_income_deposits` adds links to existing movements. Optional editable Reimbursement and One-time tags distinguish individual deposits on the source page.

@@ -84,7 +84,7 @@
     <ul>{% for row in plan.unassigned %}<li>{{ row.name }} · ${{ money(row.remaining) }} · due {{ row.due_date }}</li>{% endfor %}</ul>
     {% endif %}
     {% for id, rows in plan.groups.items() %}
-    {% set remaining = rows | rejectattr('conflict') | rejectattr('needs_review') | sum(attribute='remaining') %}
+    {% set remaining = rows | rejectattr('sent') | rejectattr('conflict') | rejectattr('needs_review') | sum(attribute='remaining') %}
     <article>
       <h3>{{ plan.accounts[id].name }}</h3>
       <form method="post" data-funding>
@@ -97,7 +97,7 @@
           {% for row in rows %}
           <tr>
             <td><label>
-              {% if row.remaining and not row.conflict %}<input type="checkbox" name="bill" value="{{ row.key }}" data-cents="{{ row.remaining }}" {% if not row.needs_review %}checked{% endif %}>{% endif %}
+              {% if row.remaining and not row.conflict and not row.sent %}<input type="checkbox" name="bill" value="{{ row.key }}" data-cents="{{ row.remaining }}" {% if not row.needs_review %}checked{% endif %}>{% endif %}
               {{ row.name }}</label>
               {% if row.earlier %}<small>Earlier cycle deadline</small>{% endif %}
               {% if row.past_due %}<small>Past due. Include if it still needs funding.</small>{% endif %}
@@ -107,12 +107,12 @@
             </td>
             <td>{{ row.due_date }}</td><td>{{ row.deadline }}</td>
             <td class="amount">${{ money(row.amount_cents) }}</td><td class="amount">${{ money(row.assigned) }}</td>
-            <td class="amount">{% if row.remaining %}${{ money(row.remaining) }}{% else %}Funded{% endif %}</td>
+            <td class="amount">{% if row.sent and row.sent.cleared_at %}Cleared{% elif row.sent %}Sent{% elif row.remaining %}${{ money(row.remaining) }}{% else %}Funded{% endif %}</td>
           </tr>
           {% endfor %}
           </tbody>
         </table></div>
-        {% if rows | rejectattr('conflict') | sum(attribute='remaining') %}
+        {% if rows | rejectattr('sent') | rejectattr('conflict') | sum(attribute='remaining') %}
         <p>Only enter money to keep here if you’re choosing to set it aside for these bills.</p>
         <div class="controls">
           <label class="field">Keep in destination ($)<input name="keep" inputmode="decimal" value="0.00"></label>
@@ -130,6 +130,20 @@
         <button>Confirm funding for {{ plan.accounts[id].name }}</button>
         {% endif %}
       </form>
+      {% for row in rows if row.assigned and not row.sent and not row.remaining and not row.conflict %}
+      <details>
+        <summary>Record payment sent for {{ row.name }}</summary>
+        <form method="post" class="controls">
+          <input type="hidden" name="token" value="{{ token }}">
+          <input type="hidden" name="version" value="{{ plan.version }}">
+          <input type="hidden" name="destination" value="{{ id }}">
+          <input type="hidden" name="bill_key" value="{{ row.key }}">
+          <label class="field">Amount sent ($)<input name="sent_amount" inputmode="decimal" value="{{ money(row.amount_cents or row.assigned) }}" required></label>
+          <label class="field">Date sent<input name="sent_date" type="date" value="{{ plan.today }}" max="{{ plan.today }}" required></label>
+          <button name="action" value="sent">Mark Sent from {{ plan.accounts[id].name }}</button>
+        </form>
+      </details>
+      {% endfor %}
     </article>
     {% else %}
       {% if not plan.unassigned %}<p>No bills in this funding window.</p>{% endif %}
@@ -137,6 +151,60 @@
   </section>
   {% endif %}
 
+  {% if plan.pending %}
+  <section>
+    <h2>Payments awaiting clearance</h2>
+    <p>Confirm the posted withdrawal in <a href="/imports/saved">Saved CSV Imports</a> first. Review its bank description before matching it here.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Bill</th><th>Account</th><th>Amount sent</th><th>Date sent</th><th>Bank withdrawal</th><th></th></tr></thead>
+      <tbody>
+      {% for payment in plan.pending %}
+      <tr><td>{{ payment.bill_name }}</td><td>{{ plan.accounts[payment.account_id].name }}</td>
+        <td class="amount">${{ money(payment.amount_cents) }}</td><td>{{ payment.sent_date }}</td>
+        <td>
+          {% if withdrawals[payment.id] %}
+          <form method="post">
+            <input type="hidden" name="token" value="{{ token }}">
+            <input type="hidden" name="version" value="{{ plan.version }}">
+            <input type="hidden" name="payment_id" value="{{ payment.id }}">
+            <label class="field">Posted withdrawal for {{ payment.bill_name }}
+              <select name="movement_id" required>
+                <option value="">Choose a withdrawal</option>
+                {% for candidate in withdrawals[payment.id] %}
+                <option value="{{ candidate.movement.id }}">{{ candidate.movement.movement_date }} · {{ candidate.description }} · CSV row {{ candidate.row.id }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <button name="action" value="clear">Confirm match and clear</button>
+          </form>
+          {% else %}No matching confirmed withdrawal yet.{% endif %}
+        </td>
+        <td><form method="post">
+          <input type="hidden" name="token" value="{{ token }}">
+          <input type="hidden" name="version" value="{{ plan.version }}">
+          <input type="hidden" name="payment_id" value="{{ payment.id }}">
+          <button name="action" value="undo_sent" aria-label="Undo Sent for {{ payment.bill_name }}">Undo Sent</button>
+        </form></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+  {% endif %}
+  {% if plan.cleared %}
+  <section>
+    <h2>Recently cleared payments</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Bill</th><th>Account</th><th>Amount sent</th><th>Date sent</th><th>Match confirmed</th></tr></thead>
+      <tbody>
+      {% for payment in plan.cleared %}
+      <tr><td>{{ payment.bill_name }}</td><td>{{ plan.accounts[payment.account_id].name }}</td>
+        <td class="amount">${{ money(payment.amount_cents) }}</td><td>{{ payment.sent_date }}</td><td>{{ payment.cleared_at.date() }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+  {% endif %}
   {% if plan.active %}
   <section>
     <h2>Active set-asides</h2>
@@ -147,12 +215,12 @@
       {% for item in plan.active %}
       <tr><td>{{ item.bill_name }}</td><td>{{ plan.accounts[item.account_id].name }}</td>
         <td class="amount">${{ money(item.amount_cents) }}</td><td>{{ item.created_at.date() }}</td>
-        <td><form method="post">
+        <td>{% if item.bill_key in plan.locked_keys %}Payment sent{% else %}<form method="post">
           <input type="hidden" name="token" value="{{ token }}">
           <input type="hidden" name="version" value="{{ plan.version }}">
           <input type="hidden" name="allocation_id" value="{{ item.id }}">
           <button name="action" value="release" aria-label="Release set-aside for {{ item.bill_name }}">Release</button>
-        </form></td>
+        </form>{% endif %}</td>
       </tr>
       {% endfor %}
       </tbody>

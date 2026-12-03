@@ -3,15 +3,18 @@ import unittest
 
 from sqlalchemy import event, select
 
-from account_models import AccountTransfer
+from account_models import AccountTransfer, PaymentAccount
 from account_repository import create_account, latest_balances, record_balance
 from bill_funding_lab import confirm_funding, funding_plan
-from bill_funding_models import BillSetAside
+from bill_funding_models import BillSetAside, SentBillPayment
 from bill_repository import create_bill
 from database import session_scope
 from funding_routes import funding
+from import_models import ImportRow
+from import_repository import apply_row, save_import
 from income_repository import create_income_source, create_official_pay_date
 import tests.test_account_balances as account_tests
+from tests.test_movement_review import csv_bytes
 
 
 class BillFundingLabTests(unittest.TestCase):
@@ -137,3 +140,91 @@ class BillFundingLabTests(unittest.TestCase):
             balances = latest_balances(db)
             self.assertEqual(balances[self.source].amount_cents, 50000)
             self.assertEqual(balances[self.destination].amount_cents, 5000)
+
+    def test_sent_payment_preserves_set_aside_and_can_be_corrected(self):
+        self.client.get(self.path)
+        plan = self.plan()
+        bill_key = plan["groups"][self.checking][0]["key"]
+        sent = dict(token=self.token(), version=plan["version"], destination=self.checking,
+                    action="sent", bill_key=bill_key, sent_amount="19.99", sent_date=self.today.isoformat())
+        self.assertEqual(self.client.post(self.path, data=sent).status_code, 400)
+        self.assertEqual(self.client.post(self.path, data=dict(
+            token=self.token(), version=plan["version"], destination=self.checking,
+            bill=bill_key, keep="20", transfer_amount="0", confirm="yes",
+        )).status_code, 303)
+        plan = self.plan()
+        sent["version"] = plan["version"]
+        self.assertEqual(self.client.post(self.path, data={**sent, "sent_amount": "20.01"}).status_code, 400)
+        self.assertEqual(self.client.post(self.path, data=sent).status_code, 303)
+        self.assertEqual(self.client.post(self.path, data=sent).status_code, 400)
+        next_view = self.client.get(self.path + "?cycle=next").data
+        self.assertIn(b"Payments awaiting clearance", next_view)
+        self.assertIn(b"$19.99", next_view)
+        plan = self.plan()
+        self.assertEqual(plan["reserved"][self.checking], 2000)
+        self.assertEqual(plan["balances"][self.checking].amount_cents, 2000)
+        self.assertEqual(self.client.post(self.path, data=dict(
+            token=self.token(), version=plan["version"], action="release", allocation_id=plan["active"][0].id,
+        )).status_code, 400)
+        self.assertEqual(self.client.post(self.path, data=dict(
+            token=self.token(), version=plan["version"], action="undo_sent", payment_id=plan["pending"][0].id,
+        )).status_code, 303)
+        plan = self.plan()
+        self.assertEqual(plan["pending"], [])
+        self.assertEqual(plan["reserved"][self.checking], 2000)
+        self.assertEqual(self.client.post(self.path, data={**sent, "version": plan["version"]}).status_code, 303)
+        with session_scope(self.engine) as db:
+            payments = list(db.scalars(select(SentBillPayment).order_by(SentBillPayment.id)))
+            self.assertIsNotNone(payments[0].voided_at)
+            self.assertEqual(payments[1].active_key, bill_key)
+            self.assertEqual(list(db.scalars(select(AccountTransfer))), [])
+
+    def test_clearance_matches_one_confirmed_withdrawal_without_reapplying_it(self):
+        with session_scope(self.engine) as db:
+            checking = db.get(PaymentAccount, self.checking)
+            record_balance(db, checking, 4000, self.today)
+            create_bill(db, "Other bill", 2000, self.today + timedelta(days=2), 0,
+                        payment_account_id=checking.id)
+        self.client.get(self.path)
+        token = self.token()
+        plan = self.plan()
+        keys = [row["key"] for row in plan["groups"][self.checking]]
+        self.assertEqual(self.client.post(self.path, data=dict(
+            token=token, version=plan["version"], destination=self.checking, bill=keys,
+            keep="40", transfer_amount="0", confirm="yes",
+        )).status_code, 303)
+        for key in keys:
+            self.assertEqual(self.client.post(self.path, data=dict(
+                token=token, version=self.plan()["version"], destination=self.checking,
+                action="sent", bill_key=key, sent_amount="20", sent_date=self.today.isoformat(),
+            )).status_code, 303)
+        with session_scope(self.engine) as db:
+            checking = db.get(PaymentAccount, self.checking)
+            batch, _ = save_import(db, checking, "checking.csv", csv_bytes([
+                [self.today.isoformat(), "Bank Adobe Payment", "WITHDRAWAL", "-20.00", "20.00", "Posted"],
+                [self.today.isoformat(), "Still processing", "WITHDRAWAL", "-20.00", "0.00", "Pending"],
+            ]))
+            row = db.scalar(select(ImportRow).where(ImportRow.batch_id == batch.id, ImportRow.row_number == 2))
+            reviewed = apply_row(db, row.id, confirmed=True,
+                                 same_day={self.checking: "apply"},
+                                 expected_versions={self.checking: latest_balances(db)[self.checking].id})
+            movement_id = reviewed.movement_id
+        response = self.client.get(self.path)
+        self.assertIn(b"Bank Adobe Payment", response.data)
+        self.assertNotIn(b"Still processing", response.data)
+        plan = self.plan()
+        adobe = next(payment for payment in plan["pending"] if payment.bill_name == "Adobe")
+        form = dict(token=token, version=plan["version"], action="clear",
+                    payment_id=adobe.id, movement_id=movement_id)
+        self.assertEqual(self.client.post(self.path, data={**form, "movement_id": "missing"}).status_code, 400)
+        self.assertEqual(self.client.post(self.path, data=form).status_code, 303)
+        self.assertEqual(self.client.post(self.path, data=form).status_code, 400)
+        plan = self.plan()
+        self.assertEqual(plan["balances"][self.checking].amount_cents, 2000)
+        self.assertEqual(plan["reserved"][self.checking], 2000)
+        self.assertEqual(plan["cleared"][0].cleared_movement_id, movement_id)
+        form.update(version=plan["version"], payment_id=plan["pending"][0].id)
+        self.assertEqual(self.client.post(self.path, data=form).status_code, 400)
+        response = self.client.get(self.path)
+        self.assertIn(b"Recently cleared payments", response.data)
+        self.assertIn(b"No matching confirmed withdrawal yet.", response.data)

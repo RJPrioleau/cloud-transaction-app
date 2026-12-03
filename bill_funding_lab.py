@@ -8,10 +8,12 @@ from sqlalchemy import select, update
 
 from account_models import PaymentAccount
 from account_repository import latest_balances
-from bill_funding_models import BillSetAside
+from bill_funding_models import BillSetAside, SentBillPayment
 from funding_checklist import checklist
 from income_models import OfficialPayDate
 from income_repository import net_amount_text
+from import_models import ImportMovement, ImportRow
+from import_repository import evidence
 from transfer_repository import record_transfer
 
 
@@ -28,6 +30,12 @@ def funding_plan(db, cycle, default_id, today=None):
     accounts = {account.id: account for account in preview["accounts"]}
     balances = latest_balances(db)
     active = list(db.scalars(select(BillSetAside).where(BillSetAside.released_at.is_(None)).order_by(BillSetAside.id)))
+    payments = list(db.scalars(select(SentBillPayment).where(SentBillPayment.voided_at.is_(None))
+                               .order_by(SentBillPayment.sent_date.desc(), SentBillPayment.id.desc())))
+    pending = [payment for payment in payments if payment.cleared_at is None]
+    by_key = {payment.bill_key: payment for payment in payments}
+    by_occurrence = {payment.occurrence_id: payment for payment in payments if payment.occurrence_id}
+    locked_keys = {key for payment in pending for key in payment_keys(payment)}
     by_bill, reserved = defaultdict(list), defaultdict(int)
     for item in active:
         by_bill[item.bill_key].append(item)
@@ -41,7 +49,9 @@ def funding_plan(db, cycle, default_id, today=None):
         saved = list(by_bill[row["key"]])
         if row["occurrence_id"] and not row["key"].startswith("bill:"):
             saved.extend(by_bill[f"bill:{row['occurrence_id']}"])
-        target = row["account_id"] or (saved[0].account_id if saved else default_id)
+        row["sent"] = by_key.get(row["key"]) or by_occurrence.get(row["occurrence_id"])
+        target = row["account_id"] or (saved[0].account_id if saved else
+                                      row["sent"].account_id if row["sent"] else default_id)
         row["earlier"] = earlier
         row["needs_review"] = earlier or row["past_due"]
         row["assigned"] = sum(item.amount_cents for item in saved if item.account_id == target)
@@ -49,6 +59,8 @@ def funding_plan(db, cycle, default_id, today=None):
         if row["confirmed_amount"] is not None:
             row["amount_cents"] = row["confirmed_amount"]
         row["remaining"] = max(0, row["amount_cents"] - row["assigned"])
+        if row["sent"] and row["sent"].cleared_at is None:
+            locked_keys.update(item.bill_key for item in saved)
         if target in accounts:
             groups.setdefault(target, []).append(row)
         else:
@@ -59,10 +71,14 @@ def funding_plan(db, cycle, default_id, today=None):
         [(account.id, account.funding_policy, account.purpose) for account in accounts.values()],
         [(key, balance.id) for key, balance in sorted(balances.items())],
         [item.id for item in active],
+        [(payment.id, payment.cleared_movement_id) for payment in payments],
     )
     return dict(payday=payday, cutoff=preview["cutoff"], today=today, accounts=accounts,
                 balances=balances, active=active, reserved=reserved, groups=groups,
-                unassigned=unassigned, version=sha256(repr(fingerprint).encode()).hexdigest())
+                unassigned=unassigned, pending=pending, locked_keys=locked_keys,
+                cleared=sorted((payment for payment in payments if payment.cleared_at),
+                               key=lambda payment: (payment.cleared_at, payment.id), reverse=True)[:20],
+                version=sha256(repr(fingerprint).encode()).hexdigest())
 
 
 def confirm_funding(db, *, cycle, default_id, version, destination, selected, kept, transfer_amount,
@@ -72,7 +88,7 @@ def confirm_funding(db, *, cycle, default_id, version, destination, selected, ke
     plan = locked_plan(db, cycle, default_id, version, today)
     keys = set(selected)
     rows = [row for row in plan["groups"].get(destination, [])
-            if row["key"] in keys and row["remaining"] and not row["conflict"]]
+            if row["key"] in keys and row["remaining"] and not row["conflict"] and not row["sent"]]
     if not keys or keys != {row["key"] for row in rows}:
         raise ValueError("Select bills with a remaining amount in this destination.")
     required = sum(row["remaining"] for row in rows)
@@ -116,7 +132,7 @@ def locked_plan(db, cycle, default_id, version, today=None):
     db.execute(update(PaymentAccount).values(name=PaymentAccount.name))
     plan = funding_plan(db, cycle, default_id, today)
     if version != plan["version"]:
-        raise ValueError("This plan was out of date. The latest bills, balances, and set-asides are shown below. Review them before trying again.")
+        raise ValueError("This plan was out of date. The latest bills, balances, and payment activity are shown below. Review them before trying again.")
     return plan
 
 
@@ -125,4 +141,72 @@ def release_funding(db, *, cycle, default_id, version, allocation_id):
     item = next((item for item in plan["active"] if str(item.id) == allocation_id), None)
     if item is None:
         raise ValueError("Choose an active set-aside to release.")
+    if item.bill_key in plan["locked_keys"]:
+        raise ValueError("This set-aside covers a payment marked Sent. Correct the sent entry before releasing it.")
     item.released_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def mark_payment_sent(db, *, cycle, default_id, version, destination, bill_key, amount, sent_date):
+    plan = locked_plan(db, cycle, default_id, version)
+    row = next((row for row in plan["groups"].get(destination, []) if row["key"] == bill_key), None)
+    if not row or row["sent"] or row["conflict"] or row["remaining"] or not row["assigned"]:
+        raise ValueError("Choose a funded bill without a payment already marked Sent.")
+    if not amount or amount > row["assigned"]:
+        raise ValueError("Enter a positive payment amount no higher than the amount set aside for this bill.")
+    if sent_date > plan["today"]:
+        raise ValueError("Enter the date you sent the payment, today or earlier.")
+    db.add(SentBillPayment(bill_key=bill_key, active_key=bill_key, occurrence_id=row["occurrence_id"],
+                           bill_name=row["name"], account_id=destination, amount_cents=amount, sent_date=sent_date))
+
+
+def undo_payment_sent(db, *, cycle, default_id, version, payment_id):
+    plan = locked_plan(db, cycle, default_id, version)
+    payment = next((payment for payment in plan["pending"] if str(payment.id) == payment_id), None)
+    if payment is None:
+        raise ValueError("Choose a payment awaiting clearance.")
+    payment.active_key = None
+    payment.voided_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def payment_keys(payment):
+    keys = {payment.bill_key}
+    if payment.occurrence_id:
+        keys.add(f"bill:{payment.occurrence_id}")
+    return keys
+
+
+def withdrawal_query(payment):
+    used = select(SentBillPayment.cleared_movement_id).where(SentBillPayment.cleared_movement_id.is_not(None))
+    return (select(ImportMovement, ImportRow).join(ImportRow, ImportRow.movement_id == ImportMovement.id)
+            .where(ImportMovement.kind == "transaction", ImportMovement.account_id == payment.account_id,
+                   ImportMovement.amount_cents == -payment.amount_cents,
+                   ImportMovement.movement_date >= payment.sent_date,
+                   ImportRow.bank_posted.is_(True), ImportRow.state.in_(("applied", "included")),
+                   ImportMovement.id.not_in(used)))
+
+
+def withdrawal_suggestions(db, plan):
+    return {
+        payment.id: [
+            dict(movement=movement, row=row, description=evidence(row)["description"])
+            for movement, row in db.execute(withdrawal_query(payment).order_by(
+                ImportMovement.movement_date, ImportRow.id))
+        ] for payment in plan["pending"]
+    }
+
+
+def clear_sent_payment(db, *, cycle, default_id, version, payment_id, movement_id):
+    plan = locked_plan(db, cycle, default_id, version)
+    payment = next((payment for payment in plan["pending"] if str(payment.id) == payment_id), None)
+    if payment is None:
+        raise ValueError("Choose a payment awaiting clearance.")
+    match = db.execute(withdrawal_query(payment).where(ImportMovement.id == movement_id)).first()
+    if match is None:
+        raise ValueError("Choose an unused confirmed posted withdrawal with the same account and amount.")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    payment.cleared_movement_id = match[0].id
+    payment.cleared_at = now
+    keys = payment_keys(payment)
+    for allocation in plan["active"]:
+        if allocation.account_id == payment.account_id and allocation.bill_key in keys:
+            allocation.released_at = now

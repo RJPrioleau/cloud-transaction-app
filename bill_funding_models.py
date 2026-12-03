@@ -1,7 +1,7 @@
 """Confirmed set-asides against individual bill occurrences."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Integer, String
+from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import Base
@@ -29,3 +29,30 @@ class BillSetAside(Base):
         DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
     )
     released_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class SentBillPayment(Base):
+    __tablename__ = "sent_bill_payments"
+    __table_args__ = (
+        CheckConstraint("amount_cents > 0", name="ck_sent_bill_payment_amount"),
+        CheckConstraint("(voided_at IS NULL AND active_key IS NOT NULL AND active_key = bill_key) OR "
+                        "(voided_at IS NOT NULL AND active_key IS NULL)", name="ck_sent_bill_payment_active"),
+        CheckConstraint("(cleared_movement_id IS NULL AND cleared_at IS NULL) OR "
+                        "(cleared_movement_id IS NOT NULL AND cleared_at IS NOT NULL AND voided_at IS NULL)",
+                        name="ck_sent_bill_payment_clearance"),
+        UniqueConstraint("cleared_movement_id", name="uq_sent_payment_movement"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bill_key: Mapped[str] = mapped_column(String(100))
+    active_key: Mapped[str | None] = mapped_column(String(100), unique=True)
+    occurrence_id: Mapped[str | None] = mapped_column(String(36))
+    bill_name: Mapped[str] = mapped_column(String(200))
+    account_id: Mapped[str] = mapped_column(String(36), ForeignKey("payment_accounts.id", ondelete="RESTRICT"))
+    amount_cents: Mapped[int] = mapped_column(BigInteger)
+    sent_date: Mapped[date] = mapped_column(Date)
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    cleared_movement_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("import_movements.id", name="fk_sent_payment_movement", ondelete="RESTRICT"),
+    )
+    cleared_at: Mapped[datetime | None] = mapped_column(DateTime)
