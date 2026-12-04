@@ -29,6 +29,10 @@
     <dt>Account label</dt><dd>{{ transaction.account }}</dd>
     <dt>Bank description</dt><dd>{{ transaction.description }}</dd>
   </dl>
+  {% if receipt %}
+  <p>Last confirmed in <strong>{{ receipt.workbook }} / {{ receipt.worksheet }}</strong>
+    under <strong>{{ receipt.category }}</strong>.</p>
+  {% endif %}
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}
   {% if result and result[0] in ('added', 'existing', 'updated') %}
     <p role="status">

@@ -191,16 +191,32 @@
     </table></div>
   </section>
   {% endif %}
-  {% if plan.cleared %}
+  {% if plan.needs_sheets %}
   <section>
-    <h2>Recently cleared payments</h2>
+    <h2>Needs Sheets posting</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>Bill</th><th>Account</th><th>Amount sent</th><th>Date sent</th><th>Match confirmed</th><th></th></tr></thead>
       <tbody>
-      {% for payment in plan.cleared %}
+      {% for payment in plan.needs_sheets %}
       <tr><td>{{ payment.bill_name }}</td><td>{{ plan.accounts[payment.account_id].name }}</td>
         <td class="amount">${{ money(payment.amount_cents) }}</td><td>{{ payment.sent_date }}</td><td>{{ payment.cleared_at.date() }}</td>
         <td><a href="{{ url_for('funding.payment_sheet', payment_id=payment.id) }}">Review for Sheets</a></td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+  {% endif %}
+  {% if plan.posted_sheets %}
+  <section>
+    <h2>Posted to Sheets</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Bill</th><th>Amount</th><th>Workbook</th><th>Worksheet</th><th>Category</th><th></th></tr></thead>
+      <tbody>
+      {% for payment, receipt in plan.posted_sheets %}
+      <tr><td>{{ payment.bill_name }}</td><td class="amount">${{ money(payment.amount_cents) }}</td>
+        <td>{{ receipt.workbook }}</td><td>{{ receipt.worksheet }}</td><td>{{ receipt.category }}</td>
+        <td><a href="{{ url_for('funding.payment_sheet', payment_id=payment.id) }}">Review Sheets posting</a></td>
+      </tr>
       {% endfor %}
       </tbody>
     </table></div>

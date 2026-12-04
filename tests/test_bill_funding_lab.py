@@ -1,8 +1,10 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import unittest
 from unittest.mock import Mock, patch
 
 from sqlalchemy import event, select
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 
 from account_models import AccountTransfer, PaymentAccount
 from account_repository import create_account, latest_balances, record_balance
@@ -11,7 +13,7 @@ from bill_funding_models import BillSetAside, SentBillPayment
 from bill_repository import create_bill
 from database import session_scope
 from funding_routes import funding
-from import_models import ImportRow
+from import_models import ImportMovement, ImportRow
 from import_repository import apply_row, save_import
 from income_repository import create_income_source, create_official_pay_date
 import tests.test_account_balances as account_tests
@@ -224,11 +226,11 @@ class BillFundingLabTests(unittest.TestCase):
         plan = self.plan()
         self.assertEqual(plan["balances"][self.checking].amount_cents, 2000)
         self.assertEqual(plan["reserved"][self.checking], 2000)
-        self.assertEqual(plan["cleared"][0].cleared_movement_id, movement_id)
+        self.assertEqual(plan["needs_sheets"][0].cleared_movement_id, movement_id)
         form.update(version=plan["version"], payment_id=plan["pending"][0].id)
         self.assertEqual(self.client.post(self.path, data=form).status_code, 400)
         response = self.client.get(self.path)
-        self.assertIn(b"Recently cleared payments", response.data)
+        self.assertIn(b"Needs Sheets posting", response.data)
         self.assertIn(b"No matching confirmed withdrawal yet.", response.data)
 
         sheet_path = f"{self.path}/payments/{adobe.id}/sheets"
@@ -249,15 +251,35 @@ class BillFundingLabTests(unittest.TestCase):
             review = dict(token=sheet_token, category="Adobe", confirm="yes")
             self.assertEqual(self.client.post(sheet_path, data={**review, "confirm": ""}).status_code, 400)
             open_sheet.assert_not_called()
-            response = self.client.post(sheet_path, data=review)
-            self.assertIn(b"Posted to row 69", response.data)
+            def fail_receipt(conn, cursor, statement, parameters, context, executemany):
+                if statement.startswith("INSERT INTO bill_payment_sheet_receipts"):
+                    raise OperationalError(statement, parameters, RuntimeError("Synthetic receipt failure"))
+
+            event.listen(Engine, "before_cursor_execute", fail_receipt)
+            try:
+                response = self.client.post(sheet_path, data=review)
+            finally:
+                event.remove(Engine, "before_cursor_execute", fail_receipt)
+            self.assertEqual(response.status_code, 503)
+            self.assertIn(b"Needs Sheets posting", self.client.get(self.path).data)
             open_sheet.assert_called_once_with(str(credentials), "Synthetic budget", month)
             self.assertIn({"range": "I69:I69", "values": [["Adobe"]]}, worksheet.batch_update.call_args.args[0])
 
             row = [""] * 16
             row[7], row[8], row[10], row[14], row[15] = (
-                self.today.strftime("%m/%d/%Y"), "MISC", "20.00", "Example checking", "Bank Adobe Payment")
+                self.today.strftime("%m/%d/%Y"), "Adobe", "20.00", "Example checking", "Bank Adobe Payment")
             worksheet.get_all_values.return_value = [[] for _ in range(68)] + [row]
+            worksheet.batch_update.reset_mock()
+            response = self.client.post(sheet_path, data=review)
+            self.assertIn(b"No duplicate was added", response.data)
+            worksheet.batch_update.assert_not_called()
+            lab = self.client.get(self.path).data
+            self.assertNotIn(b"Needs Sheets posting", lab)
+            self.assertIn(b"Posted to Sheets", lab)
+            self.assertIn(b"Synthetic budget", lab)
+            self.assertEqual(self.plan()["posted_sheets"][0][1].category, "Adobe")
+
+            row[8] = "MISC"
             worksheet.batch_update.reset_mock()
             response = self.client.post(sheet_path, data=review)
             self.assertEqual(response.status_code, 409)
@@ -265,16 +287,33 @@ class BillFundingLabTests(unittest.TestCase):
             worksheet.batch_update.assert_not_called()
 
             worksheet.get.return_value = [['="MISC"']]
-            response = self.client.post(sheet_path, data={**review, "expected_category": "MISC"})
+            corrected_review = {**review, "category": "Subscriptions", "expected_category": "MISC"}
+            response = self.client.post(sheet_path, data=corrected_review)
             self.assertEqual(response.status_code, 409)
             worksheet.batch_update.assert_not_called()
 
             worksheet.get.return_value = [["MISC"]]
-            response = self.client.post(sheet_path, data={**review, "expected_category": "MISC"})
+            response = self.client.post(sheet_path, data=corrected_review)
             self.assertIn(b"Updated the category", response.data)
-            worksheet.batch_update.assert_called_once_with([{"range": "I69", "values": [["Adobe"]]}])
-            row[8] = "Adobe"
+            worksheet.batch_update.assert_called_once_with([{"range": "I69", "values": [["Subscriptions"]]}])
+            self.assertEqual(self.plan()["posted_sheets"][0][1].category, "Subscriptions")
+            row[8] = "Subscriptions"
             worksheet.batch_update.reset_mock()
-            response = self.client.post(sheet_path, data=review)
+            response = self.client.post(sheet_path, data={**review, "category": "Subscriptions"})
             self.assertIn(b"No duplicate was added", response.data)
             worksheet.batch_update.assert_not_called()
+
+    def test_older_unposted_payments_stay_in_the_queue(self):
+        with session_scope(self.engine) as db:
+            movements = [ImportMovement(kind="transaction", account_id=self.checking,
+                                       movement_date=self.today, amount_cents=-100) for _ in range(21)]
+            db.add_all(movements)
+            db.flush()
+            for index, movement in enumerate(movements):
+                key = f"bill:queue-{index}"
+                db.add(SentBillPayment(bill_key=key, active_key=key, bill_name=f"Queue bill {index}",
+                                       account_id=self.checking, amount_cents=100, sent_date=self.today,
+                                       cleared_movement_id=movement.id,
+                                       cleared_at=datetime.combine(self.today, datetime.min.time()) + timedelta(seconds=index)))
+        self.assertEqual(len(self.plan()["needs_sheets"]), 21)
+        self.assertIn(b"Queue bill 0", self.client.get(self.path).data)

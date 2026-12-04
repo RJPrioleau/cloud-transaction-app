@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a durable Needs Sheets posting queue and posting receipts with workbook, worksheet, and category. Retrying after a failed local receipt save uses the worksheet duplicate check.
+
 - Added a Sheets review for cleared bill payments. It targets the posted month, reuses the existing duplicate key, and requires confirmation before posting a row or correcting an existing category.
 
 - Added manual matching of sent bill payments to eligible confirmed CSV withdrawals. A match marks the bill cleared and releases only its set-asides, with no additional balance posting.

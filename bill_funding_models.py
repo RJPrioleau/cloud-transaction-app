@@ -56,3 +56,17 @@ class SentBillPayment(Base):
         String(36), ForeignKey("import_movements.id", name="fk_sent_payment_movement", ondelete="RESTRICT"),
     )
     cleared_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class BillPaymentSheetReceipt(Base):
+    __tablename__ = "bill_payment_sheet_receipts"
+
+    payment_id: Mapped[int] = mapped_column(
+        ForeignKey("sent_bill_payments.id", ondelete="RESTRICT"), primary_key=True
+    )
+    workbook: Mapped[str] = mapped_column(String(255))
+    worksheet: Mapped[str] = mapped_column(String(16))
+    category: Mapped[str] = mapped_column(String(200))
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )

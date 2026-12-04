@@ -8,7 +8,7 @@ from sqlalchemy import select, update
 
 from account_models import PaymentAccount
 from account_repository import latest_balances
-from bill_funding_models import BillSetAside, SentBillPayment
+from bill_funding_models import BillPaymentSheetReceipt, BillSetAside, SentBillPayment
 from funding_checklist import checklist
 from income_models import OfficialPayDate
 from income_repository import net_amount_text
@@ -33,6 +33,9 @@ def funding_plan(db, cycle, default_id, today=None):
     payments = list(db.scalars(select(SentBillPayment).where(SentBillPayment.voided_at.is_(None))
                                .order_by(SentBillPayment.sent_date.desc(), SentBillPayment.id.desc())))
     pending = [payment for payment in payments if payment.cleared_at is None]
+    receipts = {receipt.payment_id: receipt for receipt in db.scalars(select(BillPaymentSheetReceipt))}
+    cleared = sorted((payment for payment in payments if payment.cleared_at),
+                     key=lambda payment: (payment.cleared_at, payment.id), reverse=True)
     by_key = {payment.bill_key: payment for payment in payments}
     by_occurrence = {payment.occurrence_id: payment for payment in payments if payment.occurrence_id}
     locked_keys = {key for payment in pending for key in payment_keys(payment)}
@@ -76,8 +79,8 @@ def funding_plan(db, cycle, default_id, today=None):
     return dict(payday=payday, cutoff=preview["cutoff"], today=today, accounts=accounts,
                 balances=balances, active=active, reserved=reserved, groups=groups,
                 unassigned=unassigned, pending=pending, locked_keys=locked_keys,
-                cleared=sorted((payment for payment in payments if payment.cleared_at),
-                               key=lambda payment: (payment.cleared_at, payment.id), reverse=True)[:20],
+                needs_sheets=[payment for payment in cleared if payment.id not in receipts],
+                posted_sheets=[(payment, receipts[payment.id]) for payment in cleared if payment.id in receipts][:20],
                 version=sha256(repr(fingerprint).encode()).hexdigest())
 
 

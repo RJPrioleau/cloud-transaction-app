@@ -2,12 +2,14 @@
 from datetime import date
 from pathlib import Path
 import secrets
+from threading import Lock
 
 from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
 from sqlalchemy.exc import SQLAlchemyError
 
 from database import create_database_engine, session_scope
 from budget_sheet import open_budget_worksheet, post_cleared_payment
+from bill_funding_models import BillPaymentSheetReceipt
 from bill_funding_lab import (
     clear_sent_payment, confirm_funding, funding_plan, mark_payment_sent, release_funding,
     undo_payment_sent, withdrawal_suggestions,
@@ -18,6 +20,7 @@ from cleared_payment_sheet import cleared_sheet_entry
 from transaction_processor import CATEGORY_RULES
 
 funding = Blueprint('funding', __name__)
+posting_lock = Lock()
 
 
 @funding.route('/bills/funding', methods=['GET', 'POST'])
@@ -55,19 +58,26 @@ def payment_sheet(payment_id):
     try:
         with session_scope(engine) as db:
             entry = cleared_sheet_entry(db, payment_id)
+            receipt = db.get(BillPaymentSheetReceipt, payment_id)
     except ValueError as invalid:
         return str(invalid), 409
     except SQLAlchemyError as unavailable:
         current_app.logger.error('Cleared payment unavailable (%s)', type(unavailable).__name__)
         return 'The cleared payment could not be loaded. Check the database connection.', 503
+    else:
+        return review_payment_sheet(engine, entry, receipt, token)
     finally:
         engine.dispose()
+
+
+def review_payment_sheet(engine, entry, receipt, token):
     if entry is None:
         abort(404)
-
     workbook = current_app.config.get('BUDGET_SPREADSHEET_NAME')
     credentials = current_app.config.get('BUDGET_CREDENTIALS_FILE')
     transaction = entry['transaction']
+    if receipt is not None:
+        transaction['budget_name'] = receipt.category
     result, error, status = None, None, 200
     if request.method == 'POST':
         transaction['budget_name'] = category = request.form.get('category', '').strip()
@@ -79,18 +89,44 @@ def payment_sheet(payment_id):
             error, status = 'Configure Google Sheets service-account credentials before posting.', 400
         else:
             try:
-                worksheet = open_budget_worksheet(credentials, workbook, entry['worksheet'])
-                result = post_cleared_payment(worksheet, transaction, expected_category=request.form.get('expected_category'))
+                result, receipt = post_and_record_sheet_payment(
+                    engine, entry, workbook, credentials, request.form.get('expected_category')
+                )
                 if result[0] == 'conflict':
                     status = 409
             except ValueError as invalid:
                 error, status = str(invalid), 409
+            except SQLAlchemyError as unavailable:
+                current_app.logger.error('Payment Sheets receipt unavailable (%s)', type(unavailable).__name__)
+                error, status = 'Could not save the posting receipt. Retry the same payment to check Sheets for the existing row.', 503
             except Exception as unavailable:
                 current_app.logger.error('Payment Sheets posting unavailable (%s)', type(unavailable).__name__)
                 error, status = 'Sheets could not confirm the result. Review or retry the same payment.', 502
     categories = sorted({name for _, name in CATEGORY_RULES} | {'Apple Music', 'iCloud +', 'MISC'})
     return render_template('bill_payment_sheet.html', entry=entry, workbook=workbook, token=token,
-                           result=result, error=error, categories=categories, money=net_amount_text), status
+                           receipt=receipt, result=result, error=error, categories=categories,
+                           money=net_amount_text), status
+
+
+def post_and_record_sheet_payment(engine, entry, workbook, credentials, expected_category):
+    payment_id = entry['payment'].id
+    month, transaction = entry['worksheet'], entry['transaction']
+    with posting_lock:
+        with session_scope(engine) as db:
+            receipt = db.get(BillPaymentSheetReceipt, payment_id)
+        if receipt is not None and (receipt.workbook, receipt.worksheet) != (workbook, month):
+            raise ValueError('This payment was posted to a different workbook or worksheet. Open its recorded destination to review it.')
+        worksheet = open_budget_worksheet(credentials, workbook, month)
+        result = post_cleared_payment(worksheet, transaction, expected_category=expected_category)
+        if result[0] == 'conflict':
+            return result, receipt
+        with session_scope(engine) as db:
+            receipt = db.get(BillPaymentSheetReceipt, payment_id)
+            if receipt is None:
+                receipt = BillPaymentSheetReceipt(payment_id=payment_id, workbook=workbook, worksheet=month)
+                db.add(receipt)
+            receipt.category = transaction['budget_name']
+        return result, receipt
 
 
 @funding.route('/bills/lab', methods=['GET', 'POST'])
