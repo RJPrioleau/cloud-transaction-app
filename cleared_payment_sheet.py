@@ -1,12 +1,43 @@
 """Build a Sheets transaction from an already reconciled bank withdrawal."""
+import re
+
 from sqlalchemy import select
 
 from account_models import PaymentAccount
 from bill_funding_models import SentBillPayment
+from bill_models import BillOccurrence, BillSchedule, SubscriptionSchedule
 from import_models import ImportBatch, ImportMovement, ImportRow
 from import_repository import evidence
 from movement_review import account_candidates
-from transaction_processor import MONTH_CHOICES, detect_account_from_filename, detect_budget_name
+from transaction_processor import CATEGORY_RULES, MONTH_CHOICES, detect_account_from_filename, detect_budget_name
+
+
+def payment_schedule(db, payment):
+    kind, _, remainder = payment.bill_key.partition(":")
+    schedule_id = remainder.split(":", 1)[0]
+    if kind == "monthly":
+        return db.get(BillSchedule, schedule_id)
+    if kind == "subscription":
+        return db.get(SubscriptionSchedule, schedule_id)
+    occurrence = db.get(BillOccurrence, payment.occurrence_id) if payment.occurrence_id else None
+    if occurrence and occurrence.bill_schedule_id:
+        return db.get(BillSchedule, occurrence.bill_schedule_id)
+    if occurrence and occurrence.subscription_schedule_id:
+        return db.get(SubscriptionSchedule, occurrence.subscription_schedule_id)
+    return None
+
+
+def suggest_sheet_category(bill_name, description, amount):
+    legacy = detect_budget_name(description, amount)
+    if legacy != "MISC":
+        return legacy
+    # Use a known category label matching this bill's name only when it also
+    # appears as a whole keyword in the bank description.
+    name = bill_name.casefold()
+    known = next((label for _, label in CATEGORY_RULES if label.casefold() == name), None)
+    if known and re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", description.casefold()):
+        return known
+    return ""
 
 
 def cleared_sheet_entry(db, payment_id):
@@ -27,9 +58,12 @@ def cleared_sheet_entry(db, payment_id):
         raise ValueError("The export filename and saved payment account imply different Sheets labels. Review the withdrawal before posting.")
     description = evidence(row)["description"]
     amount = abs(movement.amount_cents) / 100
-    suggestion = detect_budget_name(description, amount)
+    schedule = payment_schedule(db, payment)
+    suggestion = (schedule.sheets_category if schedule else None) or suggest_sheet_category(
+        payment.bill_name, description, amount
+    )
     transaction = dict(date=movement.movement_date, amount=amount, account=account_label or account.name,
-                       description=description, budget_name="" if suggestion == "MISC" else suggestion)
+                       description=description, budget_name=suggestion)
     clearance = f"{movement.id}:{payment.cleared_at.isoformat()}"
-    return dict(payment=payment, transaction=transaction, clearance=clearance,
+    return dict(payment=payment, transaction=transaction, clearance=clearance, schedule=schedule,
                 worksheet=MONTH_CHOICES[movement.movement_date.month - 1])

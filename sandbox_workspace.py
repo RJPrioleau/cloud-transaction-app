@@ -15,6 +15,7 @@ from account_repository import change_funding_policy, create_account, record_bal
 from bill_repository import create_bill
 from database import PROJECT_ROOT, create_database_engine, session_scope
 from income_repository import create_income_source, create_official_pay_date
+from subscription_repository import configure_schedule
 
 
 class SandboxWorkspace:
@@ -83,8 +84,10 @@ class SandboxWorkspace:
                     ("Demo Lights", 15000, 6, bills, "bill"),
                     ("Demo Cable", 10000, 8, bills, "bill"),
                 ):
-                    create_bill(db, name, cents, today + timedelta(days=offset), 1, kind=kind,
-                                payment_account_id=destination.id)
+                    due = today + timedelta(days=offset)
+                    bill = create_bill(db, name, cents, due, 1, kind=kind, payment_account_id=destination.id)
+                    if name == "Adobe":
+                        configure_schedule(db, bill, "monthly", cents, due, confirmed=True, today=today)
         finally:
             engine.dispose()
 

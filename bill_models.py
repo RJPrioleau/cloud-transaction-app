@@ -97,6 +97,7 @@ class SubscriptionSchedule(Base):
     state: Mapped[str] = mapped_column(String(16), default="active")
     covered_by_bill_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("bill_occurrences.id", ondelete="RESTRICT", use_alter=True))
     coverage_label: Mapped[str | None] = mapped_column(String(200))
+    sheets_category: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
 
@@ -113,4 +114,5 @@ class BillSchedule(Base):
     starting_estimate_cents: Mapped[int] = mapped_column(BigInteger)
     funding_buffer_days: Mapped[int] = mapped_column(Integer)
     payment_account_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("payment_accounts.id", ondelete="RESTRICT"))
+    sheets_category: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))

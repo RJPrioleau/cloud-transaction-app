@@ -33,6 +33,9 @@
   <p>Last confirmed in <strong>{{ receipt.workbook }} / {{ receipt.worksheet }}</strong>
     under <strong>{{ receipt.category }}</strong>.</p>
   {% endif %}
+  {% if entry.schedule and entry.schedule.sheets_category and not (remember and result and result[0] != 'conflict') %}
+  <p>Remembered category for future {{ entry.schedule.name }} payments: <strong>{{ entry.schedule.sheets_category }}</strong>.</p>
+  {% endif %}
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}
   {% if result and result[0] in ('added', 'existing', 'updated') %}
     <p role="status">
@@ -40,6 +43,7 @@
       {% elif result[0] == 'existing' %}Already in row {{ result[1] }}. No duplicate was added.
       {% else %}Updated the category in row {{ result[1] }}.{% endif %}
       Budget category <strong>{{ transaction.budget_name }}</strong>.
+      {% if remember %}Saved for future {{ entry.schedule.name }} payments.{% endif %}
     </p>
   {% elif result and result[0] == 'conflict' %}
     <p role="alert">Row {{ result[1] }} already contains this withdrawal under <strong>{{ result[2] or 'a blank category' }}</strong>. Choose whether to change that row to <strong>{{ transaction.budget_name }}</strong>.</p>
@@ -49,6 +53,10 @@
       <input type="hidden" name="confirm" value="yes">
       <input type="hidden" name="expected_category" value="{{ result[2] }}">
       <input type="hidden" name="category" value="{{ transaction.budget_name }}">
+      {% if remember %}
+      <input type="hidden" name="remember_category" value="yes">
+      <input type="hidden" name="schedule_id" value="{{ entry.schedule.id }}">
+      {% endif %}
       <button>Update category in Sheets</button>
     </form>
     <p><a href="{{ url_for('funding.payment_sheet', payment_id=entry.payment.id) }}">Review again</a></p>
@@ -60,6 +68,11 @@
         <input name="category" list="categories" value="{{ transaction.budget_name }}" maxlength="200" required>
       </label>
       <datalist id="categories">{% for category in categories %}<option value="{{ category }}">{% endfor %}</datalist>
+      {% if entry.schedule %}
+      <input type="hidden" name="schedule_id" value="{{ entry.schedule.id }}">
+      <label><input type="checkbox" name="remember_category" value="yes" {% if remember %}checked{% endif %}>
+        Remember this category for future {{ entry.schedule.name }} payments</label>
+      {% endif %}
       <label><input type="checkbox" name="confirm" value="yes" required> I confirm the workbook, worksheet, and category above.</label>
       <button>Post cleared payment to Sheets</button>
     </form>

@@ -161,16 +161,24 @@ class DebtBillTests(unittest.TestCase):
 
     def test_migration_preserves_existing_tables(self):
         command.downgrade(self.config,'0014_debt_inventory')
+        with self.engine.connect() as conn:
+            inspector = inspect(conn)
+            original_columns = {
+                table: ", ".join(f'"{column["name"]}"' for column in inspector.get_columns(table))
+                for table in inspector.get_table_names() if table != 'alembic_version'
+            }
         def snapshot():
             with self.engine.connect() as conn:
-                return {name:conn.execute(text('SELECT * FROM "'+name+'"')).all() for name in inspect(conn).get_table_names() if name!='alembic_version'}
+                return {name: conn.execute(text(f'SELECT {columns} FROM "{name}"')).all()
+                        for name, columns in original_columns.items()}
         before=snapshot()
         command.upgrade(self.config,'head')
         after=snapshot()
         for name,rows in before.items():
             self.assertEqual(after[name],rows)
-        self.assertEqual(after['debt_bill_links'],[])
-        self.assertEqual(after['debt_bill_changes'],[])
+        with self.engine.connect() as conn:
+            self.assertEqual(conn.scalar(text('SELECT count(*) FROM debt_bill_links')), 0)
+            self.assertEqual(conn.scalar(text('SELECT count(*) FROM debt_bill_changes')), 0)
 
     def test_backup_and_guarded_downgrade(self):
         self.save()

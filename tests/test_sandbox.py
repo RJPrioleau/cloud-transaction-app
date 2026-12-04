@@ -1,5 +1,5 @@
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime, timedelta
 import io
 from pathlib import Path
 import sqlite3
@@ -10,20 +10,26 @@ from unittest.mock import patch
 from flask import Flask
 from sqlalchemy import select
 
+from account_models import PaymentAccount
+from account_repository import latest_balances
 from account_routes import accounts
 from bill_funding_lab import funding_plan
-from bill_funding_models import BillClearanceUndo
+from bill_funding_models import BillClearanceUndo, SentBillPayment
+from bill_models import SubscriptionSchedule
 from bill_routes import bills
 from database import PROJECT_ROOT, create_database_engine, session_scope
+from cleared_payment_sheet import suggest_sheet_category
 from funding_routes import funding
 from import_models import ImportRow
-from import_repository import evidence
+from import_repository import apply_row, evidence, save_import
 from import_routes import imports
 from income_routes import income
 from movement_review import read_movement_csv
+from recurring_dates import scheduled_dates
 from sandbox_routes import configure_sandbox
 from sandbox_workspace import SandboxWorkspace
 from statement_repository import balance_proposal
+from tests.test_movement_review import csv_bytes
 
 
 class SandboxTests(unittest.TestCase):
@@ -163,8 +169,11 @@ class SandboxTests(unittest.TestCase):
             self.assertEqual(self.workspace.posted_rows(), [])
             match = self.plan()["needs_sheets"][0]
             sheet_form["clearance"] = f"{match.cleared_movement_id}:{match.cleared_at.isoformat()}"
+            schedule_id = match.bill_key.split(":")[1]
+            sheet_form.update(category="Software subscriptions", remember_category="yes", schedule_id=schedule_id)
             response = self.client.post(sheet_url, data=sheet_form)
             self.assertIn(b"Posted to row 69", response.data)
+            self.assertIn(b"Saved for future Adobe payments.", response.data)
             live_sheet.assert_not_called()
         self.assertIn(b"Posted to Sheets", self.client.get("/bills/lab").data)
         self.assertIn(b"ADOBE  *ADOBE DEMO", self.client.get("/sandbox/").data)
@@ -173,6 +182,35 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(len(self.workspace.posted_rows()), 1)
         self.assertEqual(self.workspace.posted_rows()[0][2][15], "ADOBE  *ADOBE DEMO")
         self.assertEqual(self.client.post("/bills/lab", data={**undone, "version": plan["version"]}).status_code, 400)
+
+        with session_scope(self.engine) as db:
+            schedule = db.get(SubscriptionSchedule, schedule_id)
+            next_due = next(scheduled_dates(schedule.anchor_date, "monthly", schedule.anchor_date + timedelta(days=1),
+                                           schedule.anchor_date + timedelta(days=35)))
+            paid_on = next_due - timedelta(days=1)
+            account = db.get(PaymentAccount, checking)
+            batch, _ = save_import(db, account, "Demo-Checking-next.csv", csv_bytes([
+                [paid_on.isoformat(), "CARD SUBSCRIPTION REF 92817", "Withdrawal", "-20.00", "40.25", "Posted"],
+            ]))
+            row = db.scalar(select(ImportRow).where(ImportRow.batch_id == batch.id))
+            reviewed = apply_row(db, row.id, confirmed=True, today=paid_on,
+                                 expected_versions={checking: latest_balances(db)[checking].id})
+            key = f"subscription:{schedule_id}:{next_due}"
+            followup = SentBillPayment(bill_key=key, active_key=key, bill_name="Adobe", account_id=checking,
+                                       amount_cents=2000, sent_date=paid_on, cleared_movement_id=reviewed.movement_id,
+                                       cleared_at=datetime.combine(paid_on, datetime.min.time()))
+            db.add(followup)
+        second_url = f"/bills/lab/payments/{followup.id}/sheets"
+        second_review = self.client.get(second_url)
+        self.assertIn(b'name="category" list="categories" value="Software subscriptions"', second_review.data)
+        self.assertIn(b"CARD SUBSCRIPTION REF 92817", second_review.data)
+        response = self.client.post(second_url, data={
+            "token": self.token("payment_sheet_token"), "confirm": "yes", "category": "One-time software",
+            "clearance": f"{followup.cleared_movement_id}:{followup.cleared_at.isoformat()}",
+        })
+        self.assertIn(b"Posted to row 69", response.data)
+        with session_scope(self.engine) as db:
+            self.assertEqual(db.get(SubscriptionSchedule, schedule_id).sheets_category, "Software subscriptions")
 
         self.assertEqual(self.client.post("/sandbox/scenario", data={"action": "reset", "confirm": "yes"}).status_code, 400)
         self.assertEqual(self.client.post("/sandbox/scenario", data={"token": token, "action": "reset"}).status_code, 400)
@@ -199,3 +237,7 @@ class SandboxTests(unittest.TestCase):
             SandboxWorkspace(other)
         with closing(sqlite3.connect(path)) as db:
             self.assertEqual(db.execute("SELECT data FROM keep_me").fetchone(), ("preserved",))
+
+    def test_initial_suggestion_uses_a_whole_known_bill_keyword(self):
+        self.assertEqual(suggest_sheet_category("Adobe", "Card payment ADOBE ref #12345", 20), "Adobe")
+        self.assertEqual(suggest_sheet_category("Adobe", "Card payment AdobeX ref #12345", 20), "")

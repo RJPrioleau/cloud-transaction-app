@@ -81,10 +81,13 @@ def review_payment_sheet(engine, entry, receipt, token):
     if receipt is not None:
         transaction['budget_name'] = receipt.category
     result, error, status = None, None, 200
+    remember = request.form.get('remember_category') == 'yes'
     if request.method == 'POST':
         transaction['budget_name'] = category = request.form.get('category', '').strip()
         if request.form.get('clearance') != entry['clearance']:
             error, status = 'The withdrawal match changed. Review the posted withdrawal again before posting.', 409
+        elif remember and (entry['schedule'] is None or request.form.get('schedule_id') != entry['schedule'].id):
+            error, status = 'The recurring schedule changed. Review the payment before saving its category.', 409
         elif not category or len(category) > 200:
             error, status = 'Enter the exact budget category from your workbook.', 400
         elif request.form.get('confirm') != 'yes':
@@ -94,7 +97,8 @@ def review_payment_sheet(engine, entry, receipt, token):
         else:
             try:
                 result, receipt = post_and_record_sheet_payment(
-                    engine, entry, workbook, credentials, request.form.get('expected_category'), sandbox
+                    engine, entry, workbook, credentials, request.form.get('expected_category'), sandbox,
+                    remember=remember,
                 )
                 if result[0] == 'conflict':
                     status = 409
@@ -108,11 +112,11 @@ def review_payment_sheet(engine, entry, receipt, token):
                 error, status = 'Sheets could not confirm the result. Review or retry the same payment.', 502
     categories = sorted({name for _, name in CATEGORY_RULES} | {'Apple Music', 'iCloud +', 'MISC'})
     return render_template('bill_payment_sheet.html', entry=entry, workbook=workbook, token=token,
-                           receipt=receipt, result=result, error=error, categories=categories,
+                           receipt=receipt, result=result, error=error, categories=categories, remember=remember,
                            money=net_amount_text), status
 
 
-def post_and_record_sheet_payment(engine, entry, workbook, credentials, expected_category, sandbox=None):
+def post_and_record_sheet_payment(engine, entry, workbook, credentials, expected_category, sandbox=None, *, remember=False):
     reviewed = entry['payment']
     payment_id = reviewed.id
     month, transaction = entry['worksheet'], entry['transaction']
@@ -145,6 +149,9 @@ def post_and_record_sheet_payment(engine, entry, workbook, credentials, expected
                 receipt = BillPaymentSheetReceipt(payment_id=payment_id, workbook=workbook, worksheet=month)
                 db.add(receipt)
             receipt.category = transaction['budget_name']
+            if remember:
+                schedule = entry['schedule']
+                db.get(type(schedule), schedule.id).sheets_category = receipt.category
         return result, receipt
 
 
