@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bill Pay Lab Sandbox</title>
+  <style>
+    body { background:#f3f6f5;color:#182729;font:16px system-ui,sans-serif;margin:1.5rem auto;max-width:60rem;padding:0 1rem; }
+    section { background:white;border:1px solid #ccdbd7;border-radius:.65rem;margin:1rem 0;padding:1rem 1.25rem; }
+    h2 { margin-top:0; }
+    li { margin:.55rem 0; }
+    a { color:#18594d; }
+    button { font:inherit;padding:.4rem .7rem; }
+    td, th { text-align:left;padding:.5rem;border-bottom:1px solid #ccdbd7; }
+    .table-wrap { overflow-x:auto; }
+  </style>
+</head>
+<body>
+  {% include 'workspace_nav.html' %}
+  <h1>Bill Pay Lab Sandbox</h1>
+  <p>Use the demo exports here. The sandbox has its own database and a local simulated worksheet.</p>
+  {% if message %}<p role="status">{{ message }}</p>{% endif %}
+  <section>
+    <h2>Demo scenario</h2>
+    {% if scenario_date %}
+    <p>Loaded for {{ scenario_date }}.</p>
+    <ol>
+      <li>In the Lab, set aside <strong>$20 in Demo Checking</strong> for Adobe. Mark the payment <strong>Sent</strong> using {{ scenario_date }} as the sent date.</li>
+      <li>Download <a href="{{ url_for('sandbox.export', stage='pending') }}">Export 1 · Before Adobe posts</a> and upload it in Saved CSV Imports. Confirm the $100.25 Posted balance and review the two Posted expenses. Adobe is absent from this export and stays Sent in the Lab.</li>
+      <li>Download <a href="{{ url_for('sandbox.export', stage='posted') }}">Export 2 · Adobe posted</a> and upload it. Confirm the $80.25 Posted balance, then confirm the Adobe withdrawal in the movement review.</li>
+      <li>In the Lab, confirm the withdrawal match to clear Adobe. Choose <strong>Review for Sheets</strong>, confirm the Adobe category, and return here to see the simulated row.</li>
+    </ol>
+    <p>To practice a grouped transfer too, record one $265 move from Demo Pay Holding to Demo Bill Savings for Netflix, lights, and cable.</p>
+    {% else %}
+    <p>Load synthetic accounts, a pay cycle, and four bills to get the two downloadable CSV exports.</p>
+    <form method="post" action="{{ url_for('sandbox.change_scenario') }}">
+      <input type="hidden" name="token" value="{{ token }}">
+      <button name="action" value="seed">Load demo scenario</button>
+    </form>
+    {% endif %}
+  </section>
+  <section>
+    <h2>Simulated worksheet</h2>
+    {% if rows %}
+    <div class="table-wrap"><table>
+      <thead><tr><th>Worksheet</th><th>Row</th><th>Posted date</th><th>Category</th><th>Amount</th><th>Account</th><th>Description</th></tr></thead>
+      <tbody>
+      {% for month, number, cells in rows %}
+      <tr><td>{{ month }}</td><td>{{ number }}</td><td>{{ cells[7] }}</td><td>{{ cells[8] }}</td>
+        <td>${{ '%.2f' | format(cells[10] | float) }}</td><td>{{ cells[14] }}</td><td>{{ cells[15] }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}<p>No rows posted yet.</p>{% endif %}
+  </section>
+  <section>
+    <h2>Reset sandbox</h2>
+    <p>This clears all sandbox records and simulated worksheet rows. You can reload the demo afterward.</p>
+    <form method="post" action="{{ url_for('sandbox.change_scenario') }}">
+      <input type="hidden" name="token" value="{{ token }}">
+      <label><input type="checkbox" name="confirm" value="yes" required> Clear everything in this sandbox</label>
+      <button name="action" value="reset">Reset sandbox</button>
+    </form>
+  </section>
+</body>
+</html>

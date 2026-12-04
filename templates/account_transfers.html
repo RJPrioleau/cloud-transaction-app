@@ -3,6 +3,7 @@
 <title>Record a completed transfer</title>
 <style>body{font-family:Arial,sans-serif;max-width:1050px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input:not([type=checkbox]),select{display:block;padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.7rem;border-bottom:1px solid #ccc}[role=alert]{color:#a00}</style>
 </head><body>
+{% include 'workspace_nav.html' %}
 <a href="{{ url_for('accounts.index') }}">Back to accounts and vaults</a>
 <h1>Record a completed transfer</h1>
 <p>Record a move you have completed at your bank. This app records the move and updates both recorded balances together; it does not send money.</p>

@@ -16,7 +16,7 @@
 </head>
 <body>
 <p><a href="/bills/funding">Bill transfer checklist through next payday</a></p>
-<nav><a href="{{ url_for('home') }}">Back to Upload</a> | <a href="{{ url_for('income.forecast') }}">Projected income</a></nav>
+{% include 'workspace_nav.html' %}
 <h1>Bills and Subscriptions</h1>
 <p><a href="{{ url_for('accounts.index') }}">Manage payment accounts</a></p>
 <p>Individual obligations for planning only. No money is reserved and no payment is scheduled or initiated. Records stay on this computer.</p>

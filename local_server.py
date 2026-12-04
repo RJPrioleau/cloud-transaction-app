@@ -32,7 +32,7 @@ class ExclusiveLocalServer(BaseWSGIServer):
         super().server_bind()
 
 
-def serve_local(app):
+def serve_local(app, port=5000):
     fingerprint = source_fingerprint()
 
     def local_status():
@@ -41,11 +41,12 @@ def serve_local(app):
             "project_root": str(PROJECT_ROOT),
             "pid": os.getpid(),
             "fingerprint": fingerprint,
+            "sandbox": bool(app.config.get("SANDBOX_WORKSPACE")),
         }
 
     app.add_url_rule("/_local/status", "local_status", local_status)
-    server = ExclusiveLocalServer("127.0.0.1", 5000, app)
-    print(f"Cloud Transaction App [{fingerprint}] http://127.0.0.1:5000", flush=True)
+    server = ExclusiveLocalServer("127.0.0.1", port, app)
+    print(f"Cloud Transaction App [{fingerprint}] http://127.0.0.1:{port}", flush=True)
     try:
         server.serve_forever()
     finally:
@@ -53,11 +54,15 @@ def serve_local(app):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--fingerprint"]:
+    arguments = sys.argv[1:]
+    sandbox_mode = "--sandbox" in arguments
+    if sandbox_mode:
+        arguments.remove("--sandbox")
+    if arguments == ["--fingerprint"]:
         print(source_fingerprint())
-    elif sys.argv[1:] == ["--start-background"]:
+    elif arguments == ["--start-background"]:
         child = subprocess.Popen(
-            [sys.executable, str(Path(__file__).resolve())],
+            [sys.executable, str(Path(__file__).resolve())] + (["--sandbox"] if sandbox_mode else []),
             cwd=PROJECT_ROOT,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -66,13 +71,21 @@ if __name__ == "__main__":
             creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
         )
         print(child.pid)
-    else:
+    elif not arguments:
         os.chdir(PROJECT_ROOT)
         log_folder = PROJECT_ROOT / "logs"
         log_folder.mkdir(exist_ok=True)
-        log_file = (log_folder / "local-server.log").open("a", encoding="utf-8", buffering=1)
+        log_name = "sandbox-server.log" if sandbox_mode else "local-server.log"
+        log_file = (log_folder / log_name).open("a", encoding="utf-8", buffering=1)
         sys.stdout = log_file
         sys.stderr = log_file
         from app import app
 
-        serve_local(app)
+        if sandbox_mode:
+            from sandbox_routes import configure_sandbox
+            from sandbox_workspace import SandboxWorkspace
+
+            configure_sandbox(app, SandboxWorkspace(PROJECT_ROOT / "instance" / "sandbox"))
+        serve_local(app, port=5001 if sandbox_mode else 5000)
+    else:
+        raise SystemExit("Unsupported local server arguments.")

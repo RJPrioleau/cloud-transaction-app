@@ -12,7 +12,7 @@
     </style>
 </head>
 <body>
-<nav><a href="{{ url_for('home') }}">Back to Upload</a> | <a href="{{ url_for('income.calendar') }}">Income sources</a></nav>
+{% include 'workspace_nav.html' %}
 <h1>Draft Income Calendar</h1>
 <p><a href="{{ url_for('income.forecast') }}">View projected income forecast</a></p>
 <p>Local planning prototype. Draft dates and expected net pay are projections, not received deposits or available funds. Local records do not sync between computers.</p>

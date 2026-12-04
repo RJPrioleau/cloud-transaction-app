@@ -3,6 +3,7 @@
 <title>{{ account.name }} — Account details</title>
 <style>body{font-family:Arial,sans-serif;max-width:1000px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input:not([type=checkbox]),select{display:block;padding:.5rem}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.7rem;border-bottom:1px solid #ccc}[role=alert]{color:#a00}</style>
 </head><body>
+{% include 'workspace_nav.html' %}
 <a href="{{ url_for('accounts.index') }}">Back to accounts and vaults</a>
 {% if lab_url %} | <a href="{{ lab_url }}">Back to Bill Pay Lab</a>{% endif %}
 <h1>{{ account.name }}</h1>

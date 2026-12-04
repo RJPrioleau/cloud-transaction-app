@@ -75,6 +75,7 @@ def review_payment_sheet(engine, entry, receipt, token):
         abort(404)
     workbook = current_app.config.get('BUDGET_SPREADSHEET_NAME')
     credentials = current_app.config.get('BUDGET_CREDENTIALS_FILE')
+    sandbox = current_app.config.get('SANDBOX_WORKSPACE')
     transaction = entry['transaction']
     if receipt is not None:
         transaction['budget_name'] = receipt.category
@@ -85,12 +86,12 @@ def review_payment_sheet(engine, entry, receipt, token):
             error, status = 'Enter the exact budget category from your workbook.', 400
         elif request.form.get('confirm') != 'yes':
             error, status = 'Confirm the workbook, worksheet, and category before posting.', 400
-        elif not workbook or not credentials or not Path(credentials).is_file():
+        elif not sandbox and (not workbook or not credentials or not Path(credentials).is_file()):
             error, status = 'Configure Google Sheets service-account credentials before posting.', 400
         else:
             try:
                 result, receipt = post_and_record_sheet_payment(
-                    engine, entry, workbook, credentials, request.form.get('expected_category')
+                    engine, entry, workbook, credentials, request.form.get('expected_category'), sandbox
                 )
                 if result[0] == 'conflict':
                     status = 409
@@ -108,7 +109,7 @@ def review_payment_sheet(engine, entry, receipt, token):
                            money=net_amount_text), status
 
 
-def post_and_record_sheet_payment(engine, entry, workbook, credentials, expected_category):
+def post_and_record_sheet_payment(engine, entry, workbook, credentials, expected_category, sandbox=None):
     payment_id = entry['payment'].id
     month, transaction = entry['worksheet'], entry['transaction']
     with posting_lock:
@@ -116,7 +117,7 @@ def post_and_record_sheet_payment(engine, entry, workbook, credentials, expected
             receipt = db.get(BillPaymentSheetReceipt, payment_id)
         if receipt is not None and (receipt.workbook, receipt.worksheet) != (workbook, month):
             raise ValueError('This payment was posted to a different workbook or worksheet. Open its recorded destination to review it.')
-        worksheet = open_budget_worksheet(credentials, workbook, month)
+        worksheet = sandbox.worksheet(month) if sandbox else open_budget_worksheet(credentials, workbook, month)
         result = post_cleared_payment(worksheet, transaction, expected_category=expected_category)
         if result[0] == 'conflict':
             return result, receipt

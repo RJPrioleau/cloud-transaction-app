@@ -12,7 +12,7 @@
     </style>
 </head>
 <body>
-<nav><a href="{{ url_for('home') }}">Back to Upload</a> | <a href="{{ url_for('income.calendar') }}">Income sources</a></nav>
+{% include 'workspace_nav.html' %}
 <p><a href="{{ url_for('bills.index') }}">Bill planning</a></p>
 <h1>Incoming and Outgoing Forecast{% if projection %} — Next {{ projection.days }} Days{% endif %}</h1>
 <h2>Projected Income</h2>

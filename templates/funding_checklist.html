@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bill transfer checklist</title>
 <style>body{font-family:Arial,sans-serif;max-width:1200px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}select,button{padding:.5rem}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.6rem;border-bottom:1px solid #ccc}.table-wrap{overflow-x:auto}.notice{padding:1rem;background:#fff3cd}[role=alert]{color:#a00}</style></head><body>
-<nav><a href="/">Home</a> | <a href="/bills">Bills</a> | <a href="/income">Pay calendar</a> | <a href="{{ url_for('funding.lab') }}">Bill Pay Lab</a></nav><h1>Bill transfer checklist</h1>
+{% include 'workspace_nav.html' %}<h1>Bill transfer checklist</h1>
 <p class="notice">This adds up selected bill funding amounts. It does not establish affordability or subtract existing savings. No transfer, payment, reservation, or checklist selection is saved. Main-savings money is never treated as free money here.</p>
 <p>Payment and funding status are not tracked yet. Deselect anything already paid or funded for this calculation. Amounts are full planning amounts, not verified remaining balances due. An account group is a funding destination; if money is already there, deselect its covered bills rather than transferring it again.</p>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}

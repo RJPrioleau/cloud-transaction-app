@@ -28,11 +28,7 @@
   </style>
 </head>
 <body>
-  <nav aria-label="Main navigation">
-    <a href="{{ url_for('home') }}">Dashboard</a>
-    <a href="{{ url_for('bills.index') }}">Bills</a>
-    <a href="{{ url_for('funding.lab') }}" aria-current="page">Bill Pay Lab</a>
-  </nav>
+  {% include 'workspace_nav.html' %}
   <h1>Bill Pay Lab</h1>
   <nav aria-label="Pay cycle">
     <a href="{{ url_for('funding.lab', cycle='current', default=default_id) }}" {% if cycle == 'current' %}aria-current="page"{% endif %}>Current cycle</a>

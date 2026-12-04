@@ -2,6 +2,14 @@
 
 ## Current Purpose
 
+### Local Bill Pay Lab Sandbox
+
+The sandbox launcher serves the same local planning and saved-import routes on port 5001, with its own browser session and SQLite database under ignored `instance/sandbox/`. It has a local simulated worksheet and blocks the legacy upload and TEST reset routes that connect to the real workbook. The production and regular local app do not register the sandbox controls. The confirmed sandbox reset clears all sandbox business records and simulated worksheet rows without touching the regular database. Reloading the demo after reset creates a new scenario dated for the current day.
+
+The demo includes synthetic balances, current/next pay cycles, and four bills. The first bank-format CSV has two Posted expenses and omits Adobe while its payment is awaiting clearance in the Lab. The second export includes the Posted Adobe withdrawal. An imported Posted row may still be pending the operator's review. The sandbox exercises the same confirmation, matching, and Sheets receipt workflow, including the duplicate-key check, against local simulated rows.
+
+The regular app and sandbox share navigation for Bill Pay Lab, Saved CSV Imports, Accounts, Bills, and Income on workflow pages. Sandbox navigation includes a link back to the demo and simulated worksheet.
+
 ### Bill Pay Lab Funding
 
 Bill Pay Lab at `/bills/lab` is the workflow for reviewing recorded balances and funding a pay cycle. Current cycle begins with the latest saved payday on or before today. Next cycle begins with the first saved payday after today. Each uses the following distinct payday as its inclusive funding-deadline cutoff. Earlier deadlines still due during the current cycle and past-due rows shown in that cycle are unchecked for review. The Lab uses confirmed charge amounts where available, otherwise planning amounts and projected occurrences. Unassigned bills use an explicitly chosen destination. Existing set-asides retain their destination until released.

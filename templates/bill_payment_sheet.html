@@ -17,7 +17,7 @@
   </style>
 </head>
 <body>
-<p><a href="{{ url_for('funding.lab') }}">Back to Bill Pay Lab</a></p>
+{% include 'workspace_nav.html' %}
 <main>
   {% set transaction = entry.transaction %}
   <h1>{{ entry.payment.bill_name }}</h1>

@@ -4,6 +4,12 @@ Cloud Transaction App is a local Flask application for importing personal bank t
 
 The current app processes CSV/XLSX files, detects duplicate transactions, assigns basic budget categories, writes new rows to the selected month sheet, and produces local upload reports.
 
+## Local test sandbox
+
+Run `.\start_app.ps1 -Sandbox` in PowerShell from the project root, then open [Bill Pay Lab Sandbox](http://127.0.0.1:5001/sandbox/). Load the demo to create synthetic balances, paydays, and bills. The included bank-format CSVs show two posted expenses before Adobe appears, then include the Adobe withdrawal in a later posted export. Follow the steps on the sandbox page to fund, mark Sent, match, and post the payment to the simulated worksheet.
+
+The sandbox runs on port 5001 with its own ignored SQLite file under `instance/sandbox/` and its own browser session cookie. It never uses Google credentials or the configured real workbook. Use `.\start_app.ps1 -Sandbox -Restart` after code changes or `.\start_app.ps1 -Sandbox -Stop` to stop it. **Reset sandbox** clears its business records and simulated rows. Load the demo again to start over. The regular app on port 5000 does not expose this reset.
+
 ## Status
 
 This project predates the current Developer Playbook workflow. The repository is being brought up to the same structure as the user's newer projects before deeper bug triage and feature work.

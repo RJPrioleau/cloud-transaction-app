@@ -1,5 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{% block title %}Saved CSV reviews{% endblock %}</title>
 <style>body{font-family:Arial,sans-serif;max-width:1350px;margin:2rem auto;padding:1rem}nav a{margin-right:1rem}label{display:block;margin:1rem 0}input:not([type=checkbox]),select,button{padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;padding:.65rem;border-bottom:1px solid #ccc}[role=alert]{color:#a00}.table-wrap{overflow-x:auto}.notice{background:#fff3cd;padding:1rem}fieldset{margin:1rem 0}li{margin:.4rem 0}</style>
-</head><body><nav><a href="{{ url_for('imports.index') }}">Saved imports</a><a href="{{ url_for('accounts.index') }}">Accounts and vaults</a><a href="{{ url_for('imports.roundups') }}">Roundup routing</a><a href="{{ url_for('accounts.movement_review') }}">Preview only</a></nav>
+</head><body>
+{% include 'workspace_nav.html' %}
+<nav aria-label="CSV import tools"><a href="{{ url_for('imports.roundups') }}">Roundup routing</a><a href="{{ url_for('accounts.movement_review') }}">Preview only</a></nav>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}{% block body %}{% endblock %}</body></html>

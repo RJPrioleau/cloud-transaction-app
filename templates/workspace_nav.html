@@ -1,0 +1,19 @@
+<style>
+  .workspace-nav { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; margin:0 0 1rem; }
+  .workspace-nav a { color:#174d43; padding:.4rem .65rem; margin:0; border:1px solid #cbdad6; border-radius:.4rem; background:#fff; text-decoration:none; }
+  .workspace-nav a:hover { text-decoration:underline; }
+  .workspace-nav a[aria-current] { color:#fff; background:#18594d; border-color:#18594d; font-weight:600; }
+</style>
+{% set path = request.path %}
+<nav class="workspace-nav" aria-label="Main navigation">
+  {% if config.get('SANDBOX_WORKSPACE') %}
+  <a href="/sandbox/" {% if path == '/sandbox/' %}aria-current="page"{% endif %}>Sandbox home</a>
+  {% else %}
+  <a href="/" {% if path == '/' %}aria-current="page"{% endif %}>Dashboard</a>
+  {% endif %}
+  <a href="{{ lab_url or '/bills/lab' }}" {% if path.startswith('/bills/lab') or path == '/bills/funding' %}aria-current="page"{% endif %}>Bill Pay Lab</a>
+  <a href="/imports/saved" {% if path.startswith('/imports') %}aria-current="page"{% endif %}>Saved CSV Imports</a>
+  <a href="/accounts" {% if path.startswith('/accounts') %}aria-current="page"{% endif %}>Accounts</a>
+  <a href="/bills" {% if path.startswith('/bills') and not path.startswith('/bills/lab') and path != '/bills/funding' %}aria-current="page"{% endif %}>Bills</a>
+  <a href="/income" {% if path.startswith('/income') %}aria-current="page"{% endif %}>Income</a>
+</nav>
