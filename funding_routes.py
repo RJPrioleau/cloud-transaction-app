@@ -1,4 +1,5 @@
 """Read-only transfer arithmetic, separate from confirmed moves/reservations."""
+from contextlib import nullcontext
 from datetime import date
 from pathlib import Path
 import secrets
@@ -8,11 +9,11 @@ from flask import Blueprint, abort, current_app, redirect, render_template, requ
 from sqlalchemy.exc import SQLAlchemyError
 
 from database import create_database_engine, session_scope
-from budget_sheet import open_budget_worksheet, post_cleared_payment
-from bill_funding_models import BillPaymentSheetReceipt
+from budget_sheet import WorksheetConflict, open_budget_worksheet, post_cleared_payment
+from bill_funding_models import BillPaymentSheetReceipt, SentBillPayment
 from bill_funding_lab import (
     clear_sent_payment, confirm_funding, funding_plan, mark_payment_sent, release_funding,
-    undo_payment_sent, withdrawal_suggestions,
+    undo_clearance, undo_payment_sent, withdrawal_suggestions,
 )
 from funding_checklist import checklist, transfer_totals
 from income_repository import net_amount_text, parse_net_cents
@@ -82,7 +83,9 @@ def review_payment_sheet(engine, entry, receipt, token):
     result, error, status = None, None, 200
     if request.method == 'POST':
         transaction['budget_name'] = category = request.form.get('category', '').strip()
-        if not category or len(category) > 200:
+        if request.form.get('clearance') != entry['clearance']:
+            error, status = 'The withdrawal match changed. Review the posted withdrawal again before posting.', 409
+        elif not category or len(category) > 200:
             error, status = 'Enter the exact budget category from your workbook.', 400
         elif request.form.get('confirm') != 'yes':
             error, status = 'Confirm the workbook, worksheet, and category before posting.', 400
@@ -110,24 +113,45 @@ def review_payment_sheet(engine, entry, receipt, token):
 
 
 def post_and_record_sheet_payment(engine, entry, workbook, credentials, expected_category, sandbox=None):
-    payment_id = entry['payment'].id
+    reviewed = entry['payment']
+    payment_id = reviewed.id
     month, transaction = entry['worksheet'], entry['transaction']
     with posting_lock:
         with session_scope(engine) as db:
+            payment = db.get(SentBillPayment, payment_id)
+            if (payment is None or payment.cleared_movement_id != reviewed.cleared_movement_id
+                    or payment.cleared_at != reviewed.cleared_at):
+                raise ValueError('The withdrawal match changed. Reopen the cleared payment before posting.')
             receipt = db.get(BillPaymentSheetReceipt, payment_id)
         if receipt is not None and (receipt.workbook, receipt.worksheet) != (workbook, month):
             raise ValueError('This payment was posted to a different workbook or worksheet. Open its recorded destination to review it.')
         worksheet = sandbox.worksheet(month) if sandbox else open_budget_worksheet(credentials, workbook, month)
-        result = post_cleared_payment(worksheet, transaction, expected_category=expected_category)
+        with session_scope(engine) as db:
+            payment = db.get(SentBillPayment, payment_id)
+            previously_uncertain = payment.sheet_check_pending
+            payment.sheet_check_pending = True
+        try:
+            result = post_cleared_payment(worksheet, transaction, expected_category=expected_category)
+        except WorksheetConflict:
+            restore_sheet_check(engine, payment_id, previously_uncertain)
+            raise
         if result[0] == 'conflict':
+            restore_sheet_check(engine, payment_id, previously_uncertain)
             return result, receipt
         with session_scope(engine) as db:
+            db.get(SentBillPayment, payment_id).sheet_check_pending = False
             receipt = db.get(BillPaymentSheetReceipt, payment_id)
             if receipt is None:
                 receipt = BillPaymentSheetReceipt(payment_id=payment_id, workbook=workbook, worksheet=month)
                 db.add(receipt)
             receipt.category = transaction['budget_name']
         return result, receipt
+
+
+def restore_sheet_check(engine, payment_id, previously_uncertain):
+    if not previously_uncertain:
+        with session_scope(engine) as db:
+            db.get(SentBillPayment, payment_id).sheet_check_pending = False
 
 
 @funding.route('/bills/lab', methods=['GET', 'POST'])
@@ -144,9 +168,10 @@ def lab():
     try:
         if request.method == 'POST':
             try:
-                with session_scope(engine) as db:
+                action = request.form.get('action')
+                guard = posting_lock if action == 'undo_clearance' else nullcontext()
+                with guard, session_scope(engine) as db:
                     review = dict(cycle=cycle, default_id=default_id, version=request.form.get('version'))
-                    action = request.form.get('action')
                     if action == 'release':
                         release_funding(db, allocation_id=request.form.get('allocation_id'), **review)
                         message = 'Set-aside released. The recorded balance is unchanged.'
@@ -166,6 +191,9 @@ def lab():
                         clear_sent_payment(db, payment_id=request.form.get('payment_id'),
                                            movement_id=request.form.get('movement_id'), **review)
                         message = 'Payment cleared and its set-aside released. No balance change was recorded.'
+                    elif action == 'undo_clearance':
+                        undo_clearance(db, payment_id=request.form.get('payment_id'), **review)
+                        message = 'Clearance undone. The payment is Sent again and its set-aside was restored.'
                     else:
                         transfer_amount = parse_net_cents(request.form.get('transfer_amount', ''))
                         try:

@@ -248,7 +248,9 @@ class BillFundingLabTests(unittest.TestCase):
             open_sheet.assert_not_called()
             with self.client.session_transaction() as cookie:
                 sheet_token = cookie["payment_sheet_token"]
-            review = dict(token=sheet_token, category="Adobe", confirm="yes")
+            match = self.plan()["needs_sheets"][0]
+            review = dict(token=sheet_token, category="Adobe", confirm="yes",
+                          clearance=f"{match.cleared_movement_id}:{match.cleared_at.isoformat()}")
             self.assertEqual(self.client.post(sheet_path, data={**review, "confirm": ""}).status_code, 400)
             open_sheet.assert_not_called()
             def fail_receipt(conn, cursor, statement, parameters, context, executemany):
@@ -262,6 +264,13 @@ class BillFundingLabTests(unittest.TestCase):
                 event.remove(Engine, "before_cursor_execute", fail_receipt)
             self.assertEqual(response.status_code, 503)
             self.assertIn(b"Needs Sheets posting", self.client.get(self.path).data)
+            blocked_plan = self.plan()
+            undo = self.client.post(self.path, data={
+                "token": token, "version": blocked_plan["version"], "action": "undo_clearance",
+                "payment_id": adobe.id,
+            })
+            self.assertEqual(undo.status_code, 400)
+            self.assertIn(b"previous Sheets posting attempt", undo.data)
             open_sheet.assert_called_once_with(str(credentials), "Synthetic budget", month)
             self.assertIn({"range": "I69:I69", "values": [["Adobe"]]}, worksheet.batch_update.call_args.args[0])
 

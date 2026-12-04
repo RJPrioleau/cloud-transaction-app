@@ -27,8 +27,8 @@
     <ol>
       <li>In the Lab, set aside <strong>$20 in Demo Checking</strong> for Adobe. Mark the payment <strong>Sent</strong> using {{ scenario_date }} as the sent date.</li>
       <li>Download <a href="{{ url_for('sandbox.export', stage='pending') }}">Export 1 · Before Adobe posts</a> and upload it in Saved CSV Imports. Confirm the $100.25 Posted balance and review the two Posted expenses. Adobe is absent from this export and stays Sent in the Lab.</li>
-      <li>Download <a href="{{ url_for('sandbox.export', stage='posted') }}">Export 2 · Adobe posted</a> and upload it. Confirm the $80.25 Posted balance, then confirm the Adobe withdrawal in the movement review.</li>
-      <li>In the Lab, confirm the withdrawal match to clear Adobe. Choose <strong>Review for Sheets</strong>, confirm the Adobe category, and return here to see the simulated row.</li>
+      <li>Download <a href="{{ url_for('sandbox.export', stage='posted') }}">Export 2 · Adobe posted</a> and upload it. Confirm the $60.25 Posted balance, then confirm both $20 withdrawals in the movement review.</li>
+      <li>In the Lab, match Adobe to its bank description. To practice a correction, match it to Demo Office Supplies first, click <strong>Undo clearance</strong>, then match the Adobe withdrawal. Choose <strong>Review for Sheets</strong>, confirm the Adobe category, and return here to see the simulated row.</li>
     </ol>
     <p>To practice a grouped transfer too, record one $265 move from Demo Pay Holding to Demo Bill Savings for Netflix, lights, and cable.</p>
     {% else %}

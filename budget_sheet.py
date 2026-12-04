@@ -12,6 +12,10 @@ from transaction_processor import (
 worksheet_write_lock = Lock()
 
 
+class WorksheetConflict(ValueError):
+    """A cleared payment could not be posted and no worksheet write was attempted."""
+
+
 def clear_test_imports(worksheet):
     """Clear constant import values in TEST rows 69–383, preserving formulas."""
     if worksheet.title != "TEST":
@@ -73,10 +77,10 @@ def post_cleared_payment(worksheet, transaction, expected_category=None):
                    for number, row in enumerate(rows[START_ROW - 1:], START_ROW)
                    if len(row) >= 16 and build_existing_transaction_key(row) == key]
         if len(matches) > 1:
-            raise ValueError("Multiple rows match this withdrawal. Review those rows in Sheets before proceeding.")
+            raise WorksheetConflict("Multiple rows match this withdrawal. Review those rows in Sheets before proceeding.")
         if not matches:
             if expected_category is not None:
-                raise ValueError("The matching row changed or moved. Review the withdrawal again before posting.")
+                raise WorksheetConflict("The matching row changed or moved. Review the withdrawal again before posting.")
             number = find_first_empty_transaction_row(rows)
             worksheet.batch_update(build_transaction_batch_updates(number, [transaction]))
             return "added", number, None
@@ -90,7 +94,7 @@ def post_cleared_payment(worksheet, transaction, expected_category=None):
         raw = worksheet.get(cell, value_render_option="FORMULA")
         raw_category = raw[0][0] if raw and raw[0] else ""
         if raw_category != expected_category or str(raw_category).startswith("="):
-            raise ValueError("The category cell changed or contains a formula. Review it directly in Sheets.")
+            raise WorksheetConflict("The category cell changed or contains a formula. Review it directly in Sheets.")
         worksheet.batch_update([{"range": cell, "values": [[transaction["budget_name"]]]}])
         return "updated", number, category
 

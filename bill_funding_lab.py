@@ -8,7 +8,7 @@ from sqlalchemy import select, update
 
 from account_models import PaymentAccount
 from account_repository import latest_balances
-from bill_funding_models import BillPaymentSheetReceipt, BillSetAside, SentBillPayment
+from bill_funding_models import BillClearanceUndo, BillPaymentSheetReceipt, BillSetAside, SentBillPayment
 from funding_checklist import checklist
 from income_models import OfficialPayDate
 from income_repository import net_amount_text
@@ -74,7 +74,7 @@ def funding_plan(db, cycle, default_id, today=None):
         [(account.id, account.funding_policy, account.purpose) for account in accounts.values()],
         [(key, balance.id) for key, balance in sorted(balances.items())],
         [item.id for item in active],
-        [(payment.id, payment.cleared_movement_id) for payment in payments],
+        [(payment.id, payment.cleared_movement_id, payment.cleared_at) for payment in payments],
     )
     return dict(payday=payday, cutoff=preview["cutoff"], today=today, accounts=accounts,
                 balances=balances, active=active, reserved=reserved, groups=groups,
@@ -213,3 +213,25 @@ def clear_sent_payment(db, *, cycle, default_id, version, payment_id, movement_i
     for allocation in plan["active"]:
         if allocation.account_id == payment.account_id and allocation.bill_key in keys:
             allocation.released_at = now
+
+
+def undo_clearance(db, *, cycle, default_id, version, payment_id):
+    plan = locked_plan(db, cycle, default_id, version)
+    payment = next((payment for payment in plan["needs_sheets"] if str(payment.id) == payment_id), None)
+    if payment is None:
+        raise ValueError("Choose a cleared payment that has not been posted to Sheets.")
+    if payment.sheet_check_pending:
+        raise ValueError("Check the result of the previous Sheets posting attempt before undoing clearance.")
+    allocations = list(db.scalars(select(BillSetAside).where(
+        BillSetAside.bill_key.in_(payment_keys(payment)),
+        BillSetAside.account_id == payment.account_id,
+        BillSetAside.released_at == payment.cleared_at,
+    )))
+    if not allocations:
+        raise ValueError("The original set-asides could not be found. The clearance is still in place.")
+    db.add(BillClearanceUndo(payment_id=payment.id, movement_id=payment.cleared_movement_id,
+                             cleared_at=payment.cleared_at, undone_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+    for allocation in allocations:
+        allocation.released_at = None
+    payment.cleared_movement_id = None
+    payment.cleared_at = None

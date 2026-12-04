@@ -158,4 +158,5 @@ def scenario_csv(scenario_date, stage):
         writer.writerow((scenario_date, "DEMO COFFEE", "Withdrawal", "-7.25", "100.25", "Posted"))
     else:
         writer.writerow((scenario_date, "ADOBE  *ADOBE DEMO", "Withdrawal", "-20.00", "80.25", "Posted"))
+        writer.writerow((scenario_date, "DEMO OFFICE SUPPLIES", "Withdrawal", "-20.00", "60.25", "Posted"))
     return stream.getvalue()

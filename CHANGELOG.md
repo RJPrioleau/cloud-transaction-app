@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added Undo clearance for unposted bill payments, with restored set-asides, correction history, and protection against stale or uncertain Sheets posts. The sandbox includes two same-amount withdrawals for rehearsing a correction.
+
 - Added a local Bill Pay Lab sandbox with a separate database and simulated worksheet, downloadable demo exports from before and after Adobe posts, and a confirmed sandbox-only reset.
 
 - Added a durable Needs Sheets posting queue and posting receipts with workbook, worksheet, and category. Retrying after a failed local receipt save uses the worksheet duplicate check.

@@ -45,6 +45,7 @@
     <p role="alert">Row {{ result[1] }} already contains this withdrawal under <strong>{{ result[2] or 'a blank category' }}</strong>. Choose whether to change that row to <strong>{{ transaction.budget_name }}</strong>.</p>
     <form method="post">
       <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="clearance" value="{{ entry.clearance }}">
       <input type="hidden" name="confirm" value="yes">
       <input type="hidden" name="expected_category" value="{{ result[2] }}">
       <input type="hidden" name="category" value="{{ transaction.budget_name }}">
@@ -54,6 +55,7 @@
   {% else %}
     <form method="post">
       <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="clearance" value="{{ entry.clearance }}">
       <label>Budget category as written in the workbook
         <input name="category" list="categories" value="{{ transaction.budget_name }}" maxlength="200" required>
       </label>

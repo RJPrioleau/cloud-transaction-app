@@ -196,7 +196,19 @@
       {% for payment in plan.needs_sheets %}
       <tr><td>{{ payment.bill_name }}</td><td>{{ plan.accounts[payment.account_id].name }}</td>
         <td class="amount">${{ money(payment.amount_cents) }}</td><td>{{ payment.sent_date }}</td><td>{{ payment.cleared_at.date() }}</td>
-        <td><a href="{{ url_for('funding.payment_sheet', payment_id=payment.id) }}">Review for Sheets</a></td></tr>
+        <td>
+          <a href="{{ url_for('funding.payment_sheet', payment_id=payment.id) }}">Review for Sheets</a>
+          {% if payment.sheet_check_pending %}
+          <small>Check the previous Sheets attempt before undoing clearance.</small>
+          {% else %}
+          <form method="post">
+            <input type="hidden" name="token" value="{{ token }}">
+            <input type="hidden" name="version" value="{{ plan.version }}">
+            <input type="hidden" name="payment_id" value="{{ payment.id }}">
+            <button name="action" value="undo_clearance" aria-label="Undo clearance for {{ payment.bill_name }}">Undo clearance</button>
+          </form>
+          {% endif %}
+        </td></tr>
       {% endfor %}
       </tbody>
     </table></div>

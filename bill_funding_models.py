@@ -1,7 +1,7 @@
 """Confirmed set-asides against individual bill occurrences."""
 from datetime import date, datetime, timezone
 
-from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import Base
@@ -56,6 +56,17 @@ class SentBillPayment(Base):
         String(36), ForeignKey("import_movements.id", name="fk_sent_payment_movement", ondelete="RESTRICT"),
     )
     cleared_at: Mapped[datetime | None] = mapped_column(DateTime)
+    sheet_check_pending: Mapped[bool] = mapped_column(default=False, server_default=false())
+
+
+class BillClearanceUndo(Base):
+    __tablename__ = "bill_clearance_undos"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    payment_id: Mapped[int] = mapped_column(ForeignKey("sent_bill_payments.id", ondelete="RESTRICT"))
+    movement_id: Mapped[str] = mapped_column(String(36), ForeignKey("import_movements.id", ondelete="RESTRICT"))
+    cleared_at: Mapped[datetime] = mapped_column(DateTime)
+    undone_at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class BillPaymentSheetReceipt(Base):

@@ -30,4 +30,6 @@ def cleared_sheet_entry(db, payment_id):
     suggestion = detect_budget_name(description, amount)
     transaction = dict(date=movement.movement_date, amount=amount, account=account_label or account.name,
                        description=description, budget_name="" if suggestion == "MISC" else suggestion)
-    return dict(payment=payment, transaction=transaction, worksheet=MONTH_CHOICES[movement.movement_date.month - 1])
+    clearance = f"{movement.id}:{payment.cleared_at.isoformat()}"
+    return dict(payment=payment, transaction=transaction, clearance=clearance,
+                worksheet=MONTH_CHOICES[movement.movement_date.month - 1])

@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from account_routes import accounts
 from bill_funding_lab import funding_plan
+from bill_funding_models import BillClearanceUndo
 from bill_routes import bills
 from database import PROJECT_ROOT, create_database_engine, session_scope
 from funding_routes import funding
@@ -123,26 +124,55 @@ class SandboxTests(unittest.TestCase):
 
         posted_batch = self.import_export("posted")
         with session_scope(self.engine) as db:
-            movement_id = db.scalar(select(ImportRow).where(ImportRow.batch_id == posted_batch)).movement_id
+            movements = {evidence(row)["description"]: row.movement_id for row in db.scalars(
+                select(ImportRow).where(ImportRow.batch_id == posted_batch))}
         plan = self.plan()
         payment = plan["pending"][0]
         self.assertIn(b"ADOBE  *ADOBE DEMO", self.client.get("/bills/lab").data)
-        self.assertEqual(self.client.post("/bills/lab", data={
+        form = {
             "token": lab_token, "version": plan["version"], "action": "clear",
-            "payment_id": payment.id, "movement_id": movement_id,
-        }).status_code, 303)
+            "payment_id": payment.id, "movement_id": movements["DEMO OFFICE SUPPLIES"],
+        }
+        self.assertEqual(self.client.post("/bills/lab", data=form).status_code, 303)
+        plan = self.plan()
+        self.assertEqual(plan["reserved"].get(checking, 0), 0)
+        self.assertIn(b"Undo clearance", self.client.get("/bills/lab").data)
+        wrong = plan["needs_sheets"][0]
+        wrong_clearance = f"{wrong.cleared_movement_id}:{wrong.cleared_at.isoformat()}"
+        undone = {**form, "version": plan["version"], "action": "undo_clearance"}
+        self.assertEqual(self.client.post("/bills/lab", data=undone).status_code, 303)
+        self.assertEqual(self.client.post("/bills/lab", data=undone).status_code, 400)
+        plan = self.plan()
+        self.assertEqual(plan["pending"][0].id, payment.id)
+        self.assertEqual(plan["reserved"][checking], 2000)
+        self.assertEqual(plan["balances"][checking].amount_cents, 6025)
+        with session_scope(self.engine) as db:
+            correction = db.scalar(select(BillClearanceUndo))
+            self.assertEqual(correction.movement_id, movements["DEMO OFFICE SUPPLIES"])
+        form.update(version=plan["version"], movement_id=movements["ADOBE  *ADOBE DEMO"])
+        self.assertEqual(self.client.post("/bills/lab", data=form).status_code, 303)
         sheet_url = f"/bills/lab/payments/{payment.id}/sheets"
         with patch("funding_routes.open_budget_worksheet") as live_sheet:
             review = self.client.get(sheet_url)
             self.assertIn(b"Sandbox budget", review.data)
-            response = self.client.post(sheet_url, data={
+            sheet_form = {
                 "token": self.token("payment_sheet_token"), "confirm": "yes", "category": "Adobe",
-            })
+                "clearance": wrong_clearance,
+            }
+            self.assertEqual(self.client.post(sheet_url, data=sheet_form).status_code, 409)
+            self.assertEqual(self.workspace.posted_rows(), [])
+            match = self.plan()["needs_sheets"][0]
+            sheet_form["clearance"] = f"{match.cleared_movement_id}:{match.cleared_at.isoformat()}"
+            response = self.client.post(sheet_url, data=sheet_form)
             self.assertIn(b"Posted to row 69", response.data)
             live_sheet.assert_not_called()
         self.assertIn(b"Posted to Sheets", self.client.get("/bills/lab").data)
         self.assertIn(b"ADOBE  *ADOBE DEMO", self.client.get("/sandbox/").data)
-        self.assertEqual(self.plan()["balances"][checking].amount_cents, 8025)
+        plan = self.plan()
+        self.assertEqual(plan["balances"][checking].amount_cents, 6025)
+        self.assertEqual(len(self.workspace.posted_rows()), 1)
+        self.assertEqual(self.workspace.posted_rows()[0][2][15], "ADOBE  *ADOBE DEMO")
+        self.assertEqual(self.client.post("/bills/lab", data={**undone, "version": plan["version"]}).status_code, 400)
 
         self.assertEqual(self.client.post("/sandbox/scenario", data={"action": "reset", "confirm": "yes"}).status_code, 400)
         self.assertEqual(self.client.post("/sandbox/scenario", data={"token": token, "action": "reset"}).status_code, 400)
@@ -155,7 +185,7 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(self.client.get("/sandbox/exports/posted").status_code, 404)
         with closing(self.workspace.connect()) as db:
             for table in ("bill_occurrences", "official_pay_dates", "import_rows", "sent_bill_payments",
-                          "bill_set_asides", "bill_payment_sheet_receipts"):
+                          "bill_set_asides", "bill_payment_sheet_receipts", "bill_clearance_undos"):
                 self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone(), (0,))
 
     def test_refuses_to_initialize_over_an_unmarked_database(self):
