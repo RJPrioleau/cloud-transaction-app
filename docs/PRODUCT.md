@@ -171,9 +171,16 @@ Migration `0013_statement_balances` adds one empty history table and changes no 
 
 ### Agreed Direction For Subsequent Slices
 
-These are requirements discovered during funding-preview discussion, not authorization to implement them in the manual-balance foundation:
+#### Approved first paycheck smoothing preview
 
-- A funding preview considers all saved expected income sources and the selected forecast horizon (90 days by default). Recommend funding before each obligation's funding deadline while aiming for roughly equal dollar amounts left per paycheck, rather than equal percentages or placing every bill entirely on the last payday. The user values month-to-month consistency, but timing, annual charges, and changed obligations/income can affect the recommendation. No smoothing algorithm or guarantee is approved yet.
+- Show a read-only preview for all saved expected income sources and tracked bills and subscriptions, using a 90-day forecast by default. Dollars left per paycheck means expected take-home pay less the recommended bill and subscription set-asides.
+- Use paychecks first and respect each bill's funding deadline. For bills that need funding before the next paycheck, show eligible cash already on hand as an option for review.
+- Aim for roughly equal dollars left per paycheck. When one paycheck can cover a bill, split across two only if the gap after paying from one would be at least $100 and the split reduces it. Allow a third only if two lack enough capacity and the third closes the gap by the funding deadline. These are funding contributions toward a single bill payment.
+- Show any remaining funding gap for the user to review. The preview records no transfers or set-asides.
+- Bill Pay Lab links to the preview at `/bills/lab/paycheck-preview`. It considers bills in funding deadline order, with larger amounts first when deadlines tie. For each bill it considers the paychecks with the most dollars still unallocated by that deadline. A gap describes this recommendation and can be reviewed for alternative funding. Active set-asides reduce the outstanding bill amount, and bills already sent or cleared are excluded. Unknown expected pay is shown without assigning contributions against it.
+
+Additional direction from the funding-preview discussion:
+
 - Current expected pay is the user's reliable base-pay estimate. Do not infer overtime or per diem in projections. The user expects actual imported deposits eventually to supply the full received amount, including overtime; linking actual deposits to projected paydays is not implemented. Per diem will be added when its schedule becomes reliable and the user chooses how to enter it. Expected and received income must remain distinct.
 - Obligations needing funding before the next expected payday must use eligible money already on hand, rather than be assigned to income that arrives too late. Protected-purpose funds require the appropriate purpose or an explicit override; insufficient money must not be hidden by assumed balances or future income.
 - Recognize transfers from bank CSV evidence and suggest matches to manually recorded moves for user confirmation. An accepted match represents the same move and must not update balances twice. Examples supplied in screenshots include To Savings with an account suffix and To/From a named Vault, together with transaction date, signed amount, and Posted status. These are observed examples, not a complete approved parsing/matching contract. Do not commit screenshots or real transaction data.

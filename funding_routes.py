@@ -17,11 +17,32 @@ from bill_funding_lab import (
 )
 from funding_checklist import checklist, transfer_totals
 from income_repository import net_amount_text, parse_net_cents
+from paycheck_preview import paycheck_preview
 from cleared_payment_sheet import cleared_sheet_entry
 from transaction_processor import CATEGORY_RULES
 
 funding = Blueprint('funding', __name__)
 posting_lock = Lock()
+
+
+@funding.get('/bills/lab/paycheck-preview')
+def paycheck_preview_page():
+    engine = create_database_engine(current_app.config.get('DATABASE_URL'))
+    try:
+        try:
+            days = int(request.args.get('days', '90'))
+        except ValueError:
+            raise ValueError('Choose a whole number of days from 1 to 365.') from None
+        with session_scope(engine) as db:
+            preview = paycheck_preview(db, days=days)
+    except ValueError as invalid:
+        return str(invalid), 400
+    except SQLAlchemyError as unavailable:
+        current_app.logger.error('Paycheck preview unavailable (%s)', type(unavailable).__name__)
+        return 'Paycheck preview unavailable. Check the database connection and migration status.', 503
+    finally:
+        engine.dispose()
+    return render_template('paycheck_preview.html', preview=preview, money=net_amount_text)
 
 
 @funding.route('/bills/funding', methods=['GET', 'POST'])

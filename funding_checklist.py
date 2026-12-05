@@ -15,7 +15,7 @@ from recurring_dates import scheduled_dates
 MAX_ROWS = 2000
 
 
-def checklist(db, today=None, *, window=None):
+def checklist(db, today=None, *, window=None, include_past_due=False):
     today = today or date.today()
     accounts = list(db.scalars(select(PaymentAccount).order_by(PaymentAccount.name, PaymentAccount.id)))
     names = {a.id: a.name for a in accounts}
@@ -38,7 +38,7 @@ def checklist(db, today=None, *, window=None):
 
     def add(key, name, amount, due, buffer, account_id, basis, virtual=False, confirmed_amount=None, occurrence_id=None):
         deadline = due - timedelta(days=buffer)
-        if deadline > cutoff or (window is not None and due < start):
+        if deadline > cutoff or (window is not None and due < start and not include_past_due):
             return
         if len(rows) >= MAX_ROWS:
             raise ValueError('Too many eligible bill occurrences. Review schedules and funding buffers before calculating.')

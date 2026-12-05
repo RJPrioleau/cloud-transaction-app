@@ -4,6 +4,8 @@ Cloud Transaction App is a local Flask application for importing personal bank t
 
 The current app processes CSV/XLSX files, detects duplicate transactions, assigns basic budget categories, writes new rows to the selected month sheet, and produces local upload reports.
 
+Open **Paycheck funding preview** in Bill Pay Lab to see suggested bill set-asides, expected dollars left per paycheck, and gaps for review. The default forecast covers 90 days. Previewing does not save transfers or set-asides.
+
 ## Local test sandbox
 
 Run `.\start_app.ps1 -Sandbox` in PowerShell from the project root, then open [Bill Pay Lab Sandbox](http://127.0.0.1:5001/sandbox/). Load the demo to create synthetic balances, paydays, and bills. The included bank-format CSVs show two posted expenses before Adobe appears, then include the Adobe withdrawal in a later posted export. Follow the steps on the sandbox page to fund, mark Sent, match, and post the payment to the simulated worksheet.
