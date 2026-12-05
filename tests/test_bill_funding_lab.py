@@ -12,10 +12,13 @@ from bill_funding_lab import confirm_funding, funding_plan
 from bill_funding_models import BillSetAside, SentBillPayment
 from bill_repository import create_bill
 from database import session_scope
+from debt_bill_repository import save_debt_bill_link
+from debt_repository import create_debt
 from funding_routes import funding
 from import_models import ImportMovement, ImportRow
 from import_repository import apply_row, save_import
 from income_repository import create_income_source, create_official_pay_date
+from monthly_bill_repository import enable_monthly_bill
 import tests.test_account_balances as account_tests
 from tests.test_movement_review import csv_bytes
 from transaction_processor import MONTH_CHOICES
@@ -54,6 +57,61 @@ class BillFundingLabTests(unittest.TestCase):
     def token(self):
         with self.client.session_transaction() as cookie:
             return cookie["bill_lab_token"]
+
+    def test_debt_plan_keeps_set_aside_until_excess_is_explicitly_released(self):
+        with session_scope(self.engine) as db:
+            debt = create_debt(db, dict(name="Example vehicle", debt_type="vehicle_loan"))
+            bill = create_bill(db, "Example vehicle", 20000, self.today, 0, payment_account_id=self.destination)
+            schedule = enable_monthly_bill(db, bill, 20000, confirmed=True, today=self.today)
+            link = save_debt_bill_link(db, debt.id, schedule.id, 20000, expected_revision=0,
+                                      request_key="vehicle-test", note="Regular payment", confirmed=True)
+            key = f"monthly:{schedule.id}:{self.today.replace(day=1)}"
+            db.add(BillSetAside(bill_key=key, bill_name=bill.name, account_id=self.destination,
+                               amount_cents=7500, kept_cents=7500))
+        self.assertIn(b"Plan this payment for Example vehicle", self.client.get(self.path).data)
+        data = dict(token=self.token(), version=self.plan()["version"], action="save_debt_plan",
+                    bill_key=key, remaining_due="0", optional_extra="25.00")
+        self.assertEqual(self.client.post(self.path, data=data).status_code, 303)
+        self.assertEqual(self.client.post(self.path, data=data).status_code, 400)
+        plan = self.plan()
+        row = next(row for row in plan["groups"][self.destination] if row["key"] == key)
+        self.assertEqual((row["amount_cents"], row["assigned"], row["excess"]), (2500, 7500, 5000))
+        self.assertIn(b"Release $50.00 excess", self.client.get(self.path).data)
+        self.assertEqual(self.client.post(self.path, data=dict(
+            token=self.token(), version=plan["version"], destination=self.destination, bill_key=key,
+            action="release_debt_excess")).status_code, 303)
+        plan = self.plan()
+        row = next(row for row in plan["groups"][self.destination] if row["key"] == key)
+        self.assertEqual((row["assigned"], row["remaining"], row["excess"]), (2500, 0, 0))
+        self.assertEqual(self.client.post(self.path, data=dict(
+            data, version=plan["version"], optional_extra="20")).status_code, 303)
+        plan = self.plan()
+        payload = dict(token=self.token(), version=plan["version"], destination=self.destination,
+                       bill_key=key, action="sent", sent_date=str(self.today))
+        self.assertEqual(self.client.post(self.path, data=dict(payload, sent_amount="25")).status_code, 400)
+        self.assertEqual(self.client.post(self.path, data=dict(payload, sent_amount="20")).status_code, 303)
+        with session_scope(self.engine) as db:
+            self.assertEqual(db.get(type(link), link.id).baseline_cents, 20000)
+            self.assertEqual(latest_balances(db)[self.destination].amount_cents, 5000)
+            account = db.get(PaymentAccount, self.destination)
+            batch, _ = save_import(db, account, "vehicle.csv", csv_bytes([
+                [str(self.today), "Bank vehicle payment", "WITHDRAWAL", "-20.00", "30.00", "Posted"],
+            ]))
+            bank_row = db.scalar(select(ImportRow).where(ImportRow.batch_id == batch.id))
+            movement = apply_row(db, bank_row.id, confirmed=True,
+                                 same_day={self.destination: "apply"},
+                                 expected_versions={self.destination: latest_balances(db)[self.destination].id})
+            movement_id = movement.movement_id
+        plan = self.plan()
+        self.assertEqual(plan["pending"][0].amount_cents, 2000)
+        clearance = dict(token=self.token(), version=plan["version"], action="clear",
+                         payment_id=plan["pending"][0].id, movement_id=movement_id)
+        self.assertEqual(self.client.post(self.path, data=clearance).status_code, 303)
+        plan = self.plan()
+        self.assertEqual(plan["reserved"][self.destination], 500)
+        self.assertEqual(self.client.post(self.path, data=dict(
+            clearance, version=plan["version"], action="undo_clearance")).status_code, 303)
+        self.assertEqual(self.plan()["reserved"][self.destination], 2500)
 
     def test_balance_update_returns_to_the_same_lab_plan(self):
         lab = f"{self.path}?cycle=next&default={self.destination}"

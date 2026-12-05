@@ -77,8 +77,26 @@
       <button>Show plan</button>
     </form>
     {% endif %}
+    {% macro debt_plan_form(row) %}
+    <details>
+      <summary>Plan this payment for {{ row.name }}</summary>
+      <form method="post" class="controls">
+        <input type="hidden" name="token" value="{{ token }}">
+        <input type="hidden" name="version" value="{{ plan.version }}">
+        <input type="hidden" name="bill_key" value="{{ row.key }}">
+        <label class="field">Lender remaining due ($)
+          <input name="remaining_due" inputmode="decimal" value="{{ money(row.debt_plan.remaining) if row.debt_plan else '' }}" required>
+        </label>
+        <label class="field">Optional extra ($)
+          <input name="optional_extra" inputmode="decimal" value="{{ money(row.debt_plan.extra) if row.debt_plan else '' }}">
+        </label>
+        <button name="action" value="save_debt_plan">Save payment plan</button>
+      </form>
+    </details>
+    {% endmacro %}
     {% if plan.unassigned %}
     <ul>{% for row in plan.unassigned %}<li>{{ row.name }} · ${{ money(row.remaining) }} · due {{ row.due_date }}</li>{% endfor %}</ul>
+    {% for row in plan.unassigned if row.debt_plan_editable %}{{ debt_plan_form(row) }}{% endfor %}
     {% endif %}
     {% for id, rows in plan.groups.items() %}
     {% set remaining = rows | rejectattr('sent') | rejectattr('conflict') | rejectattr('needs_review') | sum(attribute='remaining') %}
@@ -101,10 +119,15 @@
               {% if row.conflict %}<small>Release the set-aside in the former destination before funding here.</small>{% endif %}
               {% if row.virtual %}<small>Projected occurrence</small>{% endif %}
               {% if row.confirmed_amount is not none %}<small>Confirmed amount</small>{% endif %}
+              {% if row.debt_plan %}
+              <small>Lender remaining due ${{ money(row.debt_plan.remaining) }} · Optional extra ${{ money(row.debt_plan.extra) }}</small>
+              {% endif %}
             </td>
             <td>{{ row.due_date }}</td><td>{{ row.deadline }}</td>
             <td class="amount">${{ money(row.amount_cents) }}</td><td class="amount">${{ money(row.assigned) }}</td>
-            <td class="amount">{% if row.sent and row.sent.cleared_at %}Cleared{% elif row.sent %}Sent{% elif row.remaining %}${{ money(row.remaining) }}{% else %}Funded{% endif %}</td>
+            <td class="amount">{% if row.sent and row.sent.cleared_at %}Cleared{% elif row.sent %}Sent{% elif row.remaining %}${{ money(row.remaining) }}{% elif row.debt_plan and not row.amount_cents %}No payment planned{% else %}Funded{% endif %}
+              {% if row.excess %}<small>${{ money(row.excess) }} above plan</small>{% endif %}
+            </td>
           </tr>
           {% endfor %}
           </tbody>
@@ -127,7 +150,17 @@
         <button>Confirm funding for {{ plan.accounts[id].name }}</button>
         {% endif %}
       </form>
-      {% for row in rows if row.assigned and not row.sent and not row.remaining and not row.conflict %}
+      {% for row in rows if row.debt_plan_editable %}{{ debt_plan_form(row) }}{% endfor %}
+      {% for row in rows if row.excess and not row.sent %}
+      <form method="post">
+        <input type="hidden" name="token" value="{{ token }}">
+        <input type="hidden" name="version" value="{{ plan.version }}">
+        <input type="hidden" name="destination" value="{{ id }}">
+        <input type="hidden" name="bill_key" value="{{ row.key }}">
+        <button name="action" value="release_debt_excess">Release ${{ money(row.excess) }} excess for {{ row.name }}</button>
+      </form>
+      {% endfor %}
+      {% for row in rows if row.assigned and not row.sent and not row.remaining and not row.conflict and (not row.debt_plan or row.amount_cents) %}
       <details>
         <summary>Record payment sent for {{ row.name }}</summary>
         <form method="post" class="controls">
@@ -135,7 +168,7 @@
           <input type="hidden" name="version" value="{{ plan.version }}">
           <input type="hidden" name="destination" value="{{ id }}">
           <input type="hidden" name="bill_key" value="{{ row.key }}">
-          <label class="field">Amount sent ($)<input name="sent_amount" inputmode="decimal" value="{{ money(row.amount_cents or row.assigned) }}" required></label>
+          <label class="field">Amount sent ($)<input name="sent_amount" inputmode="decimal" value="{{ money(row.amount_cents or row.assigned) }}" {% if row.debt_plan %}readonly{% endif %} required></label>
           <label class="field">Date sent<input name="sent_date" type="date" value="{{ plan.today }}" max="{{ plan.today }}" required></label>
           <button name="action" value="sent">Mark Sent from {{ plan.accounts[id].name }}</button>
         </form>

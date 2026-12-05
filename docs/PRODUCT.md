@@ -12,6 +12,14 @@ The regular app and sandbox share navigation for Bill Pay Lab, Saved CSV Imports
 
 ### Bill Pay Lab Funding
 
+#### Approved debt payment planning scope
+
+- For a linked debt bill, enter the lender-reported remaining amount due for the current billing cycle. An explicit zero means the cycle needs no required funding.
+- Enter an optional extra amount for the same cycle, including when the remaining due is zero. Show the required and optional amounts separately and allow confirmed set-asides before the payment is sent.
+- Track the combined amount as one payment through Sent and clearance against one posted withdrawal. Preserve earlier payment history and keep the regular payment baseline for future cycles.
+- In Bill Pay Lab, use **Plan this payment** on an unsent linked bill for the current or an earlier billing month. The saved total drives Lab funding, the checklist, and the paycheck preview for that occurrence. Migration `0024_debt_cycle_plans` adds an empty table keyed by debt link and billing month.
+- Lowering the plan leaves the allocation in place. **Release excess** frees only the amount above the plan and leaves account balances and transfers intact. If excess is kept through clearance, it remains active and can be released from **Active set-asides**. Undo clearance restores the portion released when the payment cleared.
+
 Bill Pay Lab at `/bills/lab` is the workflow for reviewing recorded balances and funding a pay cycle. Current cycle begins with the latest saved payday on or before today. Next cycle begins with the first saved payday after today. Each uses the following distinct payday as its inclusive funding-deadline cutoff. Earlier deadlines still due during the current cycle and past-due rows shown in that cycle are unchecked for review. The Lab uses confirmed charge amounts where available, otherwise planning amounts and projected occurrences. Unassigned bills use an explicitly chosen destination. Existing set-asides retain their destination until released.
 
 The Lab shows one funding action per destination with a bill breakdown. The amount still needed subtracts set-asides for those specific bills. Existing balances reduce the move only when the operator explicitly chooses to keep part of the destination balance for those bills. That portion is assigned in funding-deadline order. Confirming a completed transfer uses the selected source, approved balance review, and existing transfer protection rules. A transfer and its set-asides save or roll back together. Set-asides alone never change balances. Active set-asides across cycles limit use of both source and destination balances inside the Lab. Older or external account activity may leave a shortfall, which the Lab flags.

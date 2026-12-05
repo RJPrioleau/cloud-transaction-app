@@ -1,6 +1,6 @@
 """Build a pay-cycle view and atomically record confirmed funding."""
 from collections import defaultdict
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import secrets
 
@@ -9,6 +9,7 @@ from sqlalchemy import select, update
 from account_models import PaymentAccount
 from account_repository import latest_balances
 from bill_funding_models import BillClearanceUndo, BillPaymentSheetReceipt, BillSetAside, SentBillPayment
+from debt_models import DebtBillLink, DebtCyclePlan
 from funding_checklist import checklist
 from income_models import OfficialPayDate
 from income_repository import net_amount_text
@@ -62,6 +63,9 @@ def funding_plan(db, cycle, default_id, today=None):
         if row["confirmed_amount"] is not None:
             row["amount_cents"] = row["confirmed_amount"]
         row["remaining"] = max(0, row["amount_cents"] - row["assigned"])
+        row["excess"] = max(0, row["assigned"] - row["amount_cents"]) if row["debt_plan"] else 0
+        row["debt_plan_editable"] = bool(row["debt_link_id"] and not row["sent"] and
+                                         row["bill_month"] <= today.replace(day=1))
         if row["sent"] and row["sent"].cleared_at is None:
             locked_keys.update(item.bill_key for item in saved)
         if target in accounts:
@@ -149,6 +153,52 @@ def release_funding(db, *, cycle, default_id, version, allocation_id):
     item.released_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def save_debt_cycle_plan(db, *, cycle, default_id, version, bill_key, remaining, extra):
+    plan = locked_plan(db, cycle, default_id, version)
+    rows = plan["unassigned"] + [row for group in plan["groups"].values() for row in group]
+    row = next((row for row in rows if row["key"] == bill_key and row["debt_plan_editable"]), None)
+    if row is None:
+        raise ValueError("Choose an unsent linked debt bill for the current or an earlier billing month.")
+    if remaining is None or remaining < 0 or extra < 0 or remaining + extra > 9223372036854775807:
+        raise ValueError("Enter the lender's remaining due, including zero, and a valid optional extra.")
+    identity = (row["debt_link_id"], row["bill_month"])
+    entry = db.get(DebtCyclePlan, identity)
+    if entry is None:
+        db.add(DebtCyclePlan(link_id=identity[0], bill_month=identity[1],
+                             remaining_cents=remaining, extra_cents=extra))
+    else:
+        entry.remaining_cents = remaining
+        entry.extra_cents = extra
+        entry.revision += 1
+
+
+def allocation_part(item, amount, kept, released_at=None):
+    return BillSetAside(bill_key=item.bill_key, bill_name=item.bill_name, account_id=item.account_id,
+                        amount_cents=amount, kept_cents=kept,
+                        transfer_id=item.transfer_id if kept < amount else None,
+                        created_at=item.created_at, released_at=released_at)
+
+
+def release_debt_excess(db, *, cycle, default_id, version, destination, bill_key):
+    plan = locked_plan(db, cycle, default_id, version)
+    row = next((row for row in plan["groups"].get(destination, []) if row["key"] == bill_key), None)
+    if not row or row["sent"] or not row["excess"]:
+        raise ValueError("Choose an unsent debt payment with an excess set-aside.")
+    keys = {bill_key, f'bill:{row["occurrence_id"]}'}
+    remaining = row["excess"]
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    for item in reversed(plan["active"]):
+        if item.account_id != destination or item.bill_key not in keys:
+            continue
+        item.released_at = now
+        retained = item.amount_cents - remaining
+        if retained > 0:
+            db.add(allocation_part(item, retained, min(item.kept_cents, retained)))
+        remaining -= min(remaining, item.amount_cents)
+        if not remaining:
+            break
+
+
 def mark_payment_sent(db, *, cycle, default_id, version, destination, bill_key, amount, sent_date):
     plan = locked_plan(db, cycle, default_id, version)
     row = next((row for row in plan["groups"].get(destination, []) if row["key"] == bill_key), None)
@@ -156,6 +206,8 @@ def mark_payment_sent(db, *, cycle, default_id, version, destination, bill_key, 
         raise ValueError("Choose a funded bill without a payment already marked Sent.")
     if not amount or amount > row["assigned"]:
         raise ValueError("Enter a positive payment amount no higher than the amount set aside for this bill.")
+    if row["debt_plan"] and amount != row["amount_cents"]:
+        raise ValueError("The amount sent must equal the combined debt plan. Review the plan first.")
     if sent_date > plan["today"]:
         raise ValueError("Enter the date you sent the payment, today or earlier.")
     db.add(SentBillPayment(bill_key=bill_key, active_key=bill_key, occurrence_id=row["occurrence_id"],
@@ -210,9 +262,27 @@ def clear_sent_payment(db, *, cycle, default_id, version, payment_id, movement_i
     payment.cleared_movement_id = match[0].id
     payment.cleared_at = now
     keys = payment_keys(payment)
+    # A retained surplus on an explicitly planned debt stays set aside after clearance.
+    to_release = None
+    if payment.bill_key.startswith("monthly:"):
+        _, schedule_id, month = payment.bill_key.split(":")
+        link_id = db.scalar(select(DebtBillLink.id).where(DebtBillLink.bill_schedule_id == schedule_id))
+        if link_id and db.get(DebtCyclePlan, (link_id, date.fromisoformat(month))):
+            to_release = payment.amount_cents
     for allocation in plan["active"]:
         if allocation.account_id == payment.account_id and allocation.bill_key in keys:
-            allocation.released_at = now
+            if to_release is None:
+                allocation.released_at = now
+            elif to_release >= allocation.amount_cents:
+                allocation.released_at = now
+                to_release -= allocation.amount_cents
+            elif to_release:
+                allocation.released_at = now - timedelta(microseconds=1)
+                kept = min(allocation.kept_cents, to_release)
+                db.add(allocation_part(allocation, to_release, kept, now))
+                db.add(allocation_part(allocation, allocation.amount_cents - to_release,
+                                       allocation.kept_cents - kept))
+                to_release = 0
 
 
 def undo_clearance(db, *, cycle, default_id, version, payment_id):

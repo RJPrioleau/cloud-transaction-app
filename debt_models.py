@@ -72,6 +72,20 @@ class DebtBillLink(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
+class DebtCyclePlan(Base):
+    __tablename__ = 'debt_cycle_plans'
+    __table_args__ = (
+        CheckConstraint('remaining_cents >= 0 AND extra_cents >= 0', name='ck_debt_cycle_plan_amounts'),
+    )
+
+    link_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey('debt_bill_links.id', ondelete='RESTRICT'), primary_key=True)
+    bill_month: Mapped[date] = mapped_column(Date, primary_key=True)
+    remaining_cents: Mapped[int] = mapped_column(BigInteger)
+    extra_cents: Mapped[int] = mapped_column(BigInteger)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+
+
 class DebtBillChange(Base):
     __tablename__ = 'debt_bill_changes'
     __table_args__ = (CheckConstraint('after_cents >= 0', name='ck_debt_link_change_amount'),)

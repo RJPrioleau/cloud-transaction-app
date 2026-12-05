@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from account_models import PaymentAccount
 from bill_models import BillOccurrence, BillSchedule, SubscriptionSchedule
-from debt_models import DebtBillLink
+from debt_models import DebtBillLink, DebtCyclePlan
 from income_models import OfficialPayDate
 from monthly_bill_repository import estimate_amount, amount_basis_text
 from recurring_dates import scheduled_dates
@@ -34,17 +34,27 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
         return dict(today=today, payday=payday, cutoff=None, accounts=accounts, rows=[], version=None)
     stored = list(db.scalars(select(BillOccurrence)))
     plans = {p.bill_schedule_id: p for p in db.scalars(select(DebtBillLink))}
+    cycle_plans = {(p.link_id, p.bill_month): p for p in db.scalars(select(DebtCyclePlan))}
     rows = []
 
-    def add(key, name, amount, due, buffer, account_id, basis, virtual=False, confirmed_amount=None, occurrence_id=None):
+    def add(key, name, amount, due, buffer, account_id, basis, virtual=False, confirmed_amount=None,
+            occurrence_id=None, debt_link=None, bill_month=None):
         deadline = due - timedelta(days=buffer)
         if deadline > cutoff or (window is not None and due < start and not include_past_due):
             return
         if len(rows) >= MAX_ROWS:
             raise ValueError('Too many eligible bill occurrences. Review schedules and funding buffers before calculating.')
+        cycle_plan = cycle_plans.get((debt_link.id, bill_month)) if debt_link else None
+        if cycle_plan:
+            amount = cycle_plan.remaining_cents + cycle_plan.extra_cents
+            confirmed_amount = None
+            basis = 'Lender remaining due plus optional extra'
         rows.append(dict(key=key, name=name, amount_cents=amount, due_date=due, deadline=deadline,
             account_id=account_id, account_name=names.get(account_id) if account_id else None,
             basis=basis, virtual=virtual, confirmed_amount=confirmed_amount, occurrence_id=occurrence_id,
+            debt_link_id=debt_link.id if debt_link else None, bill_month=bill_month,
+            debt_plan=dict(remaining=cycle_plan.remaining_cents, extra=cycle_plan.extra_cents,
+                           revision=cycle_plan.revision) if cycle_plan else None,
             past_due=due < today, funding_overdue=deadline < today))
 
     monthly_seen, subscription_seen = set(), set()
@@ -63,7 +73,8 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
         amount = plan.baseline_cents if plan and charge.due_date >= today else charge.amount_cents
         basis = 'Regular debt payment baseline' if plan and charge.due_date >= today else amount_basis_text(charge)
         add(key, charge.name, amount, charge.due_date, charge.funding_buffer_days, charge.payment_account_id,
-            basis, confirmed_amount=charge.amount_cents if charge.amount_confirmed_at else None, occurrence_id=charge.id)
+            basis, confirmed_amount=charge.amount_cents if charge.amount_confirmed_at else None, occurrence_id=charge.id,
+            debt_link=plan, bill_month=charge.bill_month)
 
     def dates(schedule, frequency):
         # Funding deadlines, not due dates, define eligibility. Generate far enough
@@ -83,7 +94,8 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
                      'Estimated — starting estimate' if basis == 'starting' else
                      'Estimated — confirmed monthly history')
             add(f'monthly:{schedule.id}:{month}', schedule.name, amount, due,
-                schedule.funding_buffer_days, schedule.payment_account_id, label, virtual=True)
+                schedule.funding_buffer_days, schedule.payment_account_id, label, virtual=True,
+                debt_link=plans.get(schedule.id), bill_month=month)
     for schedule in db.scalars(select(SubscriptionSchedule).where(SubscriptionSchedule.state == 'active')):
         for due in dates(schedule, schedule.frequency):
             if (schedule.id, due) not in subscription_seen:
