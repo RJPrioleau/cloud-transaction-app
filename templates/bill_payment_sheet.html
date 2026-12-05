@@ -26,6 +26,9 @@
     <dt>Workbook</dt><dd>{{ workbook or 'Not configured' }}</dd>
     <dt>Worksheet</dt><dd>{{ entry.worksheet }}</dd>
     <dt>Posted withdrawal</dt><dd>{{ transaction.date }} · ${{ money(entry.payment.amount_cents) }}</dd>
+    {% if entry.payment.fee_cents %}
+    <dt>Payment and fee</dt><dd>${{ money(entry.payment.payment_cents) }} payment + ${{ money(entry.payment.fee_cents) }} fee</dd>
+    {% endif %}
     <dt>Account label</dt><dd>{{ transaction.account }}</dd>
     <dt>Bank description</dt><dd>{{ transaction.description }}</dd>
   </dl>

@@ -8,7 +8,7 @@ from sqlalchemy import select, update
 
 from account_models import PaymentAccount
 from account_repository import latest_balances
-from bill_funding_models import BillClearanceUndo, BillPaymentSheetReceipt, BillSetAside, SentBillPayment
+from bill_funding_models import BillClearanceUndo, BillPaymentFeeOverride, BillPaymentSheetReceipt, BillSetAside, SentBillPayment
 from debt_models import DebtBillLink, DebtCyclePlan
 from funding_checklist import checklist
 from income_models import OfficialPayDate
@@ -99,6 +99,8 @@ def confirm_funding(db, *, cycle, default_id, version, destination, selected, ke
     if not keys or keys != {row["key"] for row in rows}:
         raise ValueError("Select bills with a remaining amount in this destination.")
     required = sum(row["remaining"] for row in rows)
+    if required > 9223372036854775807:
+        raise ValueError("The selected funding total exceeds the supported amount.")
     if kept < 0 or kept > required or transfer_amount != required - kept:
         raise ValueError("Review the amount to keep and the resulting transfer total again.")
     balances, reserved = plan["balances"], plan["reserved"]
@@ -159,7 +161,9 @@ def save_debt_cycle_plan(db, *, cycle, default_id, version, bill_key, remaining,
     row = next((row for row in rows if row["key"] == bill_key and row["debt_plan_editable"]), None)
     if row is None:
         raise ValueError("Choose an unsent linked debt bill for the current or an earlier billing month.")
-    if remaining is None or remaining < 0 or extra < 0 or remaining + extra > 9223372036854775807:
+    fee = row["default_fee"] if row["fee_override"] is None else row["fee_override"]
+    if (remaining is None or remaining < 0 or extra < 0 or
+            (remaining + extra and remaining + extra + fee > 9223372036854775807)):
         raise ValueError("Enter the lender's remaining due, including zero, and a valid optional extra.")
     identity = (row["debt_link_id"], row["bill_month"])
     entry = db.get(DebtCyclePlan, identity)
@@ -170,6 +174,30 @@ def save_debt_cycle_plan(db, *, cycle, default_id, version, bill_key, remaining,
         entry.remaining_cents = remaining
         entry.extra_cents = extra
         entry.revision += 1
+
+
+def save_payment_fee_override(db, *, cycle, default_id, version, bill_key, fee):
+    plan = locked_plan(db, cycle, default_id, version)
+    rows = plan["unassigned"] + [row for group in plan["groups"].values() for row in group]
+    row = next((row for row in rows if row["key"] == bill_key and not row["sent"]), None)
+    if row is None:
+        raise ValueError("Choose an unsent bill from this plan.")
+    payment = row["amount_cents"] - row["fee_cents"]
+    effective = row["default_fee"] if fee is None else fee
+    if payment and payment + effective > 9223372036854775807:
+        raise ValueError("The payment and fee exceed the supported amount.")
+    if row["occurrence_id"] and bill_key != f'bill:{row["occurrence_id"]}':
+        old = db.get(BillPaymentFeeOverride, f'bill:{row["occurrence_id"]}')
+        if old:
+            db.delete(old)
+    existing = db.get(BillPaymentFeeOverride, bill_key)
+    if fee is not None:
+        if existing:
+            existing.fee_cents = fee
+        else:
+            db.add(BillPaymentFeeOverride(bill_key=bill_key, fee_cents=fee))
+    elif existing:
+        db.delete(existing)
 
 
 def allocation_part(item, amount, kept, released_at=None):
@@ -208,10 +236,13 @@ def mark_payment_sent(db, *, cycle, default_id, version, destination, bill_key, 
         raise ValueError("Enter a positive payment amount no higher than the amount set aside for this bill.")
     if row["debt_plan"] and amount != row["amount_cents"]:
         raise ValueError("The amount sent must equal the combined debt plan. Review the plan first.")
+    if row["fee_cents"] and amount != row["amount_cents"]:
+        raise ValueError("The amount sent must include the planned fee. Review the payment amount first.")
     if sent_date > plan["today"]:
         raise ValueError("Enter the date you sent the payment, today or earlier.")
     db.add(SentBillPayment(bill_key=bill_key, active_key=bill_key, occurrence_id=row["occurrence_id"],
-                           bill_name=row["name"], account_id=destination, amount_cents=amount, sent_date=sent_date))
+                           bill_name=row["name"], account_id=destination, amount_cents=amount,
+                           fee_cents=row["fee_cents"], sent_date=sent_date))
 
 
 def undo_payment_sent(db, *, cycle, default_id, version, payment_id):

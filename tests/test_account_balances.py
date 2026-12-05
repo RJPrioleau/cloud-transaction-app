@@ -167,7 +167,7 @@ class AccountBalanceTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             command.downgrade(self.config, '0008_monthly_bills')
         with self.engine.connect() as conn:
-            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0024_debt_cycle_plans')
+            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0025_bill_payment_fees')
 
     def test_migration_preserves_account_id_and_existing_bill_references_without_inventing_balances(self):
         with session_scope(self.engine) as db:
@@ -179,7 +179,8 @@ class AccountBalanceTests(unittest.TestCase):
         command.upgrade(self.config, 'head')
         with self.engine.connect() as conn:
             self.assertEqual(conn.execute(text('SELECT id,name,created_at FROM payment_accounts')).all(), accounts_before)
-            self.assertEqual(conn.execute(text('SELECT * FROM bill_occurrences')).all(), bills_before)
+            self.assertEqual(conn.execute(text('SELECT * FROM bill_occurrences')).all(),
+                             [(*row, 0) for row in bills_before])
             self.assertEqual(conn.scalar(text('SELECT kind FROM payment_accounts')), 'account')
             self.assertEqual(conn.scalar(text('SELECT count(*) FROM account_balances')), 0)
             self.assertEqual(conn.execute(text('PRAGMA foreign_key_check')).all(), [])

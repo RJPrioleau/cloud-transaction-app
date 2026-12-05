@@ -54,7 +54,7 @@ def configure_schedule(session, bill, frequency, amount_cents, anchor_date, stat
     schedule = saved
     before = schedule_snapshot(schedule) if schedule else None
     if schedule is None:
-        schedule = SubscriptionSchedule()
+        schedule = SubscriptionSchedule(default_fee_cents=bill.default_fee_cents)
         session.add(schedule)
     schedule.name, schedule.frequency, schedule.anchor_date = name.strip(), frequency, anchor_date
     schedule.amount_cents, schedule.funding_buffer_days = amount_cents, funding_buffer_days

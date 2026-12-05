@@ -6,6 +6,7 @@ import json
 from sqlalchemy import select
 
 from account_models import PaymentAccount
+from bill_funding_models import BillPaymentFeeOverride
 from bill_models import BillOccurrence, BillSchedule, SubscriptionSchedule
 from debt_models import DebtBillLink, DebtCyclePlan
 from income_models import OfficialPayDate
@@ -35,10 +36,13 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
     stored = list(db.scalars(select(BillOccurrence)))
     plans = {p.bill_schedule_id: p for p in db.scalars(select(DebtBillLink))}
     cycle_plans = {(p.link_id, p.bill_month): p for p in db.scalars(select(DebtCyclePlan))}
+    fee_overrides = {item.bill_key: item.fee_cents for item in db.scalars(select(BillPaymentFeeOverride))}
+    monthly_schedules = {schedule.id: schedule for schedule in db.scalars(select(BillSchedule))}
+    subscriptions = {schedule.id: schedule for schedule in db.scalars(select(SubscriptionSchedule))}
     rows = []
 
     def add(key, name, amount, due, buffer, account_id, basis, virtual=False, confirmed_amount=None,
-            occurrence_id=None, debt_link=None, bill_month=None):
+            occurrence_id=None, debt_link=None, bill_month=None, default_fee=0):
         deadline = due - timedelta(days=buffer)
         if deadline > cutoff or (window is not None and due < start and not include_past_due):
             return
@@ -49,9 +53,15 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
             amount = cycle_plan.remaining_cents + cycle_plan.extra_cents
             confirmed_amount = None
             basis = 'Lender remaining due plus optional extra'
-        rows.append(dict(key=key, name=name, amount_cents=amount, due_date=due, deadline=deadline,
+        override = fee_overrides.get(key, fee_overrides.get(f'bill:{occurrence_id}'))
+        fee = default_fee if override is None else override
+        gross = amount + fee if amount else 0
+        confirmed_gross = confirmed_amount + fee if confirmed_amount else confirmed_amount
+        rows.append(dict(key=key, name=name, amount_cents=gross, due_date=due, deadline=deadline,
             account_id=account_id, account_name=names.get(account_id) if account_id else None,
-            basis=basis, virtual=virtual, confirmed_amount=confirmed_amount, occurrence_id=occurrence_id,
+            basis=basis, virtual=virtual, confirmed_amount=confirmed_gross, occurrence_id=occurrence_id,
+            default_fee=default_fee, fee_override=override, fee_cents=fee if
+                (amount if confirmed_amount is None else confirmed_amount) else 0,
             debt_link_id=debt_link.id if debt_link else None, bill_month=bill_month,
             debt_plan=dict(remaining=cycle_plan.remaining_cents, extra=cycle_plan.extra_cents,
                            revision=cycle_plan.revision) if cycle_plan else None,
@@ -70,11 +80,12 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
         if not charge.charge_is_owed:
             continue
         plan = plans.get(charge.bill_schedule_id)
+        setting = monthly_schedules.get(charge.bill_schedule_id) or subscriptions.get(charge.subscription_schedule_id) or charge
         amount = plan.baseline_cents if plan and charge.due_date >= today else charge.amount_cents
         basis = 'Regular debt payment baseline' if plan and charge.due_date >= today else amount_basis_text(charge)
         add(key, charge.name, amount, charge.due_date, charge.funding_buffer_days, charge.payment_account_id,
             basis, confirmed_amount=charge.amount_cents if charge.amount_confirmed_at else None, occurrence_id=charge.id,
-            debt_link=plan, bill_month=charge.bill_month)
+            debt_link=plan, bill_month=charge.bill_month, default_fee=setting.default_fee_cents)
 
     def dates(schedule, frequency):
         # Funding deadlines, not due dates, define eligibility. Generate far enough
@@ -84,7 +95,7 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
             raise ValueError('The funding window exceeds the supported calendar range.')
         return scheduled_dates(schedule.anchor_date, frequency, start, date.fromordinal(ordinal))
 
-    for schedule in db.scalars(select(BillSchedule)):
+    for schedule in monthly_schedules.values():
         for due in dates(schedule, 'monthly'):
             month = due.replace(day=1)
             if (schedule.id, month) in monthly_seen:
@@ -95,12 +106,15 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
                      'Estimated — confirmed monthly history')
             add(f'monthly:{schedule.id}:{month}', schedule.name, amount, due,
                 schedule.funding_buffer_days, schedule.payment_account_id, label, virtual=True,
-                debt_link=plans.get(schedule.id), bill_month=month)
-    for schedule in db.scalars(select(SubscriptionSchedule).where(SubscriptionSchedule.state == 'active')):
+                debt_link=plans.get(schedule.id), bill_month=month, default_fee=schedule.default_fee_cents)
+    for schedule in subscriptions.values():
+        if schedule.state != 'active':
+            continue
         for due in dates(schedule, schedule.frequency):
             if (schedule.id, due) not in subscription_seen:
                 add(f'subscription:{schedule.id}:{due}', schedule.name, schedule.amount_cents, due,
-                    schedule.funding_buffer_days, schedule.payment_account_id, 'Scheduled subscription', virtual=True)
+                    schedule.funding_buffer_days, schedule.payment_account_id, 'Scheduled subscription', virtual=True,
+                    default_fee=schedule.default_fee_cents)
     rows.sort(key=lambda r: (r['past_due'], r['deadline'], r['due_date'], r['name'], r['key']))
     version = sha256(json.dumps(
         dict(payday=payday, cutoff=cutoff, rows=rows), default=str, sort_keys=True

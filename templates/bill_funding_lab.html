@@ -94,9 +94,31 @@
       </form>
     </details>
     {% endmacro %}
+    {% macro payment_fee_form(row) %}
+    <details>
+      <summary>Payment fee for {{ row.name }}</summary>
+      <form method="post" class="controls">
+        <input type="hidden" name="token" value="{{ token }}">
+        <input type="hidden" name="version" value="{{ plan.version }}">
+        <input type="hidden" name="bill_key" value="{{ row.key }}">
+        <label class="field">Fee override for this payment ($)
+          <input name="payment_fee" inputmode="decimal" value="{{ money(row.fee_override) }}"
+                 placeholder="{{ money(row.default_fee) }}">
+        </label>
+        <small>Leave blank to use the ${{ money(row.default_fee) }} default. Enter $0 to waive the fee for this payment.</small>
+        <button name="action" value="save_payment_fee">Save payment fee</button>
+      </form>
+    </details>
+    {% endmacro %}
+    {% macro payment_fee_breakdown(payment) %}
+    {% if payment.fee_cents %}
+    <small>${{ money(payment.payment_cents) }} payment + ${{ money(payment.fee_cents) }} fee</small>
+    {% endif %}
+    {% endmacro %}
     {% if plan.unassigned %}
     <ul>{% for row in plan.unassigned %}<li>{{ row.name }} · ${{ money(row.remaining) }} · due {{ row.due_date }}</li>{% endfor %}</ul>
     {% for row in plan.unassigned if row.debt_plan_editable %}{{ debt_plan_form(row) }}{% endfor %}
+    {% for row in plan.unassigned if not row.sent %}{{ payment_fee_form(row) }}{% endfor %}
     {% endif %}
     {% for id, rows in plan.groups.items() %}
     {% set remaining = rows | rejectattr('sent') | rejectattr('conflict') | rejectattr('needs_review') | sum(attribute='remaining') %}
@@ -122,6 +144,7 @@
               {% if row.debt_plan %}
               <small>Lender remaining due ${{ money(row.debt_plan.remaining) }} · Optional extra ${{ money(row.debt_plan.extra) }}</small>
               {% endif %}
+              {% if row.fee_cents and not row.sent %}<small>Includes ${{ money(row.fee_cents) }} payment fee</small>{% endif %}
             </td>
             <td>{{ row.due_date }}</td><td>{{ row.deadline }}</td>
             <td class="amount">${{ money(row.amount_cents) }}</td><td class="amount">${{ money(row.assigned) }}</td>
@@ -151,6 +174,7 @@
         {% endif %}
       </form>
       {% for row in rows if row.debt_plan_editable %}{{ debt_plan_form(row) }}{% endfor %}
+      {% for row in rows if not row.sent %}{{ payment_fee_form(row) }}{% endfor %}
       {% for row in rows if row.excess and not row.sent %}
       <form method="post">
         <input type="hidden" name="token" value="{{ token }}">
@@ -168,7 +192,7 @@
           <input type="hidden" name="version" value="{{ plan.version }}">
           <input type="hidden" name="destination" value="{{ id }}">
           <input type="hidden" name="bill_key" value="{{ row.key }}">
-          <label class="field">Amount sent ($)<input name="sent_amount" inputmode="decimal" value="{{ money(row.amount_cents or row.assigned) }}" {% if row.debt_plan %}readonly{% endif %} required></label>
+          <label class="field">Amount sent ($)<input name="sent_amount" inputmode="decimal" value="{{ money(row.amount_cents or row.assigned) }}" {% if row.debt_plan or row.fee_cents %}readonly{% endif %} required></label>
           <label class="field">Date sent<input name="sent_date" type="date" value="{{ plan.today }}" max="{{ plan.today }}" required></label>
           <button name="action" value="sent">Mark Sent from {{ plan.accounts[id].name }}</button>
         </form>
@@ -190,7 +214,7 @@
       <tbody>
       {% for payment in plan.pending %}
       <tr><td>{{ payment.bill_name }}</td><td>{{ plan.accounts[payment.account_id].name }}</td>
-        <td class="amount">${{ money(payment.amount_cents) }}</td><td>{{ payment.sent_date }}</td>
+        <td class="amount">${{ money(payment.amount_cents) }}{{ payment_fee_breakdown(payment) }}</td><td>{{ payment.sent_date }}</td>
         <td>
           {% if withdrawals[payment.id] %}
           <form method="post">
@@ -229,7 +253,7 @@
       <tbody>
       {% for payment in plan.needs_sheets %}
       <tr><td>{{ payment.bill_name }}</td><td>{{ plan.accounts[payment.account_id].name }}</td>
-        <td class="amount">${{ money(payment.amount_cents) }}</td><td>{{ payment.sent_date }}</td><td>{{ payment.cleared_at.date() }}</td>
+        <td class="amount">${{ money(payment.amount_cents) }}{{ payment_fee_breakdown(payment) }}</td><td>{{ payment.sent_date }}</td><td>{{ payment.cleared_at.date() }}</td>
         <td>
           <a href="{{ url_for('funding.payment_sheet', payment_id=payment.id) }}">Review for Sheets</a>
           {% if payment.sheet_check_pending %}
@@ -255,7 +279,7 @@
       <thead><tr><th>Bill</th><th>Amount</th><th>Workbook</th><th>Worksheet</th><th>Category</th><th></th></tr></thead>
       <tbody>
       {% for payment, receipt in plan.posted_sheets %}
-      <tr><td>{{ payment.bill_name }}</td><td class="amount">${{ money(payment.amount_cents) }}</td>
+      <tr><td>{{ payment.bill_name }}</td><td class="amount">${{ money(payment.amount_cents) }}{{ payment_fee_breakdown(payment) }}</td>
         <td>{{ receipt.workbook }}</td><td>{{ receipt.worksheet }}</td><td>{{ receipt.category }}</td>
         <td><a href="{{ url_for('funding.payment_sheet', payment_id=payment.id) }}">Review Sheets posting</a></td>
       </tr>

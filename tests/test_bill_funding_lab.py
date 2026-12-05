@@ -58,6 +58,53 @@ class BillFundingLabTests(unittest.TestCase):
         with self.client.session_transaction() as cookie:
             return cookie["bill_lab_token"]
 
+    def test_payment_fee_override_funds_and_matches_one_total(self):
+        with session_scope(self.engine) as db:
+            bill = create_bill(db, "Fee example", 2000, self.today, 0, payment_account_id=self.destination)
+            schedule = enable_monthly_bill(db, bill, 2000, confirmed=True, today=self.today)
+            bill_id = bill.id
+            key = f"monthly:{schedule.id}:{self.today.replace(day=1)}"
+        settings = f"/bills/{bill_id}/payment-fee"
+        self.assertEqual(self.client.get(settings).status_code, 200)
+        with self.client.session_transaction() as cookie:
+            settings_token = cookie["bill_form_token"]
+        self.assertEqual(self.client.post(settings, data=dict(
+            token=settings_token, previous_fee="0.00", fee="5")).status_code, 303)
+        self.assertIn(b"Includes $5.00 payment fee", self.client.get(self.path).data)
+        fee = dict(token=self.token(), version=self.plan()["version"], bill_key=key, action="save_payment_fee")
+        self.assertEqual(self.client.post(self.path, data=dict(fee, payment_fee="0")).status_code, 303)
+        self.assertNotIn(b"Includes $5.00 payment fee", self.client.get(self.path).data)
+        self.assertEqual(self.client.post(self.path, data=dict(
+            fee, version=self.plan()["version"], payment_fee="2.50")).status_code, 303)
+        form = dict(token=self.token(), version=self.plan()["version"], destination=self.destination,
+                    bill=key, keep="22.50", transfer_amount="0", confirm="yes")
+        self.assertEqual(self.client.post(self.path, data=form).status_code, 303)
+        sent = dict(token=self.token(), version=self.plan()["version"], destination=self.destination,
+                    bill_key=key, action="sent", sent_date=str(self.today))
+        self.assertEqual(self.client.post(self.path, data=dict(sent, sent_amount="20")).status_code, 400)
+        self.assertEqual(self.client.post(self.path, data=dict(sent, sent_amount="22.50")).status_code, 303)
+        self.assertEqual(self.client.post(settings, data=dict(
+            token=settings_token, previous_fee="5.00", fee="7")).status_code, 303)
+        with session_scope(self.engine) as db:
+            account = db.get(PaymentAccount, self.destination)
+            batch, _ = save_import(db, account, "example.csv", csv_bytes([
+                [str(self.today), "Bill with fee", "WITHDRAWAL", "-22.50", "27.50", "Posted"],
+            ]))
+            bank_row = db.scalar(select(ImportRow).where(ImportRow.batch_id == batch.id))
+            movement = apply_row(db, bank_row.id, confirmed=True,
+                                 same_day={self.destination: "apply"},
+                                 expected_versions={self.destination: latest_balances(db)[self.destination].id})
+            movement_id = movement.movement_id
+        plan = self.plan()
+        payment = plan["pending"][0]
+        self.assertEqual((payment.payment_cents, payment.fee_cents, payment.amount_cents), (2000, 250, 2250))
+        self.assertEqual(self.client.post(self.path, data=dict(
+            token=self.token(), version=plan["version"], action="clear",
+            payment_id=payment.id, movement_id=movement_id)).status_code, 303)
+        sheets = self.client.get(f"{self.path}/payments/{payment.id}/sheets")
+        self.assertIn(b"$20.00 payment + $2.50 fee", sheets.data)
+        self.assertIn(b"$22.50", sheets.data)
+
     def test_debt_plan_keeps_set_aside_until_excess_is_explicitly_released(self):
         with session_scope(self.engine) as db:
             debt = create_debt(db, dict(name="Example vehicle", debt_type="vehicle_loan"))
@@ -70,7 +117,15 @@ class BillFundingLabTests(unittest.TestCase):
                                amount_cents=7500, kept_cents=7500))
         self.assertIn(b"Plan this payment for Example vehicle", self.client.get(self.path).data)
         data = dict(token=self.token(), version=self.plan()["version"], action="save_debt_plan",
-                    bill_key=key, remaining_due="0", optional_extra="25.00")
+                    bill_key=key, remaining_due="0", optional_extra="0")
+        self.assertEqual(self.client.post(self.path, data=data).status_code, 303)
+        with session_scope(self.engine) as db:
+            db.get(type(schedule), schedule.id).default_fee_cents = 500
+        zero = next(row for row in self.plan()["groups"][self.destination] if row["key"] == key)
+        self.assertEqual((zero["amount_cents"], zero["fee_cents"]), (0, 0))
+        with session_scope(self.engine) as db:
+            db.get(type(schedule), schedule.id).default_fee_cents = 0
+        data = dict(data, version=self.plan()["version"], optional_extra="25.00")
         self.assertEqual(self.client.post(self.path, data=data).status_code, 303)
         self.assertEqual(self.client.post(self.path, data=data).status_code, 400)
         plan = self.plan()

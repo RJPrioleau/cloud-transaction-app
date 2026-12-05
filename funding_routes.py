@@ -13,7 +13,8 @@ from budget_sheet import WorksheetConflict, open_budget_worksheet, post_cleared_
 from bill_funding_models import BillPaymentSheetReceipt, SentBillPayment
 from bill_funding_lab import (
     clear_sent_payment, confirm_funding, funding_plan, mark_payment_sent, release_funding,
-    release_debt_excess, save_debt_cycle_plan, undo_clearance, undo_payment_sent, withdrawal_suggestions,
+    release_debt_excess, save_debt_cycle_plan, save_payment_fee_override, undo_clearance, undo_payment_sent,
+    withdrawal_suggestions,
 )
 from funding_checklist import checklist, transfer_totals
 from income_repository import net_amount_text, parse_net_cents
@@ -213,6 +214,11 @@ def lab():
                         release_debt_excess(db, destination=request.form.get('destination'),
                                             bill_key=request.form.get('bill_key'), **review)
                         message = 'Excess set-aside released. The recorded balance is unchanged.'
+                    elif action == 'save_payment_fee':
+                        save_payment_fee_override(
+                            db, bill_key=request.form.get('bill_key'),
+                            fee=parse_net_cents(request.form.get('payment_fee', '')), **review)
+                        message = 'Payment fee updated for this occurrence.'
                     elif action == 'sent':
                         try:
                             sent_date = date.fromisoformat(request.form.get('sent_date', ''))

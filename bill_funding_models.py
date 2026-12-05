@@ -31,6 +31,14 @@ class BillSetAside(Base):
     released_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
+class BillPaymentFeeOverride(Base):
+    __tablename__ = "bill_payment_fee_overrides"
+    __table_args__ = (CheckConstraint("fee_cents >= 0", name="ck_bill_fee_override_amount"),)
+
+    bill_key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    fee_cents: Mapped[int] = mapped_column(BigInteger)
+
+
 class SentBillPayment(Base):
     __tablename__ = "sent_bill_payments"
     __table_args__ = (
@@ -50,6 +58,7 @@ class SentBillPayment(Base):
     bill_name: Mapped[str] = mapped_column(String(200))
     account_id: Mapped[str] = mapped_column(String(36), ForeignKey("payment_accounts.id", ondelete="RESTRICT"))
     amount_cents: Mapped[int] = mapped_column(BigInteger)
+    fee_cents: Mapped[int] = mapped_column(BigInteger, server_default="0")
     sent_date: Mapped[date] = mapped_column(Date)
     voided_at: Mapped[datetime | None] = mapped_column(DateTime)
     cleared_movement_id: Mapped[str | None] = mapped_column(
@@ -57,6 +66,10 @@ class SentBillPayment(Base):
     )
     cleared_at: Mapped[datetime | None] = mapped_column(DateTime)
     sheet_check_pending: Mapped[bool] = mapped_column(default=False, server_default=false())
+
+    @property
+    def payment_cents(self):
+        return self.amount_cents - self.fee_cents
 
 
 class BillClearanceUndo(Base):

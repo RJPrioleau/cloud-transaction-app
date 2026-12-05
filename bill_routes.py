@@ -6,16 +6,58 @@ from flask import Blueprint, abort, current_app, redirect, render_template, requ
 from sqlalchemy.exc import SQLAlchemyError
 
 from bill_repository import create_bill, update_bill, list_bills, set_subscription_state
-from bill_models import BillOccurrence, SubscriptionSchedule
+from bill_models import BillOccurrence, BillSchedule, SubscriptionSchedule
 from subscription_repository import configure_schedule
 from monthly_bill_repository import enable_monthly_bill, confirm_month_amount, amount_basis_text
-from bill_models import BillSchedule
-from sqlalchemy import select
+from sqlalchemy import select, update
 from account_repository import list_accounts
+from account_models import PaymentAccount
 from database import create_database_engine, session_scope
 from income_repository import parse_net_cents, net_amount_text
 
 bills = Blueprint("bills", __name__)
+
+
+@bills.route("/bills/<bill_id>/payment-fee", methods=["GET", "POST"])
+def payment_fee(bill_id):
+    token = session.setdefault("bill_form_token", secrets.token_urlsafe(32))
+    if request.method == "POST" and not secrets.compare_digest(token, request.form.get("token", "")):
+        return "Form expired. Reopen Bills and try again.", 400
+    engine = create_database_engine(current_app.config.get("DATABASE_URL"))
+    error = None
+    try:
+        with session_scope(engine) as db:
+            if request.method == "POST":
+                db.execute(update(PaymentAccount).values(name=PaymentAccount.name))
+            bill = db.get(BillOccurrence, bill_id)
+            if bill is None:
+                abort(404)
+            setting = bill
+            if bill.bill_schedule_id:
+                setting = db.get(BillSchedule, bill.bill_schedule_id)
+            elif bill.subscription_schedule_id:
+                setting = db.get(SubscriptionSchedule, bill.subscription_schedule_id)
+            saved_fee = net_amount_text(setting.default_fee_cents)
+            fee = request.form.get("fee", saved_fee)
+            if request.method == "POST":
+                try:
+                    if request.form.get("previous_fee") != saved_fee:
+                        raise ValueError("The default fee changed. Review the current setting before saving again.")
+                    amount = parse_net_cents(fee)
+                    if amount is None:
+                        raise ValueError("Enter the default fee, including zero.")
+                    setting.default_fee_cents = amount
+                except ValueError as invalid:
+                    error = str(invalid)
+        if request.method == "POST" and not error:
+            return redirect(url_for("bills.index"), code=303)
+        return render_template("bill_payment_fee.html", name=setting.name, fee=fee,
+                               saved_fee=saved_fee, token=token, error=error), 400 if error else 200
+    except SQLAlchemyError:
+        current_app.logger.exception("Bill payment fee unavailable")
+        return render_template("bills.html", unavailable=True), 503
+    finally:
+        engine.dispose()
 
 
 @bills.route("/bills", methods=["GET", "POST"])
