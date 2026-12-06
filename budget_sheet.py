@@ -55,18 +55,38 @@ def open_budget_worksheet(credentials_path, spreadsheet_name, month, *, spreadsh
 
 
 def import_transactions_to_worksheet(worksheet, transactions):
-    with worksheet_write_lock:
-        existing_rows = worksheet.get_all_values()
-        new_transactions, duplicate_transactions = split_new_and_duplicate_transactions(
-            existing_rows[START_ROW - 1:], transactions
-        )
-        if new_transactions:
-            destination_row = find_first_empty_transaction_row(existing_rows)
-            worksheet.batch_update(
-                build_transaction_batch_updates(destination_row, new_transactions)
-            )
+    results = import_transaction_groups([("", worksheet, transactions)])
+    return results[0][1:]
 
-    return new_transactions, duplicate_transactions
+
+def import_transaction_groups(groups):
+    """Read and prepare all destinations before applying any worksheet writes."""
+    with worksheet_write_lock:
+        plans = []
+        for label, worksheet, transactions in groups:
+            try:
+                rows = worksheet.get_all_values()
+                added, duplicates = split_new_and_duplicate_transactions(rows[START_ROW - 1:], transactions)
+                updates = build_transaction_batch_updates(find_first_empty_transaction_row(rows), added)
+            except Exception as unavailable:
+                if not label:
+                    raise
+                raise ValueError(f"Could not check {label}. No worksheet writes were attempted.") from unavailable
+            plans.append((label, worksheet, updates, added, duplicates))
+
+        results = []
+        for label, worksheet, updates, added, duplicates in plans:
+            if updates:
+                try:
+                    worksheet.batch_update(updates)
+                except Exception as unavailable:
+                    if len(plans) == 1:
+                        raise
+                    completed = ", ".join(item[0] for item in results if item[1]) or "none"
+                    raise ValueError(f"Could not confirm the write to {label}. Confirmed writes: {completed}. "
+                                     "Review that destination before retrying. Later groups were not attempted.") from unavailable
+            results.append((label, added, duplicates))
+    return results
 
 
 def post_cleared_payment(worksheet, transaction, expected_category=None):

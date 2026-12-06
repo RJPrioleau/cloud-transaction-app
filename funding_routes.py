@@ -21,6 +21,7 @@ from income_repository import net_amount_text, parse_net_cents
 from paycheck_preview import paycheck_preview
 from cleared_payment_sheet import cleared_sheet_entry
 from transaction_processor import CATEGORY_RULES
+from workbook_routing import WorkbookDestination, annual_destination
 
 funding = Blueprint('funding', __name__)
 posting_lock = Lock()
@@ -96,7 +97,6 @@ def payment_sheet(payment_id):
 def review_payment_sheet(engine, entry, receipt, token):
     if entry is None:
         abort(404)
-    workbook = current_app.config.get('BUDGET_SPREADSHEET_NAME')
     credentials = current_app.config.get('BUDGET_CREDENTIALS_FILE')
     sandbox = current_app.config.get('SANDBOX_WORKSPACE')
     test_workbook = current_app.config.get('SHEETS_TEST_WORKBOOK')
@@ -104,8 +104,15 @@ def review_payment_sheet(engine, entry, receipt, token):
     if receipt is not None:
         transaction['budget_name'] = receipt.category
     result, error, status = None, None, 200
+    destination = None
+    try:
+        destination = (WorkbookDestination(current_app.config['BUDGET_SPREADSHEET_NAME'], entry['worksheet'])
+                       if sandbox else annual_destination(current_app.config, transaction['date']))
+    except ValueError as invalid:
+        error, status = str(invalid), 400 if request.method == 'POST' else 200
+    workbook = destination.workbook if destination else None
     remember = request.form.get('remember_category') == 'yes'
-    if request.method == 'POST':
+    if request.method == 'POST' and destination:
         transaction['budget_name'] = category = request.form.get('category', '').strip()
         if request.form.get('clearance') != entry['clearance']:
             error, status = 'The withdrawal match changed. Review the posted withdrawal again before posting.', 409
@@ -115,13 +122,15 @@ def review_payment_sheet(engine, entry, receipt, token):
             error, status = 'Enter the exact budget category from your workbook.', 400
         elif request.form.get('confirm') != 'yes':
             error, status = 'Confirm the workbook, worksheet, and category before posting.', 400
+        elif destination.workbook_id and request.form.get('workbook_id') != destination.workbook_id:
+            error, status = 'The workbook destination changed. Review it again before posting.', 409
         elif not sandbox and (not workbook or not credentials or not Path(credentials).is_file()):
             error, status = 'Configure Google Sheets service-account credentials before posting.', 400
         else:
             try:
                 result, receipt = post_and_record_sheet_payment(
                     engine, entry, workbook, credentials, request.form.get('expected_category'), test_workbook or sandbox,
-                    remember=remember,
+                    remember=remember, workbook_id=destination.workbook_id,
                 )
                 if result[0] == 'conflict':
                     status = 409
@@ -134,12 +143,13 @@ def review_payment_sheet(engine, entry, receipt, token):
                 current_app.logger.error('Payment Sheets posting unavailable (%s)', type(unavailable).__name__)
                 error, status = 'Sheets could not confirm the result. Review or retry the same payment.', 502
     categories = sorted({name for _, name in CATEGORY_RULES} | {'Apple Music', 'iCloud +', 'MISC'})
-    return render_template('bill_payment_sheet.html', entry=entry, workbook=workbook, token=token,
+    return render_template('bill_payment_sheet.html', entry=entry, workbook=workbook, destination=destination, token=token,
                            receipt=receipt, result=result, error=error, categories=categories, remember=remember,
                            money=net_amount_text), status
 
 
-def post_and_record_sheet_payment(engine, entry, workbook, credentials, expected_category, sandbox=None, *, remember=False):
+def post_and_record_sheet_payment(engine, entry, workbook, credentials, expected_category, sandbox=None, *,
+                                  remember=False, workbook_id=None):
     reviewed = entry['payment']
     payment_id = reviewed.id
     month, transaction = entry['worksheet'], entry['transaction']
@@ -150,20 +160,35 @@ def post_and_record_sheet_payment(engine, entry, workbook, credentials, expected
                     or payment.cleared_at != reviewed.cleared_at):
                 raise ValueError('The withdrawal match changed. Reopen the cleared payment before posting.')
             receipt = db.get(BillPaymentSheetReceipt, payment_id)
-        if receipt is not None and (receipt.workbook, receipt.worksheet) != (workbook, month):
+            recorded_id = payment.sheets_workbook_id
+            if workbook_id and payment.sheet_check_pending and not recorded_id and receipt is None:
+                raise ValueError('Resolve the previous posting attempt in its original workbook before changing the destination.')
+        worksheet = (sandbox.worksheet(month) if sandbox else
+                     WorkbookDestination(workbook, month, workbook_id).open(open_budget_worksheet, credentials))
+        resolved_id = getattr(worksheet, 'spreadsheet_id', None) if not sandbox else None
+        if not isinstance(resolved_id, str):
+            resolved_id = None
+        if workbook_id and workbook_id != resolved_id:
+            raise ValueError('The worksheet did not resolve to the configured workbook.')
+        if recorded_id and resolved_id != recorded_id:
             raise ValueError('This payment was posted to a different workbook or worksheet. Open its recorded destination to review it.')
-        worksheet = sandbox.worksheet(month) if sandbox else open_budget_worksheet(credentials, workbook, month)
+        if receipt is not None:
+            # Older receipts only have the workbook title, so match that before accepting an ID route.
+            actual_title = worksheet.spreadsheet.title if workbook_id and not recorded_id else workbook
+            if receipt.worksheet != month or (not recorded_id and receipt.workbook != actual_title):
+                raise ValueError('This payment was posted to a different workbook or worksheet. Open its recorded destination to review it.')
         with session_scope(engine) as db:
             payment = db.get(SentBillPayment, payment_id)
             previously_uncertain = payment.sheet_check_pending
             payment.sheet_check_pending = True
+            payment.sheets_workbook_id = resolved_id
         try:
             result = post_cleared_payment(worksheet, transaction, expected_category=expected_category)
         except WorksheetConflict:
-            restore_sheet_check(engine, payment_id, previously_uncertain)
+            restore_sheet_check(engine, payment_id, previously_uncertain, recorded_id)
             raise
         if result[0] == 'conflict':
-            restore_sheet_check(engine, payment_id, previously_uncertain)
+            restore_sheet_check(engine, payment_id, previously_uncertain, recorded_id)
             return result, receipt
         with session_scope(engine) as db:
             db.get(SentBillPayment, payment_id).sheet_check_pending = False
@@ -178,10 +203,12 @@ def post_and_record_sheet_payment(engine, entry, workbook, credentials, expected
         return result, receipt
 
 
-def restore_sheet_check(engine, payment_id, previously_uncertain):
+def restore_sheet_check(engine, payment_id, previously_uncertain, recorded_id):
     if not previously_uncertain:
         with session_scope(engine) as db:
-            db.get(SentBillPayment, payment_id).sheet_check_pending = False
+            payment = db.get(SentBillPayment, payment_id)
+            payment.sheet_check_pending = False
+            payment.sheets_workbook_id = recorded_id
 
 
 @funding.route('/bills/lab', methods=['GET', 'POST'])

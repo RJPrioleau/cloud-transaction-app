@@ -58,20 +58,10 @@
 
         <form method="POST" action="/upload" enctype="multipart/form-data">
 
-            <label>Select Month</label>
+            <label>Destination</label>
             <select name="month" required>
-                <option value="" disabled>-- Select --</option>
-                <option value="TEST" selected>TEST</option>
-                <option value="MAR">MAR</option>
-                <option value="APR">APR</option>
-                <option value="MAY">MAY</option>
-                <option value="JUN">JUN</option>
-                <option value="JUL">JUL</option>
-                <option value="AUG">AUG</option>
-                <option value="SEP">SEP</option>
-                <option value="OCT">OCT</option>
-                <option value="NOV">NOV</option>
-                <option value="DEC">DEC</option>
+                <option value="AUTO" selected>Budget workbook and month by posted date</option>
+                <option value="TEST">TEST worksheet</option>
             </select>
 
             <input type="file" name="file" multiple required>

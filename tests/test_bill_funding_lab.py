@@ -58,6 +58,54 @@ class BillFundingLabTests(unittest.TestCase):
         with self.client.session_transaction() as cookie:
             return cookie["bill_lab_token"]
 
+    def test_december_due_bill_routes_by_january_withdrawal_and_pins_retry_workbook(self):
+        due, posted = date(2026, 12, 30), date(2027, 1, 2)
+        with session_scope(self.engine) as db:
+            account = create_account(db, "Rollover checking")
+            record_balance(db, account, 5000, due, today=posted)
+            bill = create_bill(db, "Rollover bill", 2000, due, 3, payment_account_id=account.id)
+            batch, _ = save_import(db, account, "example.csv", csv_bytes([
+                [str(posted), "Rollover withdrawal", "WITHDRAWAL", "-20.00", "30.00", "Posted"],
+            ]))
+            row = db.scalar(select(ImportRow).where(ImportRow.batch_id == batch.id))
+            movement = apply_row(db, row.id, confirmed=True, today=posted,
+                                 expected_versions={account.id: latest_balances(db)[account.id].id})
+            key = f"bill:{bill.id}"
+            payment = SentBillPayment(bill_key=key, active_key=key, occurrence_id=bill.id, bill_name=bill.name,
+                                      account_id=account.id, amount_cents=2000, sent_date=due,
+                                      cleared_movement_id=movement.movement_id,
+                                      cleared_at=datetime.combine(posted, datetime.min.time()))
+            db.add(payment)
+            db.flush()
+            payment_id = payment.id
+        credentials = self.root / "synthetic.json"
+        credentials.touch()
+        workbook_ids = {"2027": "january-test-workbook-id"}
+        self.client.application.config.update(BUDGET_CREDENTIALS_FILE=str(credentials),
+                                              BUDGET_WORKBOOK_IDS=workbook_ids)
+        url = f"{self.path}/payments/{payment_id}/sheets"
+        response = self.client.get(url)
+        self.assertIn(b"2027 budget workbook", response.data)
+        self.assertIn(b"<dd>JAN</dd>", response.data)
+        with self.client.session_transaction() as cookie:
+            token = cookie["payment_sheet_token"]
+        payload = dict(token=token, confirm="yes", category="Adobe", workbook_id=workbook_ids["2027"],
+                       clearance=f"{payment.cleared_movement_id}:{payment.cleared_at.isoformat()}")
+        sheet = Mock(spreadsheet_id=workbook_ids["2027"])
+        sheet.get_all_values.return_value = []
+        with patch("funding_routes.open_budget_worksheet", return_value=sheet) as open_sheet:
+            self.assertIn(b"Posted to row 69", self.client.post(url, data=payload).data)
+            open_sheet.assert_called_once_with(str(credentials), "2027 budget workbook", "JAN",
+                                               spreadsheet_id=workbook_ids["2027"])
+            workbook_ids["2027"] = "different-test-workbook-id"
+            sheet.spreadsheet_id = workbook_ids["2027"]
+            self.assertEqual(self.client.post(url, data=dict(
+                payload, workbook_id=workbook_ids["2027"])).status_code, 409)
+            sheet.batch_update.assert_called_once()
+        with session_scope(self.engine) as db:
+            self.assertEqual(db.get(type(bill), bill.id).due_date, due)
+            self.assertEqual(db.get(SentBillPayment, payment_id).sheets_workbook_id, "january-test-workbook-id")
+
     def test_payment_fee_override_funds_and_matches_one_total(self):
         with session_scope(self.engine) as db:
             bill = create_bill(db, "Fee example", 2000, self.today, 0, payment_account_id=self.destination)

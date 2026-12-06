@@ -2,6 +2,12 @@
 
 ## Current Purpose
 
+### Annual Sheets routing
+
+The posted date picks the annual budget workbook and its month tab. A December 2026 transaction uploaded in January goes to DEC in the 2026 workbook. A December bill whose withdrawal posts on January 2 goes to JAN in the next workbook while its December due date still drives funding. Mixed uploads group transactions by destination and preflight all required workbook tabs and their transaction data before writing. The browser report shows outcomes by destination. If a write fails after preflight, review the reported destination before retrying; earlier successful writes are checked for duplicates on retry.
+
+Annual workbook IDs are supplied by year through `BUDGET_SPREADSHEET_ID_YYYY`. The configured 2026 workbook name is a fallback for 2026. Other years require an explicit ID. Legacy TEST imports and both sandbox modes use their existing worksheet destinations. A cleared payment retains its resolved workbook ID across retries; its posting receipt still records the workbook, month, and category.
+
 ### Local Bill Pay Lab Sandbox
 
 The sandbox launcher serves the same local planning and saved-import routes on port 5001, with its own browser session and SQLite database under ignored `instance/sandbox/`. It has a local simulated worksheet and blocks the legacy upload and TEST reset routes that connect to the real workbook. The production and regular local app do not register the sandbox controls. The confirmed sandbox reset clears all sandbox business records and simulated worksheet rows without touching the regular database. Reloading the demo after reset creates a new scenario dated for the current day.

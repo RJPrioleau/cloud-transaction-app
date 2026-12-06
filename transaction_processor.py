@@ -332,9 +332,15 @@ def process_transactions(source_file, account_name, destination_sheet_name):
 
     if is_csv:
         csv_rows = read_csv_rows(source_file)
+        csv_headers = {normalize_header(name): name for name in csv_rows[0]} if csv_rows else {}
+        date_header = next((csv_headers[name] for name in ("posted date", "posting date", "date", "transaction date")
+                            if name in csv_headers), "Date")
+        status_header = csv_headers.get("status")
 
         for row in csv_rows:
-            date_value = parse_transaction_date(row.get("Date"))
+            if status_header and destination_sheet_name != "TEST" and normalize_header(row.get(status_header)) != "posted":
+                continue
+            date_value = parse_transaction_date(row.get(date_header))
             if date_value is None:
                 continue
 
@@ -369,11 +375,15 @@ def process_transactions(source_file, account_name, destination_sheet_name):
                 header_name = normalize_header(cell.value)
                 source_headers[header_name] = cell.column
 
-        date_col = get_header_column(source_headers, "date", "posted date", "transaction date")
+        date_col = get_header_column(source_headers, "posted date", "posting date", "date", "transaction date")
         description_col = get_header_column(source_headers, "description", "transaction description", "memo")
         amount_col = get_header_column(source_headers, "amount", "debit", "credit")
+        status_col = source_headers.get("status")
 
         for row in range(2, source_ws.max_row + 1):
+            if status_col and destination_sheet_name != "TEST":
+                if normalize_header(source_ws.cell(row=row, column=status_col).value) != "posted":
+                    continue
             date_value = parse_transaction_date(source_ws.cell(row=row, column=date_col).value)
             description_value = source_ws.cell(row=row, column=description_col).value
             amount_value = source_ws.cell(row=row, column=amount_col).value

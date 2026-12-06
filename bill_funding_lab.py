@@ -336,3 +336,4 @@ def undo_clearance(db, *, cycle, default_id, version, payment_id):
         allocation.released_at = None
     payment.cleared_movement_id = None
     payment.cleared_at = None
+    payment.sheets_workbook_id = None

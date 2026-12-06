@@ -5,6 +5,7 @@
 - [x] Add Bill Pay Lab for current and next cycles, displayed balances, destination grouping, confirmed transfers, and saved and releasable bill set-asides.
 - [x] Verify Bill Pay Lab posting against the Google Sheets test workbook. A synthetic $20.00 Adobe withdrawal posted to DEC row 69 under Adobe. Resubmitting returned “No duplicate was added,” and a scan of all 12 month tabs found exactly one matching row. The run used a separate synthetic database.
 - [x] Add a reusable Sheets test launcher with its own demo data and CSV review, pinned to a Google test workbook. User verified the browser walkthrough produced one post across repeated submissions.
+- [x] Route budget uploads and cleared Lab payments by posted workbook year and month. Check every upload destination before writing. Annual workbook IDs are configured per installation.
 - [x] Separately approved read-only bill transfer checklist: automatic next-paycheck window through the following distinct saved payday, inclusive, funding deadlines, per-destination totals with main-savings default, unsaved deselection and recurrence previews. No commitment/transfer/payment writes or affordability claim. Visual acceptance pending.
 
 - [x] Explicit recurring bill/debt links and user-controlled regular monthly baselines, with audit/replay/stale safeguards. Future unconfirmed estimates use the baseline; confirmed and historical amounts are preserved. See `docs/PRODUCT.md`.

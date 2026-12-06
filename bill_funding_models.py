@@ -66,6 +66,7 @@ class SentBillPayment(Base):
     )
     cleared_at: Mapped[datetime | None] = mapped_column(DateTime)
     sheet_check_pending: Mapped[bool] = mapped_column(default=False, server_default=false())
+    sheets_workbook_id: Mapped[str | None] = mapped_column(String(128))
 
     @property
     def payment_cents(self):

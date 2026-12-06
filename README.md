@@ -2,7 +2,13 @@
 
 Cloud Transaction App is a local Flask application for importing personal bank transaction exports into a Google Sheets budget workbook.
 
-The current app processes CSV/XLSX files, detects duplicate transactions, assigns basic budget categories, writes new rows to the selected month sheet, and produces local upload reports.
+The current app processes CSV/XLSX files, detects duplicate transactions, assigns basic budget categories, routes new rows to the workbook and month for their posted date, and produces local upload reports.
+
+### Annual Google Sheets routing
+
+Set `BUDGET_SPREADSHEET_ID_2026` and `BUDGET_SPREADSHEET_ID_2027` to the spreadsheet IDs for the corresponding annual workbooks before starting the app. The ID is the part between `/d/` and `/edit` in a Google Sheets URL. Grant the service account access to both workbooks. If 2026 has no ID setting, its existing `BUDGET_SPREADSHEET_NAME` setting is used. Other years need their own ID setting. Restart the app after changing settings.
+
+The default upload splits mixed files by posted year and month and checks all required worksheets before it starts writing. If the export includes a status column, the budget upload uses only Posted rows. The browser report shows counts per workbook and month. **TEST worksheet** still sends the upload to the existing TEST tab. In Bill Pay Lab, the withdrawal's posted date routes the Sheets post, while the bill's due date still controls funding.
 
 Open **Paycheck funding preview** in Bill Pay Lab to see suggested bill set-asides, expected dollars left per paycheck, and gaps for review. The default forecast covers 90 days. Previewing does not save transfers or set-asides.
 

@@ -106,10 +106,22 @@
         <h2>Transaction Report</h2>
 
         <div class="summary">
-            Processed {{ processed_count }} transactions from {{ file_count }} file(s) into <strong>{{ month }}</strong>.<br>
+            Processed {{ processed_count }} transactions from {{ file_count }} file(s){% if month == 'MULTI' %} across {{ destinations|length }} destinations{% else %} into <strong>{{ month }}</strong>{% endif %}.<br>
             Added: <strong>{{ added_count }}</strong> totaling <strong>${{ "%.2f"|format(total_added_amount) }}</strong> |
             Skipped duplicates: <strong>{{ duplicate_count }}</strong> totaling <strong>${{ "%.2f"|format(total_duplicate_amount) }}</strong>
         </div>
+
+        {% if destinations %}
+        <h3>Workbook destinations</h3>
+        <table>
+            <thead><tr><th>Workbook and month</th><th>Added</th><th>Duplicates</th></tr></thead>
+            <tbody>
+            {% for destination in destinations %}
+                <tr><td>{{ destination.label }}</td><td>{{ destination.added }}</td><td>{{ destination.duplicates }}</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
 
         <h3>Budget Name Summary</h3>
         <p>Amounts are transaction totals, not spending-only totals. Skipped duplicates were not added again.</p>

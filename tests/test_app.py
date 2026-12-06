@@ -20,6 +20,58 @@ class UploadRouteTests(unittest.TestCase):
         self.assertIn(b'action="/upload"', response.data)
         self.assertIn(b'multipart/form-data', response.data)
 
+    def test_mixed_posted_years_are_preflighted_and_written_separately(self):
+        workbook_ids = {"2026": "december-test-workbook-id", "2027": "january-test-workbook-id"}
+        december, january = Mock(), Mock()
+        december.get_all_values.return_value = []
+        january.get_all_values.return_value = []
+        source = (
+            b"Date,Posted Date,Description,Amount,Status\n"
+            b"01/02/2027,01/02/2027,SHELL JAN,-10.00,Posted\n"
+            b"12/28/2026,12/30/2026,SHELL DEC,-12.00,Posted\n"
+            b"12/30/2026,01/03/2027,SHELL PENDING,-15.00,Pending\n"
+        )
+
+        def upload():
+            return self.client.post("/upload", data={
+                "month": "AUTO", "file": (io.BytesIO(source), "SoFi Checking-2695.csv"),
+            })
+
+        original_directory = Path.cwd()
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            try:
+                os.chdir(temporary_directory)
+                Path("credentials.json").write_text("{}", encoding="utf-8")
+                with patch("app.CREDENTIALS_FILE", "credentials.json"), patch.dict(
+                        app.config, BUDGET_WORKBOOK_IDS=workbook_ids), patch("app.open_budget_worksheet") as open_sheet:
+                    open_sheet.side_effect = [december, RuntimeError("Month unavailable")]
+                    self.assertIn(b"Could not open 2027 budget workbook / JAN", upload().data)
+                    december.batch_update.assert_not_called()
+                    open_sheet.side_effect = [december, january]
+                    january.get_all_values.side_effect = RuntimeError("Cannot read month")
+                    self.assertIn(b"No worksheet writes were attempted", upload().data)
+                    december.batch_update.assert_not_called()
+                    january.get_all_values.side_effect = None
+                    january.get_all_values.reset_mock()
+                    open_sheet.reset_mock(side_effect=True)
+                    open_sheet.side_effect = [december, january]
+                    december.batch_update.side_effect = lambda _: january.get_all_values.assert_called()
+                    response = upload()
+                    self.assertIn(b"across 2 destinations", response.data)
+                    self.assertIn(b"2026 budget workbook / DEC", response.data)
+                    self.assertIn(b"2027 budget workbook / JAN", response.data)
+                    self.assertNotIn(b"SHELL PENDING", response.data)
+                    self.assertIn({"range": "H69:H69", "values": [["12/30/2026"]]},
+                                  december.batch_update.call_args.args[0])
+                    self.assertIn({"range": "H69:H69", "values": [["01/02/2027"]]},
+                                  january.batch_update.call_args.args[0])
+                    open_sheet.assert_any_call("credentials.json", "2026 budget workbook", "DEC",
+                                               spreadsheet_id=workbook_ids["2026"])
+                    open_sheet.assert_any_call("credentials.json", "2027 budget workbook", "JAN",
+                                               spreadsheet_id=workbook_ids["2027"])
+            finally:
+                os.chdir(original_directory)
+
     def test_upload_without_file_asks_for_selection(self):
         response = self.client.post("/upload", data={"month": "SEP"})
 

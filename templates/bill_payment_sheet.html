@@ -23,7 +23,7 @@
   <h1>{{ entry.payment.bill_name }}</h1>
   <h2>Review cleared payment for Sheets</h2>
   <dl>
-    <dt>Workbook</dt><dd>{% if config.get('SHEETS_TEST_WORKBOOK') %}<a href="{{ config['SHEETS_TEST_WORKBOOK'].url }}">{{ workbook }}</a>{% else %}{{ workbook or 'Not configured' }}{% endif %}</dd>
+    <dt>Workbook</dt><dd>{% if config.get('SHEETS_TEST_WORKBOOK') %}<a href="{{ config['SHEETS_TEST_WORKBOOK'].url }}">{{ workbook }}</a>{% elif destination and destination.workbook_id %}<a href="https://docs.google.com/spreadsheets/d/{{ destination.workbook_id }}/edit">{{ workbook }}</a>{% else %}{{ workbook or 'Not configured' }}{% endif %}</dd>
     <dt>Worksheet</dt><dd>{{ entry.worksheet }}</dd>
     <dt>Posted withdrawal</dt><dd>{{ transaction.date }} · ${{ money(entry.payment.amount_cents) }}</dd>
     {% if entry.payment.fee_cents %}
@@ -53,6 +53,7 @@
     <form method="post">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="clearance" value="{{ entry.clearance }}">
+      {% if destination and destination.workbook_id %}<input type="hidden" name="workbook_id" value="{{ destination.workbook_id }}">{% endif %}
       <input type="hidden" name="confirm" value="yes">
       <input type="hidden" name="expected_category" value="{{ result[2] }}">
       <input type="hidden" name="category" value="{{ transaction.budget_name }}">
@@ -63,10 +64,11 @@
       <button>Update category in Sheets</button>
     </form>
     <p><a href="{{ url_for('funding.payment_sheet', payment_id=entry.payment.id) }}">Review again</a></p>
-  {% else %}
+  {% elif destination %}
     <form method="post">
       <input type="hidden" name="token" value="{{ token }}">
       <input type="hidden" name="clearance" value="{{ entry.clearance }}">
+      {% if destination.workbook_id %}<input type="hidden" name="workbook_id" value="{{ destination.workbook_id }}">{% endif %}
       <label>Budget category as written in the workbook
         <input name="category" list="categories" value="{{ transaction.budget_name }}" maxlength="200" required>
       </label>
