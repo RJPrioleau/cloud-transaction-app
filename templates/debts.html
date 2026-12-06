@@ -11,6 +11,13 @@
 {% if debt %}
 {% set current=balances.get(debt.id) %}
 <p><strong>Latest recorded outstanding balance: {% if current %}${{ money(current.amount_cents) }} as of {{ current.balance_date }}{% else %}Unknown{% endif %}</strong></p>
+<section aria-labelledby="latest-payment">
+<h2 id="latest-payment">Most recent cleared payment</h2>
+{% if payments %}
+{% set payment, posted = payments[0] %}
+<p>Posted {{ posted }} · ${{ money(payment.payment_cents) }} toward debt · ${{ money(payment.fee_cents) }} fee · <strong>${{ money(payment.amount_cents) }} withdrawn</strong></p>
+{% else %}<p>No cleared payments for this debt yet.</p>{% endif %}
+</section>
 <dl><dt>Debt type / status</dt><dd>{{ kinds[debt.debt_type] }} / {{ debt.status.replace('_',' ') | capitalize }}</dd>
 <dt>APR</dt><dd>{{ apr_text(debt.apr_units) }}</dd>
 <dt>Minimum monthly payment</dt><dd>{{ '$'+money(debt.minimum_payment_cents) if debt.minimum_payment_cents is not none else 'Unknown' }}</dd>
@@ -47,5 +54,17 @@
 {% endif %}
 <label><input type="checkbox" name="confirm" value="yes" required> Confirm saving these facts and preserving balance history. This does not record a payment.</label>
 <button type="submit">{{ 'Save balance entry' if debt else 'Create debt account' }}</button></form>
-{% if debt %}<h2>Balance history</h2><div class="table-wrap"><table><thead><tr><th>Entry</th><th>As of</th><th>Outstanding</th><th>Source / reason</th><th>Audit</th></tr></thead><tbody>{% for row in history %}<tr><td>#{{ row.id }}</td><td>{{ row.balance_date }}</td><td>${{ money(row.amount_cents) }}</td><td>{{ row.note }}</td><td>Recorded {{ row.created_at }} UTC{% if row.supersedes_id %}; corrects entry #{{ row.supersedes_id }}{% endif %}</td></tr>{% else %}<tr><td colspan="5">No balance recorded. Outstanding balance is unknown.</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if debt %}
+{% if payments %}
+<h2>Cleared payment history</h2>
+<div class="table-wrap"><table>
+<thead><tr><th scope="col">Posted date</th><th scope="col">Bill</th><th scope="col">Toward debt</th><th scope="col">Fee</th><th scope="col">Total withdrawn</th></tr></thead>
+<tbody>
+{% for payment, posted in payments %}
+<tr><td>{{ posted }}</td><td>{{ payment.bill_name }}</td><td>${{ money(payment.payment_cents) }}</td>
+<td>${{ money(payment.fee_cents) }}</td><td>${{ money(payment.amount_cents) }}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% endif %}
+<h2>Balance history</h2><div class="table-wrap"><table><thead><tr><th>Entry</th><th>As of</th><th>Outstanding</th><th>Source / reason</th><th>Audit</th></tr></thead><tbody>{% for row in history %}<tr><td>#{{ row.id }}</td><td>{{ row.balance_date }}</td><td>${{ money(row.amount_cents) }}</td><td>{{ row.note }}</td><td>Recorded {{ row.created_at }} UTC{% if row.supersedes_id %}; corrects entry #{{ row.supersedes_id }}{% endif %}</td></tr>{% else %}<tr><td colspan="5">No balance recorded. Outstanding balance is unknown.</td></tr>{% endfor %}</tbody></table></div>{% endif %}
 </body></html>

@@ -4,9 +4,12 @@ from decimal import Decimal
 import re
 from uuid import uuid4
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 
+from bill_funding_models import SentBillPayment
+from bill_models import BillOccurrence
 from debt_models import DebtAccount, DebtBalance, DebtBillLink
+from import_models import ImportMovement
 from income_repository import parse_net_cents
 
 DEBT_TYPES = {
@@ -86,6 +89,21 @@ def create_debt(db, values, request_key=None):
 def debt_history(db, debt_id):
     return list(db.scalars(select(DebtBalance).where(DebtBalance.debt_id == debt_id)
         .order_by(DebtBalance.balance_date.desc(), DebtBalance.id.desc())))
+
+
+def cleared_debt_payments(db, debt_id):
+    schedule_id = db.scalar(select(DebtBillLink.bill_schedule_id).where(DebtBillLink.debt_id == debt_id))
+    if schedule_id is None:
+        return []
+    occurrence_ids = select(BillOccurrence.id).where(BillOccurrence.bill_schedule_id == schedule_id)
+    return db.execute(
+        select(SentBillPayment, ImportMovement.movement_date)
+        .join(ImportMovement, ImportMovement.id == SentBillPayment.cleared_movement_id)
+        .where(SentBillPayment.cleared_at.is_not(None), SentBillPayment.voided_at.is_(None),
+               or_(SentBillPayment.bill_key.startswith(f'monthly:{schedule_id}:', autoescape=True),
+                   SentBillPayment.occurrence_id.in_(occurrence_ids)))
+        .order_by(ImportMovement.movement_date.desc(), SentBillPayment.cleared_at.desc(), SentBillPayment.id.desc())
+    ).all()
 
 
 def latest_debt_balances(db):

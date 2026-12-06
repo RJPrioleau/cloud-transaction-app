@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 import tempfile
 import unittest
@@ -23,6 +23,7 @@ from bill_models import BillOccurrence
 from bill_repository import create_bill
 from debt_bill_repository import save_debt_bill_link
 from funding_checklist import checklist
+from import_models import ImportMovement
 from income_repository import create_income_source, create_official_pay_date
 from monthly_bill_repository import enable_monthly_bill
 from paycheck_preview import paycheck_preview
@@ -102,6 +103,41 @@ class DebtTests(unittest.TestCase):
             self.assertEqual(db.get(DebtAccount, other.id).status, 'active')
             self.assertEqual(latest_debt_balances(db)[debt.id].amount_cents, 0)
         self.assertIn(b'$0.00', self.client.get('/debts/' + debt.id).data)
+
+    def test_debt_details_show_cleared_payment_history_with_fees_and_lender_balance(self):
+        debt = self.create()
+        self.balance(debt, 123456)
+        older, newer = date(2026, 10, 7), date(2026, 11, 14)
+        with session_scope(self.engine) as db:
+            account = create_account(db, "Example payment account")
+            bill = create_bill(db, "Earlier loan bill", 20000, older, 3, payment_account_id=account.id)
+            schedule = enable_monthly_bill(db, bill, 20000, confirmed=True)
+            save_debt_bill_link(db, debt.id, schedule.id, 20000, expected_revision=0,
+                                request_key="history-link", note="Loan payment", confirmed=True)
+            scheduled_key = f"monthly:{schedule.id}:{newer.replace(day=1)}"
+            for name, key, posted, amount, fee, occurrence_id in (
+                ("Earlier loan payment", f"bill:{bill.id}", older, 20000, 0, bill.id),
+                ("Later loan payment", scheduled_key, newer, 22500, 500, None),
+                ("Unrelated cleared payment", "bill:unrelated", newer, 10500, 0, None),
+            ):
+                movement = ImportMovement(kind="transaction", movement_date=posted, amount_cents=-amount,
+                                          account_id=account.id)
+                db.add(movement)
+                db.flush()
+                db.add(SentBillPayment(bill_key=key, active_key=key, occurrence_id=occurrence_id, bill_name=name,
+                                       account_id=account.id, amount_cents=amount, fee_cents=fee, sent_date=posted,
+                                       cleared_at=datetime.combine(posted, datetime.min.time()),
+                                       cleared_movement_id=movement.id))
+            pending_key = f"monthly:{schedule.id}:2026-12-01"
+            db.add(SentBillPayment(bill_key=pending_key, active_key=pending_key, bill_name="Pending loan payment",
+                                   account_id=account.id, amount_cents=20000, sent_date=newer))
+        page = self.client.get("/debts/" + debt.id)
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Latest recorded outstanding balance: $1234.56", page.data)
+        self.assertIn("Posted 2026-11-14 · $220.00 toward debt · $5.00 fee".encode(), page.data)
+        self.assertLess(page.data.index(b"Later loan payment"), page.data.index(b"Earlier loan payment"))
+        self.assertNotIn(b"Unrelated cleared payment", page.data)
+        self.assertNotIn(b"Pending loan payment", page.data)
 
     def test_confirmed_payoff_stops_linked_planning_and_preserves_existing_records(self):
         today = date.today()

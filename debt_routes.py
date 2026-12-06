@@ -15,7 +15,7 @@ from database import create_database_engine, session_scope
 from debt_models import DebtAccount, DebtBillLink, DebtBillChange
 from bill_models import BillSchedule
 from debt_bill_repository import save_debt_bill_link
-from debt_repository import (DEBT_TYPES, apr_text, create_debt, debt_history,
+from debt_repository import (DEBT_TYPES, apr_text, cleared_debt_payments, create_debt, debt_history,
     latest_debt_balances, optional_date, record_debt_balance, parse_apr)
 from debt_calculations import fixed_payment_projection
 from debt_strategy import compare_strategies
@@ -278,7 +278,8 @@ def inventory(debt_id=None):
             records = list(db.scalars(select(DebtAccount).order_by(DebtAccount.name, DebtAccount.id)))
             balances = latest_debt_balances(db)
             history = debt_history(db, debt_id) if debt_id else []
-        return render_template('debts.html', debt=debt, debts=records, balances=balances, history=history,
+            payments = cleared_debt_payments(db, debt_id) if debt_id else []
+        return render_template('debts.html', debt=debt, debts=records, balances=balances, history=history, payments=payments,
             kinds=DEBT_TYPES, token=token, error=error, values=request.form,
             today=date.today().isoformat(), money=net_amount_text, apr_text=apr_text), status
     except SQLAlchemyError as unavailable:
