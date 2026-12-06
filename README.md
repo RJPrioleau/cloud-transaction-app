@@ -18,6 +18,12 @@ After saving the targets, preview and confirm the Sheets update for the selected
 
 Set `BUDGET_SPREADSHEET_ID_2026` and `BUDGET_SPREADSHEET_ID_2027` to the spreadsheet IDs for the corresponding annual workbooks before starting the app. The ID is the part between `/d/` and `/edit` in a Google Sheets URL. Grant the service account access to both workbooks. If 2026 has no ID setting, its existing `BUDGET_SPREADSHEET_NAME` setting is used. Other years need their own ID setting. Restart the app after changing settings.
 
+From **Bills**, open **Prefill monthly summaries in Google Sheets**. Choose the month and confirm the preview. It adds descriptions, due dates where applicable, and planned amounts to open rows in Bills, Subscriptions, Debt, and the 52-week Plan row in Savings. Existing rows and Actual formulas are preserved. Debt Planned uses the lender's required amount recorded for the cycle, or the recorded regular amount or minimum when that is the only requirement on file. Extra payments and fees are excluded. The 52-week Plan has blank Planned.
+
+The monthly preview links to **Debt Snowball** in the same configured workbook. Link each app debt to its Debt Snowball slot, then preview and confirm updates to lender balances, minimum payments, and APRs. The monthly Debt Summary's Actual column continues to use the Transactions tracker.
+
+Set `BUDGET_DEC_2026_CUTOVER` to the first December 2026 posting date that belongs in the new workbook's **DEC 26** tab. The monthly summaries preview uses that same cutover.
+
 The default upload splits mixed files by posted year and month and checks all required worksheets before it starts writing. If the export includes a status column, the budget upload uses only Posted rows. When a new transaction has no matching description rule, the whole upload pauses for category review. Choose a Budget Name once or save a reusable rule from the start of the bank description. Existing rules are checked first. For newly learned rules the longest matching prefix wins, ignoring case and repeated spaces. The review is held in the running app for up to 30 minutes. After an app restart, upload the file again.
 
 To create a missing category while reviewing an upload, enter the Budget Name and select **Add this Budget Name to Expenses if it’s new**. It starts at $0 and appears in Expenses after posting. Apply the monthly expense plan to add its row to the sheet's Expenses Summary.

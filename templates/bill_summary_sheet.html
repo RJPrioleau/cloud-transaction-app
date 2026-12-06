@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Monthly summaries Sheets preview</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; margin: 2rem auto; max-width: 62rem; padding: 0 1rem; }
+    table { width: 100%; border-collapse: collapse; margin: 1rem 0; }
+    td, th { padding: .5rem; text-align: left; border-bottom: 1px solid #cbdad6; }
+    [role="alert"] { color: #a00; }
+  </style>
+</head>
+<body>
+  {% include 'workspace_nav.html' %}
+  <p><a href="{{ url_for('bills.index') }}">Back to Bills</a></p>
+  <h1>Prefill monthly summaries</h1>
+  <p>Bills, Subscriptions, Debt, and Savings</p>
+  <form method="get">
+    <label>Budget month <input type="month" name="month" value="{{ month_text }}" required></label>
+    <button>Preview month</button>
+  </form>
+  {% if destination %}<p>{{ destination.label }}</p>{% endif %}
+  {% if payoff_year and destination.workbook_id %}<p><a href="{{ url_for('debts.snowball_sheet', year=payoff_year) }}">Preview Debt Snowball in the {{ payoff_year }} workbook</a></p>{% endif %}
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if message %}<p role="status">{{ message }}</p>{% endif %}
+  {% if not has_debt_rows and not error %}
+  <p>No debt payments are scheduled for this month. <a href="/debts">Review Debt inventory</a> to add a debt and its due date or link its recurring bill.</p>
+  {% endif %}
+  {% if entries %}
+  <table>
+    <thead><tr><th>Section</th><th>Row</th><th>Description</th><th>Due</th><th>Planned</th></tr></thead>
+    <tbody>{% for section, row, name, due, amount in entries %}
+    <tr><td>{{ section }}</td><td>{{ row }}</td><td>{{ name }}</td><td>{{ due or '—' }}</td><td>{{ '$' ~ money(amount) if amount is not none else 'Blank' }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  <form method="post">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="version" value="{{ version }}">
+    <label><input type="checkbox" name="confirm" value="yes" required> Fill these rows in {{ destination.label }}.</label>
+    <button>Fill monthly summaries</button>
+  </form>
+  {% elif not error %}<p>No new summary rows for this month.</p>{% endif %}
+</body>
+</html>

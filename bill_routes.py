@@ -1,13 +1,18 @@
 """Manual entry of individual bill obligations; no payments or reservations."""
-from datetime import date
+from calendar import monthrange
+from datetime import date, timedelta
 import secrets
 
 from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from bill_summary_sheet import bill_summary_preview, planned_bill_rows, planned_debt_rows, tracked_savings_rows
+from budget_sheet import open_budget_worksheet, worksheet_write_lock
 
 from bill_repository import create_bill, update_bill, list_bills, set_subscription_state, recurring_payment_history
 from bill_models import BillOccurrence, BillSchedule, SubscriptionSchedule
-from subscription_repository import configure_schedule
+from subscription_repository import configure_schedule, outgoing_forecast
 from monthly_bill_repository import enable_monthly_bill, confirm_month_amount, amount_basis_text, stop_bill_schedule
 from sqlalchemy import select, update
 from account_repository import list_accounts
@@ -15,7 +20,71 @@ from account_models import PaymentAccount
 from database import create_database_engine, session_scope
 from income_repository import parse_net_cents, net_amount_text
 
+from transaction_processor import MONTH_CHOICES
+from workbook_routing import WorkbookDestination, annual_destination, december_cutover
+
 bills = Blueprint("bills", __name__)
+
+
+@bills.route("/bills/sheets", methods=["GET", "POST"])
+def summary_sheets():
+    month_text = request.args.get("month", date.today().strftime("%Y-%m"))
+    try:
+        month = date.fromisoformat(month_text + "-01")
+        if not 1900 <= month.year < 9999:
+            raise ValueError
+    except ValueError:
+        abort(400)
+    token = session.setdefault("bill_summary_token", secrets.token_urlsafe(32))
+    config = current_app.config
+    if request.method == "POST" and (
+        not secrets.compare_digest(token, request.form.get("token", "")) or request.form.get("confirm") != "yes"
+    ):
+        abort(400)
+    engine = create_database_engine(config.get("DATABASE_URL"))
+    entries, version, destination, error, status = [], "", None, None, 200
+    has_debt_rows = False
+    payoff_year = None
+    try:
+        if config.get("SANDBOX_WORKSPACE") and not config.get("SHEETS_TEST_WORKBOOK"):
+            raise ValueError("Use the Sheets test workspace to verify a demo workbook.")
+        cutoff = december_cutover(config)
+        start = cutoff if cutoff and cutoff.replace(day=1) == month else month
+        days = monthrange(month.year, month.month)[1] - start.day + 1
+        test_workbook = config.get("SHEETS_TEST_WORKBOOK")
+        if test_workbook:
+            destination = WorkbookDestination(test_workbook.name, MONTH_CHOICES[month.month - 1],
+                                              test_workbook.spreadsheet_id)
+        else:
+            destination = annual_destination(config, start)
+            payoff_year = 2027 if destination.month == "DEC 26" else month.year
+        # Forecast may materialize estimates. Close without committing the preview transaction.
+        with Session(engine) as db:
+            obligations = outgoing_forecast(db, start, days)["rows"]
+            forecast = (planned_bill_rows(db, obligations) + planned_debt_rows(db, obligations, start, start + timedelta(days=days))
+                        + tracked_savings_rows(db))
+            has_debt_rows = any(row["kind"] == "debt" for row in forecast)
+        with worksheet_write_lock:
+            sheet = (test_workbook.worksheet(destination.month) if test_workbook else
+                     destination.open(open_budget_worksheet, config.get("BUDGET_CREDENTIALS_FILE")))
+            entries, changes, version = bill_summary_preview(sheet, forecast, destination.label)
+            if request.method == "POST":
+                if version != request.form.get("version") or not changes:
+                    raise ValueError("The preview changed. Review the latest rows before filling the summaries.")
+                sheet.batch_update(changes, raw=True)
+                session["bill_summary_message"] = f"Filled {len(entries)} rows in {destination.label}."
+                return redirect(url_for("bills.summary_sheets", month=month_text), code=303)
+    except ValueError as invalid:
+        error, status = str(invalid), 400
+    except Exception as unavailable:
+        current_app.logger.warning("Monthly summaries unavailable (%s)", type(unavailable).__name__)
+        error, status = "Could not confirm the Sheets operation. Check access and reload the preview.", 503
+    finally:
+        engine.dispose()
+    return render_template("bill_summary_sheet.html", month_text=month_text, destination=destination,
+                           entries=entries, token=token, version=version, error=error,
+                           has_debt_rows=has_debt_rows, payoff_year=payoff_year,
+                           message=session.pop("bill_summary_message", None), money=net_amount_text), status
 
 
 @bills.route("/bills/<bill_id>/payment-fee", methods=["GET", "POST"])

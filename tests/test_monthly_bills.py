@@ -1,7 +1,9 @@
 from datetime import date
 from pathlib import Path
+import re
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 from alembic import command
 from alembic.config import Config
@@ -17,6 +19,10 @@ from bill_models import BillOccurrence, BillSchedule
 from bill_repository import create_bill, update_bill
 from bill_routes import bills
 from database import PROJECT_ROOT, backup_sqlite_database, create_database_engine, session_scope
+from debt_bill_repository import save_debt_bill_link
+from debt_models import DebtCyclePlan
+from debt_repository import create_debt
+from debt_routes import debts
 from income_routes import income
 from income_repository import create_income_source, create_official_pay_date
 from monthly_bill_repository import (enable_monthly_bill, confirm_month_amount,
@@ -38,7 +44,7 @@ class MonthlyBillTests(unittest.TestCase):
         app = Flask(__name__, template_folder=str(PROJECT_ROOT / 'templates'))
         app.config.update(TESTING=True, SECRET_KEY='synthetic', DATABASE_URL=self.url)
         app.add_url_rule('/', endpoint='home', view_func=lambda: 'Upload')
-        for blueprint in (income, bills, accounts):
+        for blueprint in (income, bills, accounts, debts):
             app.register_blueprint(blueprint)
         self.client = app.test_client()
         with session_scope(self.engine) as db:
@@ -49,6 +55,47 @@ class MonthlyBillTests(unittest.TestCase):
         with session_scope(self.engine) as db:
             self.schedule = enable_monthly_bill(db, db.get(BillOccurrence, self.seed.id),
                                                 5000, confirmed=True, today=date(2027, 1, 1))
+
+    def test_sheets_preview_fills_bill_and_subscription_inputs_only(self):
+        with session_scope(self.engine) as db:
+            create_bill(db, "Example subscription", 1500, date(2027, 4, 20), kind="subscription")
+            payment = create_bill(db, "Example card", 20000, date(2027, 4, 12))
+            schedule = enable_monthly_bill(db, payment, 20000, confirmed=True)
+            debt = create_debt(db, dict(name="Example card", debt_type="credit_card"))
+            link = save_debt_bill_link(db, debt.id, schedule.id, 20000, expected_revision=0,
+                                       request_key="summary-debt", note="Statement", confirmed=True)
+            db.add(DebtCyclePlan(link_id=link.id, bill_month=date(2027, 4, 1), remaining_cents=11200,
+                                 extra_cents=9400))
+            create_account(db, "52-Week Plan", purpose="Weekly savings")
+        self.client.application.config["BUDGET_WORKBOOK_IDS"] = {"2027": "april-test-workbook-id"}
+        sheet = Mock()
+        def read_cells(cells, **kwargs):
+            if cells in ("H18:N18", "H51:N51"):
+                return [["DESCRIPTION", "DUE", "PLANNED", "ACTUAL", "DIFF.", "TYPE"]]
+            if cells in ("U18:Y18", "U42:Y42"):
+                return [["DESCRIPTION", "PLANNED", "ACTUAL", "DIFF.", "TYPE"]]
+            return []
+        sheet.get.side_effect = read_cells
+        url = "/bills/sheets?month=2027-04"
+        with patch("bill_routes.open_budget_worksheet", return_value=sheet):
+            preview = self.client.get(url)
+            self.assertEqual(preview.status_code, 200)
+            self.assertIn(b"Synthetic utility", preview.data)
+            self.assertIn(b"Example subscription", preview.data)
+            self.assertIn(b"<td>Debt</td><td>19</td><td>Example card</td><td>2027-04-12</td><td>$112.00</td>", preview.data)
+            self.assertIn(b"<td>Savings</td><td>43</td><td>52-week Plan</td>", preview.data)
+            sheet.batch_update.assert_not_called()
+            fields = dict(re.findall(r'name="(token|version)" value="([^"]+)"', preview.get_data(as_text=True)))
+            self.assertEqual(self.client.post(url, data=fields).status_code, 400)
+            self.assertEqual(self.client.post(url, data={**fields, "confirm": "yes"}).status_code, 303)
+            bill_date = (date(2027, 4, 30) - date(1899, 12, 30)).days
+            subscription_date = (date(2027, 4, 20) - date(1899, 12, 30)).days
+            sheet.batch_update.assert_called_once_with([
+                {"range": "H19:J19", "values": [["Synthetic utility", bill_date, 50.0]]},
+                {"range": "H52:J52", "values": [["Example subscription", subscription_date, 15.0]]},
+                {"range": "U19:V19", "values": [["Example card", 112.0]]},
+                {"range": "U43:V43", "values": [["52-week Plan", ""]]},
+            ], raw=True)
 
     def confirm(self, year, month, amount, today=date(2027, 3, 31), **kwargs):
         with session_scope(self.engine) as db:

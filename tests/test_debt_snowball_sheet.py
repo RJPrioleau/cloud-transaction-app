@@ -96,3 +96,17 @@ class DebtSnowballSheetTests(unittest.TestCase):
         self.client.application.config["SANDBOX_WORKSPACE"] = object()
         self.assertEqual(self.client.get(self.path).status_code, 404)
         self.open_sheet.assert_not_called()
+
+    def test_annual_preview_keeps_workbook_selected_after_confirmation(self):
+        self.client.application.config["BUDGET_WORKBOOK_IDS"] = {"2027": "test-book"}
+        path = self.path + "?year=2027"
+        page = self.client.get(path)
+        self.assertEqual(page.status_code, 200)
+        self.open_sheet.assert_called_once_with("synthetic.json", "test-book", None, write=False)
+        with self.client.session_transaction() as cookie:
+            token = cookie["snowball_sheet_token"]
+        version = re.search(rb'name="version" value="([a-f0-9]+)"', page.data)[1].decode()
+        result = self.client.post(path, data=dict(token=token, version=version, action="link",
+                                                  slot=1, debt_id=self.debt.id))
+        self.assertEqual(result.status_code, 303)
+        self.assertEqual(result.location, path)

@@ -37,6 +37,12 @@ def snowball_sheet():
     credentials = current_app.config.get('BUDGET_CREDENTIALS_FILE')
     workbook_id = current_app.config.get('DEBT_SNOWBALL_SPREADSHEET_ID')
     workbook_name = current_app.config.get('BUDGET_SPREADSHEET_NAME')
+    year = request.args.get('year')
+    if year is not None:
+        workbook_id = current_app.config.get('BUDGET_WORKBOOK_IDS', {}).get(year)
+        workbook_name = None
+        if not workbook_id:
+            return "That year's budget workbook is not configured for Debt Snowball.", 400
     preview, error, status = None, None, 200
     engine = create_database_engine(current_app.config.get('DATABASE_URL'))
     try:
@@ -65,7 +71,7 @@ def snowball_sheet():
                 message = 'Link saved.' if action == 'link' else 'Link removed. Worksheet cells were left in place.'
         if action:
             session['snowball_sheet_message'] = message
-            return redirect(url_for('debts.snowball_sheet'), code=303)
+            return redirect(url_for('debts.snowball_sheet', year=year), code=303)
     except ValueError as invalid:
         error, status = str(invalid), 400
     except (SpreadsheetNotFound, WorksheetNotFound):

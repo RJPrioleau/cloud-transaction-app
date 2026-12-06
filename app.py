@@ -25,7 +25,7 @@ from transaction_processor import CATEGORY_RULES, MONTH_CHOICES
 from category_rules import category_choices, load_rules, normalized_description, save_review_choices
 from upload_category_review import (PendingUpload, ReviewRequired, apply_review, finish_review,
                                     get_review, queue_review, require_categories)
-from workbook_routing import WorkbookDestination, annual_destination
+from workbook_routing import WorkbookDestination, annual_destination, destination_workbook_year
 
 
 SPREADSHEET_NAME = os.environ.get(
@@ -42,6 +42,7 @@ def open_browser():
 app = Flask(__name__)
 app.secret_key = secrets.token_hex(32)
 app.config.update(BUDGET_SPREADSHEET_NAME=SPREADSHEET_NAME, BUDGET_CREDENTIALS_FILE=CREDENTIALS_FILE,
+                  BUDGET_DEC_2026_CUTOVER=os.environ.get("BUDGET_DEC_2026_CUTOVER"),
                   BUDGET_WORKBOOK_IDS={key.removeprefix("BUDGET_SPREADSHEET_ID_"): value
                                        for key, value in os.environ.items()
                                        if key.startswith("BUDGET_SPREADSHEET_ID_")},
@@ -159,7 +160,7 @@ def post_upload(all_transactions, mode, file_count, *, approved=(), rules=None, 
             raise ValueError(f"Could not open {destination.label}. No worksheet writes were attempted.") from unavailable
         resolved_id = getattr(worksheet, "spreadsheet_id", None)
         if isinstance(resolved_id, str) and mode != "TEST":
-            year = transactions[0]["date"].year
+            year = destination_workbook_year(destination, transactions[0]["date"])
             if resolved_years.setdefault(resolved_id, year) != year:
                 raise ValueError("Two years resolve to the same workbook. No worksheet writes were attempted.")
         sheets.append((destination.label, worksheet, transactions))

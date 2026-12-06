@@ -1,0 +1,104 @@
+"""Preview planned bills and subscriptions in the corresponding monthly sections."""
+import hashlib
+import json
+from datetime import date
+
+from sqlalchemy import select
+
+from account_models import PaymentAccount
+from bill_models import SubscriptionSchedule
+from debt_models import DebtAccount, DebtBillLink, DebtCyclePlan
+
+DATE_EPOCH = date(1899, 12, 30)
+
+
+SECTIONS = {
+    "bill": ("Bills", 18, 19, 46, "H", "J", "N", True),
+    "subscription": ("Subscriptions", 51, 52, 64, "H", "J", "N", True),
+    "debt": ("Debt", 18, 19, 37, "U", "V", "Y", False),
+    "savings": ("Savings", 42, 43, 64, "U", "V", "Y", False),
+}
+
+
+def bill_summary_preview(sheet, forecast, destination):
+    changes, entries, snapshots = [], [], []
+    debts = {row["name"].casefold() for row in forecast if row["kind"] == "debt"}
+    if debts:
+        bill_names = {row["name"].casefold() for row in forecast if row["kind"] == "bill"}
+        bill_names.update(row[0].strip().casefold() for row in sheet.get("H19:H46")
+                          if row and isinstance(row[0], str))
+        if debts & bill_names:
+            raise ValueError("A debt category already appears in Bills. Review that category in Sheets before filling Debt Summary.")
+    for kind, (section, header, first, last, left, planned, right, dated) in SECTIONS.items():
+        candidates = [row for row in forecast if row["kind"] == kind]
+        if not candidates:
+            continue
+        headers = sheet.get(f"{left}{header}:{right}{header}")
+        expected = ["DESCRIPTION", "DUE", "PLANNED", "ACTUAL", "DIFF."] if dated else [
+            "DESCRIPTION", "PLANNED", "ACTUAL", "DIFF."]
+        if not headers or list(headers[0][:len(expected)]) != expected:
+            raise ValueError(f"The {section} Summary headers do not match the budget template.")
+        stored = sheet.get(f"{left}{first}:{planned}{last}", value_render_option="FORMULA")
+        width = 3 if dated else 2
+        rows = [(list(stored[i] if i < len(stored) else []) + [""] * width)[:width]
+                for i in range(last - first + 1)]
+        snapshots.append(rows)
+        available = iter(i for i, row in enumerate(rows, first) if all(value in ("", None) for value in row))
+        for bill in candidates:
+            name, due, cents = bill["name"], bill["date"], bill["amount"]
+            exists = any(isinstance(label, str) and label.strip().casefold() == name.casefold()
+                         for label, *_ in rows)
+            if exists:
+                continue
+            number = next(available, None)
+            if number is None:
+                raise ValueError(f"The {section} Summary has no room for all planned rows.")
+            values = [name, (due - DATE_EPOCH).days] if dated else [name]
+            values.append("" if cents is None else cents / 100)
+            changes.append({"range": f"{left}{number}:{planned}{number}", "values": [values]})
+            entries.append((section, number, name, due, cents))
+            rows[number - first] = values
+    version = hashlib.sha256(json.dumps([destination, snapshots, changes]).encode()).hexdigest()
+    return entries, changes, version
+
+
+def planned_bill_rows(db, obligations):
+    """Group same-category monthly charges so each Sheets Actual is counted once."""
+    rows = {}
+    for bill in obligations:
+        if not bill.charge_is_owed or bill.debt_plan or bill.after_last_owed_month:
+            continue
+        schedule = bill.bill_schedule or (db.get(SubscriptionSchedule, bill.subscription_schedule_id)
+                                          if bill.subscription_schedule_id else None)
+        name = (schedule.sheets_category if schedule else None) or bill.name
+        key = (bill.kind, name.casefold())
+        row = rows.setdefault(key, dict(kind=bill.kind, name=name, date=bill.due_date, amount=0))
+        row["date"] = min(row["date"], bill.due_date)
+        row["amount"] += bill.funding_needed_cents
+    return list(rows.values())
+
+
+def planned_debt_rows(db, obligations, start, end):
+    linked_ids = set(db.scalars(select(DebtBillLink.debt_id)))
+    rows = []
+    for bill in obligations:
+        link = bill.debt_plan
+        if not link or not bill.charge_is_owed or bill.after_last_owed_month:
+            continue
+        cycle = db.get(DebtCyclePlan, (link.id, bill.bill_month))
+        required = (cycle.remaining_cents if cycle else
+                    bill.amount_cents if bill.amount_confirmed_at else link.baseline_cents)
+        rows.append(dict(kind="debt", name=bill.bill_schedule.sheets_category or bill.name,
+                         date=bill.due_date, amount=required))
+    for debt in db.scalars(select(DebtAccount).where(
+            DebtAccount.status == "active", DebtAccount.id.not_in(linked_ids),
+            DebtAccount.next_due_date >= start, DebtAccount.next_due_date < end
+    ).order_by(DebtAccount.name)):
+        rows.append(dict(kind="debt", name=debt.name, date=debt.next_due_date, amount=debt.minimum_payment_cents))
+    return rows
+
+
+def tracked_savings_rows(db):
+    if db.scalar(select(PaymentAccount.id).where(PaymentAccount.name.ilike("52-week plan")).limit(1)):
+        return [dict(kind="savings", name="52-week Plan", date=None, amount=None)]
+    return []

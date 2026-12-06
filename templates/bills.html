@@ -18,6 +18,7 @@
 <p><a href="/bills/funding">Bill transfer checklist through next payday</a></p>
 {% include 'workspace_nav.html' %}
 <h1>Bills and Subscriptions</h1>
+<p><a href="{{ url_for('bills.summary_sheets') }}">Prefill monthly summaries in Google Sheets</a></p>
 <p><a href="{{ url_for('accounts.index') }}">Manage payment accounts</a></p>
 <p>Individual obligations for planning only. No money is reserved and no payment is scheduled or initiated. Records stay on this computer.</p>
 {% if unavailable %}

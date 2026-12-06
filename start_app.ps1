@@ -73,6 +73,11 @@ if ($running) {
     exit 0
 }
 if ($Status) { throw "No managed app is responding on port $taskPort." }
+foreach ($setting in @('BUDGET_SPREADSHEET_ID_2027', 'BUDGET_DEC_2026_CUTOVER')) {
+    if (-not [Environment]::GetEnvironmentVariable($setting, 'Process')) {
+        [Environment]::SetEnvironmentVariable($setting, [Environment]::GetEnvironmentVariable($setting, 'User'), 'Process')
+    }
+}
 if (Get-NetTCPConnection -LocalPort $taskPort -State Listen -ErrorAction SilentlyContinue) {
     throw "Port $taskPort already has a listener, but the app did not answer its status check. If this is the managed app, use .\start_app.ps1 -Restart."
 }

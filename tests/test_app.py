@@ -1,4 +1,5 @@
 import csv
+from datetime import date
 import io
 import os
 import re
@@ -12,6 +13,7 @@ from alembic import command
 from alembic.config import Config
 from category_rules import category_choices, load_rules
 from database import PROJECT_ROOT
+from workbook_routing import annual_destination, destination_workbook_year
 
 
 class UploadRouteTests(unittest.TestCase):
@@ -24,6 +26,16 @@ class UploadRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'action="/upload"', response.data)
         self.assertIn(b'multipart/form-data', response.data)
+
+    def test_december_cutover_routes_to_the_next_workbook_and_keeps_earlier_dates(self):
+        config = dict(BUDGET_WORKBOOK_IDS={"2026": "december-test-workbook-id", "2027": "january-test-workbook-id"},
+                      BUDGET_DEC_2026_CUTOVER="2026-12-05")
+        earlier = annual_destination(config, date(2026, 12, 4))
+        cutover = annual_destination(config, date(2026, 12, 5))
+        january = annual_destination(config, date(2027, 1, 1))
+        self.assertEqual((earlier.workbook_id, earlier.month), ("december-test-workbook-id", "DEC"))
+        self.assertEqual((cutover.workbook_id, cutover.month), (january.workbook_id, "DEC 26"))
+        self.assertEqual(destination_workbook_year(cutover, date(2026, 12, 5)), 2027)
 
     def test_unmatched_upload_reviews_only_new_rows_and_can_remember_one_rule(self):
         sheet = Mock()
