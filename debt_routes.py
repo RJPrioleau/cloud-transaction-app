@@ -3,7 +3,7 @@ from contextlib import nullcontext
 from datetime import date
 import secrets
 
-from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, current_app, redirect, render_template, request, send_file, session, url_for
 from google.auth.exceptions import GoogleAuthError
 from gspread.exceptions import GSpreadException, SpreadsheetNotFound, WorksheetNotFound
 from requests.exceptions import RequestException
@@ -18,6 +18,7 @@ from debt_bill_repository import save_debt_bill_link
 from debt_repository import (DEBT_TYPES, apr_text, cleared_debt_payments, create_debt, debt_history,
     latest_debt_balances, optional_date, record_debt_balance, parse_apr)
 from debt_calculations import fixed_payment_projection
+from debt_comparison_export import comparison_workbook
 from debt_strategy import compare_strategies
 from debt_snowball_sheet import open_snowball_sheet, set_snowball_link, snowball_preview
 from paycheck_preview import debt_funding_window, forecast_extra_limit
@@ -142,6 +143,10 @@ def compare():
                 result = compare_strategies(scenarios, first_month_extra_cents=extra)
             else:
                 result = compare_strategies(scenarios, parse_net_cents(values.get('extra', '')))
+            if request.form.get('format') == 'xlsx':
+                return send_file(comparison_workbook(result, scenarios, selected_month), as_attachment=True,
+                                 download_name='debt-strategy-comparison.xlsx',
+                                 mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         except ValueError as invalid:
             error, status = str(invalid), 400
     if funding_window and request.method == 'GET':

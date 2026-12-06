@@ -1,14 +1,17 @@
 from copy import deepcopy
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
+from io import BytesIO
 import unittest
 
+from openpyxl import load_workbook
 from sqlalchemy import inspect, text
 
 from database import session_scope
 from debt_strategy import compare_strategies
 from debt_calculations import MAX_CENTS, MAX_MONTHS
 from debt_models import DebtBillLink
+from debt_repository import create_debt
 from bill_repository import create_bill
 from monthly_bill_repository import enable_monthly_bill
 from debt_bill_repository import save_debt_bill_link
@@ -149,6 +152,26 @@ class StrategyRouteTests(unittest.TestCase):
         fields={'balance_'+debt.id:'100', 'apr_'+debt.id:'12', 'payment_'+debt.id:'20', 'extra':'0', 'assumptions':'yes'}
         fields.update(changes)
         return fields
+
+    def test_excel_export_includes_reviewed_inputs_allocations_and_rollovers(self):
+        with session_scope(self.engine) as db:
+            debt = create_debt(db, dict(name="=Example loan", debt_type="vehicle_loan"))
+        fields = self.fields(debt, extra="10")
+        comparison = self.client.post("/debts/compare", data=fields)
+        self.assertIn(b"Download comparison (.xlsx)", comparison.data)
+        self.assertIn(b"allocation-scroll", comparison.data)
+        response = self.client.post("/debts/compare", data={**fields, "format": "xlsx"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("debt-strategy-comparison.xlsx", response.headers["Content-Disposition"])
+        book = load_workbook(BytesIO(response.data))
+        self.addCleanup(book.close)
+        for strategy in ("Snowball", "Avalanche"):
+            allocations = book[f"{strategy} allocations"]
+            self.assertEqual(allocations.freeze_panes, "C2")
+            self.assertEqual((allocations["B2"].value, allocations["B2"].data_type), ("=Example loan", "s"))
+            self.assertEqual(allocations["G2"].value, 30)
+            self.assertEqual(book[f"{strategy} rollover"]["C2"].value, 30)
+        self.assertEqual(book["Starting debts"]["B2"].value, 100)
 
     def test_linked_baseline_prefill_and_unlinked_temporary_payment(self):
         linked=self.create(minimum_payment='10')

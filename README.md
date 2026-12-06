@@ -22,6 +22,8 @@ From **Bills**, open **Prefill monthly summaries in Google Sheets**. Choose the 
 
 The monthly preview links to **Debt Snowball** in the same configured workbook. Link each app debt to its Debt Snowball slot, then preview and confirm updates to lender balances, minimum payments, and APRs. The monthly Debt Summary's Actual column continues to use the Transactions tracker.
 
+On **Compare debt strategies**, run a comparison and choose **Download comparison (.xlsx)** to export the inputs, results, payoff order, monthly allocations, and rollover totals. The workbook freezes the allocation headers and the month and debt columns for scrolling.
+
 Set `BUDGET_DEC_2026_CUTOVER` to the first December 2026 posting date that belongs in the new workbook's **DEC 26** tab. The monthly summaries preview uses that same cutover.
 
 The default upload splits mixed files by posted year and month and checks all required worksheets before it starts writing. If the export includes a status column, the budget upload uses only Posted rows. When a new transaction has no matching description rule, the whole upload pauses for category review. Choose a Budget Name once or save a reusable rule from the start of the bank description. Existing rules are checked first. For newly learned rules the longest matching prefix wins, ignoring case and repeated spaces. The review is held in the running app for up to 30 minutes. After an app restart, upload the file again.
