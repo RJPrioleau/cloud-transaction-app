@@ -7,7 +7,7 @@ import socket
 import subprocess
 import sys
 
-from werkzeug.serving import BaseWSGIServer
+from werkzeug.serving import ThreadedWSGIServer
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -24,7 +24,7 @@ def source_fingerprint(root=PROJECT_ROOT):
     return digest.hexdigest()[:12]
 
 
-class ExclusiveLocalServer(BaseWSGIServer):
+class ExclusiveLocalServer(ThreadedWSGIServer):
     allow_reuse_address = False
 
     def server_bind(self):

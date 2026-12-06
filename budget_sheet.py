@@ -50,6 +50,7 @@ def open_budget_worksheet(credentials_path, spreadsheet_name, month, *, spreadsh
         scopes.append("https://www.googleapis.com/auth/drive")
     credentials = Credentials.from_service_account_file(credentials_path, scopes=scopes)
     client = gspread.authorize(credentials)
+    client.set_timeout((5, 20))
     spreadsheet = client.open_by_key(spreadsheet_id) if spreadsheet_id else client.open(spreadsheet_name)
     return spreadsheet.worksheet(month)
 

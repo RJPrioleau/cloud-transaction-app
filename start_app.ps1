@@ -74,7 +74,7 @@ if ($running) {
 }
 if ($Status) { throw "No managed app is responding on port $taskPort." }
 if (Get-NetTCPConnection -LocalPort $taskPort -State Listen -ErrorAction SilentlyContinue) {
-    throw "Port $taskPort is occupied by another server. Stop that server before starting this app."
+    throw "Port $taskPort already has a listener, but the app did not answer its status check. If this is the managed app, use .\start_app.ps1 -Restart."
 }
 
 $taskLogFolder = Join-Path $taskRoot 'logs'
