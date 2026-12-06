@@ -150,6 +150,10 @@ Approved future responsibilities to design before implementation:
 
 Do not implement these modules during the current characterization-test work. Use the requirements in `docs/PRODUCT.md` when architecture design resumes.
 
+## Maintenance Backlog
+
+- Revisit matching both sides of a transfer when they post on different dates if it becomes a recurring reconciliation issue. The current workflow prioritizes forecasting and setting aside bill money at least three days before it is due.
+
 ## Parking Lot
 
 These ideas are not approved requirements yet.
