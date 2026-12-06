@@ -2,10 +2,12 @@
 from datetime import date, datetime
 import json
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 from bill_models import BillOccurrence, SubscriptionChange, SubscriptionSchedule
+from bill_funding_models import SentBillPayment
 from account_models import PaymentAccount
+from import_models import ImportMovement
 
 
 def validate_bill(session, name, amount_cents, due_date, funding_buffer_days, kind, payment_account_id):
@@ -23,6 +25,19 @@ def validate_bill(session, name, amount_cents, due_date, funding_buffer_days, ki
         raise ValueError("Funding buffer places the deadline before the supported calendar.")
     if payment_account_id is not None and session.get(PaymentAccount, payment_account_id) is None:
         raise ValueError("Choose an existing payment account, or leave it unassigned.")
+
+
+def recurring_payment_history(session, schedule):
+    occurrences = select(BillOccurrence.id).where(BillOccurrence.bill_schedule_id == schedule.id)
+    return session.execute(
+        select(SentBillPayment, ImportMovement.movement_date)
+        .outerjoin(ImportMovement, ImportMovement.id == SentBillPayment.cleared_movement_id)
+        .where(SentBillPayment.voided_at.is_(None),
+               or_(SentBillPayment.bill_key.startswith(f"{schedule.frequency}:{schedule.id}:", autoescape=True),
+                   SentBillPayment.occurrence_id.in_(occurrences)))
+        .order_by(func.coalesce(ImportMovement.movement_date, SentBillPayment.sent_date).desc(),
+                  SentBillPayment.id.desc())
+    ).all()
 
 
 def create_bill(session, name, amount_cents, due_date, funding_buffer_days=3, kind="bill", payment_account_id=None):

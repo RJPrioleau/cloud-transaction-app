@@ -4,7 +4,7 @@ import json
 
 from sqlalchemy import or_, select
 
-from bill_models import BillOccurrence, SubscriptionChange, SubscriptionSchedule
+from bill_models import BillOccurrence, BillSchedule, SubscriptionChange, SubscriptionSchedule
 from bill_repository import create_bill, validate_bill
 from recurring_dates import scheduled_dates
 from monthly_bill_repository import materialize_monthly_bills
@@ -105,6 +105,7 @@ def outgoing_forecast(session, start, days):
         BillOccurrence.due_date >= start, BillOccurrence.due_date < start + timedelta(days=days),
         or_(BillOccurrence.bill_schedule_id.is_(None),
             BillOccurrence.bill_schedule_id.not_in(paid_off_bill_schedules())),
+        ~BillOccurrence.bill_schedule.has(BillSchedule.last_owed_month < BillOccurrence.bill_month),
     ).order_by(BillOccurrence.due_date, BillOccurrence.name, BillOccurrence.id)))
     schedules = list(session.scalars(select(SubscriptionSchedule).order_by(SubscriptionSchedule.name, SubscriptionSchedule.id)))
     covering_bills = {bill.id: bill.name for bill in session.scalars(

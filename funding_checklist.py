@@ -77,8 +77,10 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
     for charge in stored:
         if charge.bill_schedule_id:
             monthly_seen.add((charge.bill_schedule_id, charge.bill_month))
-            frequency = monthly_schedules[charge.bill_schedule_id].frequency
-            key = f'{frequency}:{charge.bill_schedule_id}:{charge.bill_month}'
+            schedule = monthly_schedules[charge.bill_schedule_id]
+            if not schedule.includes_month(charge.bill_month):
+                continue
+            key = f'{schedule.frequency}:{charge.bill_schedule_id}:{charge.bill_month}'
         elif charge.subscription_schedule_id:
             subscription_seen.add((charge.subscription_schedule_id, charge.due_date))
             key = f'subscription:{charge.subscription_schedule_id}:{charge.due_date}'
@@ -109,6 +111,8 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
             continue
         for due in dates(schedule, schedule.frequency):
             month = due.replace(day=1)
+            if not schedule.includes_month(month):
+                break
             if (schedule.id, month) in monthly_seen:
                 continue
             amount, basis = estimate_amount(db, schedule, month)

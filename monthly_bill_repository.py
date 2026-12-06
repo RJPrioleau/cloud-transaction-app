@@ -2,7 +2,7 @@
 import calendar
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from bill_models import BillOccurrence, BillSchedule
 from bill_repository import create_bill, validate_bill
@@ -62,6 +62,8 @@ def refresh_estimates(session, schedule, today=None):
     for charge in session.scalars(select(BillOccurrence).where(
             BillOccurrence.bill_schedule_id == schedule.id,
             BillOccurrence.due_date > today, BillOccurrence.amount_confirmed_at.is_(None))):
+        if not schedule.includes_month(charge.bill_month):
+            continue
         charge.amount_cents, charge.amount_basis = estimate_amount(session, schedule, charge.bill_month)
     session.flush()
 
@@ -99,6 +101,8 @@ def materialize_monthly_bills(session, start, days):
             BillOccurrence.bill_schedule_id == schedule.id))}
         for due in scheduled_dates(schedule.anchor_date, schedule.frequency, start, end):
             month = month_start(due)
+            if not schedule.includes_month(month):
+                break
             if month in existing:
                 continue
             amount, basis = estimate_amount(session, schedule, month)
@@ -108,12 +112,28 @@ def materialize_monthly_bills(session, start, days):
             session.flush()
 
 
+def stop_bill_schedule(session, schedule, month, previous, *, confirmed=False):
+    if not confirmed:
+        raise ValueError("Confirm the last billing month you still owe.")
+    if (not isinstance(month, date) or isinstance(month, datetime) or month.day != 1
+            or month < month_start(schedule.anchor_date)
+            or (schedule.frequency == "yearly" and month.month != schedule.anchor_date.month)):
+        raise ValueError("Choose a billing month on or after the first charge. For yearly bills, use the renewal month.")
+    changed = session.execute(update(BillSchedule).where(
+        BillSchedule.id == schedule.id, BillSchedule.last_owed_month == previous,
+    ).values(last_owed_month=month))
+    if changed.rowcount != 1:
+        raise ValueError("The last owed month changed. Review the current setting before saving.")
+
+
 def confirm_month_amount(session, schedule, month, amount_cents, confirmed=False,
                          existing_bill_id=None, today=None):
     if not isinstance(month, date) or isinstance(month, datetime) or month.day != 1:
         raise ValueError("Choose a valid billing month (YYYY-MM).")
     if not confirmed:
         raise ValueError("Confirm that this month's amount is accurate; this does not mark it paid.")
+    if not schedule.includes_month(month):
+        raise ValueError("Choose a billing month on or before the last owed month.")
     if schedule.frequency == "yearly" and (month.month != schedule.anchor_date.month or
                                            month < month_start(schedule.anchor_date)):
         raise ValueError("Choose an annual renewal month on or after the original due date.")

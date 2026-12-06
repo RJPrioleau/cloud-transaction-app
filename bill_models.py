@@ -64,8 +64,12 @@ class BillOccurrence(Base):
         return bool(self.debt_plan and self.debt_plan.debt.status == 'paid_off')
 
     @property
+    def after_last_owed_month(self):
+        return bool(self.bill_schedule and not self.bill_schedule.includes_month(self.bill_month))
+
+    @property
     def funding_needed_cents(self):
-        if not self.charge_is_owed or self.linked_debt_paid_off:
+        if not self.charge_is_owed or self.linked_debt_paid_off or self.after_last_owed_month:
             return 0
         if self.debt_plan and self.due_date > date.today():
             return self.debt_plan.baseline_cents
@@ -120,8 +124,12 @@ class BillSchedule(Base):
     anchor_date: Mapped[date] = mapped_column(Date)
     starting_estimate_cents: Mapped[int] = mapped_column(BigInteger)
     frequency: Mapped[str] = mapped_column(String(16), server_default="monthly")
+    last_owed_month: Mapped[date | None] = mapped_column(Date)
     funding_buffer_days: Mapped[int] = mapped_column(Integer)
     payment_account_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("payment_accounts.id", ondelete="RESTRICT"))
     sheets_category: Mapped[str | None] = mapped_column(String(200))
     default_fee_cents: Mapped[int] = mapped_column(BigInteger, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+
+    def includes_month(self, month):
+        return self.last_owed_month is None or month <= self.last_owed_month

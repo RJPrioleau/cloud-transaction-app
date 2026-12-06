@@ -10,11 +10,15 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
 from account_routes import accounts
+from account_repository import create_account
+from bill_funding_lab import funding_plan, release_funding
+from bill_funding_models import BillSetAside, SentBillPayment
 from bill_models import BillOccurrence, BillSchedule
 from bill_repository import create_bill, update_bill
 from bill_routes import bills
 from database import PROJECT_ROOT, backup_sqlite_database, create_database_engine, session_scope
 from income_routes import income
+from income_repository import create_income_source, create_official_pay_date
 from monthly_bill_repository import (enable_monthly_bill, confirm_month_amount,
                                      estimate_amount, amount_basis_text)
 from subscription_repository import outgoing_forecast
@@ -199,7 +203,7 @@ class MonthlyBillTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             command.downgrade(self.config, '0007_subscription_schedules')
         with self.engine.connect() as conn:
-            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0030_annual_bill_funding')
+            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0031_bill_schedule_end')
 
     def test_migration_preserves_old_columns_and_starts_unconfirmed(self):
         command.downgrade(self.config, '0007_subscription_schedules')
@@ -247,3 +251,70 @@ class MonthlyBillTests(unittest.TestCase):
             rows = outgoing_forecast(db, date(2027, 5, 2), 365)['rows']
             self.assertEqual([(row.due_date, row.amount_cents) for row in rows if row.name == 'Registration'],
                              [(date(2028, 4, 30), 24000)])
+
+    def test_last_owed_month_keeps_history_and_set_asides_but_stops_future_funding(self):
+        self.enable()
+        with session_scope(self.engine) as db:
+            account = create_account(db, "Example savings")
+            payroll = create_income_source(db, "Example pay")
+            for day in (date(2027, 5, 21), date(2027, 6, 18), date(2027, 7, 2)):
+                create_official_pay_date(db, payroll.id, day)
+            charges = outgoing_forecast(db, date(2027, 4, 1), 100)["rows"]
+            june = next(row for row in charges if row.bill_month == date(2027, 6, 1))
+            june_key = f"monthly:{self.schedule.id}:{june.bill_month}"
+            db.add(BillSetAside(account_id=account.id, bill_key=june_key, bill_name=june.name,
+                               amount_cents=3000, kept_cents=3000))
+            sent_key = f"monthly:{self.schedule.id}:2027-05-01"
+            db.add(SentBillPayment(bill_key=sent_key, active_key=sent_key, bill_name=june.name,
+                                   account_id=account.id, amount_cents=5000, sent_date=date(2027, 5, 14)))
+            june_id = june.id
+
+        def token():
+            self.client.get(self.path)
+            with self.client.session_transaction() as cookie:
+                return cookie[f"monthly_bill_token_{self.seed.id}"]
+
+        form = dict(action="stop_recurrence", token=token(), last_owed_month="2027-05",
+                    previous_last_owed_month="")
+        self.assertEqual(self.client.post(self.path, data=form).status_code, 400)
+        self.assertEqual(self.client.post(self.path, data=dict(form, confirm_stop="yes")).status_code, 303)
+        stale = self.client.post(self.path, data=dict(form, token=token(), confirm_stop="yes",
+                                                    last_owed_month="2027-06"))
+        self.assertEqual(stale.status_code, 400)
+        self.assertIn(b"last owed month changed", stale.data)
+        history = self.client.get(self.path).data
+        self.assertIn(b"Last owed billing month: May 2027", history)
+        self.assertIn(b"After last owed month", history)
+        self.assertIn(b"Payment history", history)
+        self.assertIn(b"2027-05-14", history)
+        with session_scope(self.engine) as db:
+            self.assertEqual([row.due_date for row in outgoing_forecast(db, date(2027, 4, 1), 180)["rows"]],
+                             [date(2027, 4, 30), date(2027, 5, 30)])
+            later = db.get(BillOccurrence, june_id)
+            self.assertEqual((later.amount_cents, later.funding_needed_cents), (5000, 0))
+            plan = funding_plan(db, "next", "", today=date(2027, 5, 25))
+            self.assertFalse(plan["groups"] or plan["unassigned"])
+            active = plan["active"][0]
+            self.assertEqual((active.bill_key, active.amount_cents, active.released_at), (june_key, 3000, None))
+            self.assertEqual(plan["pending"][0].bill_key, sent_key)
+            plan = funding_plan(db, "current", "")
+            release_funding(db, cycle="current", default_id="", version=plan["version"],
+                            allocation_id=str(active.id))
+            self.assertIsNotNone(active.released_at)
+
+    def test_yearly_stop_requires_renewal_month_and_excludes_the_following_year(self):
+        with session_scope(self.engine) as db:
+            schedule = enable_monthly_bill(db, db.get(BillOccurrence, self.seed.id), 5000,
+                                           confirmed=True, frequency="yearly")
+        self.client.get(self.path)
+        with self.client.session_transaction() as cookie:
+            token = cookie[f"monthly_bill_token_{self.seed.id}"]
+        values = dict(token=token, action="stop_recurrence", previous_last_owed_month="", confirm_stop="yes")
+        self.assertEqual(self.client.post(self.path, data=dict(values, last_owed_month="2028-05")).status_code, 400)
+        self.assertEqual(self.client.post(self.path, data=dict(values, last_owed_month="2028-04")).status_code, 303)
+        with session_scope(self.engine) as db:
+            self.assertEqual(db.get(BillSchedule, schedule.id).last_owed_month, date(2028, 4, 1))
+            last = outgoing_forecast(db, date(2028, 4, 1), 60)
+            later = outgoing_forecast(db, date(2029, 4, 1), 60)
+            self.assertEqual([row.due_date for row in last["rows"]], [date(2028, 4, 30)])
+            self.assertEqual(later["rows"], [])

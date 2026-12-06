@@ -5,10 +5,10 @@ import secrets
 from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
 from sqlalchemy.exc import SQLAlchemyError
 
-from bill_repository import create_bill, update_bill, list_bills, set_subscription_state
+from bill_repository import create_bill, update_bill, list_bills, set_subscription_state, recurring_payment_history
 from bill_models import BillOccurrence, BillSchedule, SubscriptionSchedule
 from subscription_repository import configure_schedule
-from monthly_bill_repository import enable_monthly_bill, confirm_month_amount, amount_basis_text
+from monthly_bill_repository import enable_monthly_bill, confirm_month_amount, amount_basis_text, stop_bill_schedule
 from sqlalchemy import select, update
 from account_repository import list_accounts
 from account_models import PaymentAccount
@@ -135,6 +135,15 @@ def index(bill_id=None):
         engine.dispose()
 
 
+def billing_month(value):
+    try:
+        if len(value) == 7:
+            return date.fromisoformat(value + "-01")
+    except ValueError:
+        pass
+    raise ValueError("Choose a valid billing month (YYYY-MM).")
+
+
 @bills.route("/bills/<bill_id>/monthly", methods=["GET", "POST"])
 def monthly(bill_id):
     token_key = "monthly_bill_token_" + bill_id
@@ -155,14 +164,13 @@ def monthly(bill_id):
                         enable_monthly_bill(db, record, parse_net_cents(request.form.get("starting_estimate", "")),
                                             confirmed=request.form.get("confirm") == "yes",
                                             frequency=request.form.get("frequency", "monthly"))
+                    elif request.form.get("action") == "stop_recurrence":
+                        month = billing_month(request.form.get("last_owed_month", ""))
+                        previous = request.form.get("previous_last_owed_month", "")
+                        stop_bill_schedule(db, saved, month, billing_month(previous) if previous else None,
+                                           confirmed=request.form.get("confirm_stop") == "yes")
                     else:
-                        raw_month = request.form.get("month", "")
-                        if len(raw_month) != 7:
-                            raise ValueError("Choose a billing month (YYYY-MM).")
-                        try:
-                            month = date.fromisoformat(raw_month + "-01")
-                        except ValueError:
-                            raise ValueError("Choose a valid billing month (YYYY-MM).") from None
+                        month = billing_month(request.form.get("month", ""))
                         confirm_month_amount(db, saved, month, parse_net_cents(request.form.get("amount", "")),
                                              confirmed=request.form.get("confirm") == "yes",
                                              existing_bill_id=request.form.get("existing_bill_id") or None)
@@ -179,10 +187,11 @@ def monthly(bill_id):
             unlinked = list(db.scalars(select(BillOccurrence).where(
                 BillOccurrence.kind == "bill", BillOccurrence.bill_schedule_id.is_(None)
             ).order_by(BillOccurrence.due_date, BillOccurrence.name))) if saved else []
+            payments = recurring_payment_history(db, saved) if saved else []
         values = request.form if request.method == "POST" else dict(
             starting_estimate=net_amount_text(record.amount_cents), month=date.today().strftime("%Y-%m"))
         return render_template("monthly_bill.html", record=record, saved=saved, charges=charges,
-                               unlinked=unlinked, values=values, token=token, error=error,
+                               unlinked=unlinked, values=values, token=token, error=error, payments=payments,
                                net_amount_text=net_amount_text, amount_basis_text=amount_basis_text), status
     except SQLAlchemyError:
         current_app.logger.exception("Monthly bill database unavailable")

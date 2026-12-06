@@ -18,8 +18,25 @@
 <p>{{ saved.frequency | capitalize }} from {{ saved.anchor_date }}. {% if record.debt_plan %}Regular payment baseline: ${{ net_amount_text(record.debt_plan.baseline_cents) }}.{% else %}Starting estimate: ${{ net_amount_text(saved.starting_estimate_cents) }}.{% endif %} Buffer: {{ saved.funding_buffer_days }} calendar day(s).</p>
 {% if saved.frequency == 'yearly' %}<p>Future renewals use the latest confirmed renewal amount or the starting estimate.</p>
 {% elif not record.debt_plan %}<p>Each estimate uses confirmed amounts from that bill's previous three calendar months, rounded to the nearest cent (half up). Missing months are excluded; if none are confirmed, the starting estimate is used. Estimates never feed back into the average.</p>{% endif %}
+{% if saved.last_owed_month %}<p><strong>Last owed {{ 'renewal' if saved.frequency == 'yearly' else 'billing month' }}: {{ saved.last_owed_month.strftime('%B %Y') }}</strong></p>{% endif %}
+<details{% if values.get('action') == 'stop_recurrence' and error %} open{% endif %}>
+<summary>{{ 'Change last owed month' if saved.last_owed_month else 'Stop future funding' }}</summary>
+<form method="post">
+<input type="hidden" name="token" value="{{ token }}">
+<input type="hidden" name="action" value="stop_recurrence">
+<input type="hidden" name="previous_last_owed_month" value="{{ saved.last_owed_month.strftime('%Y-%m') if saved.last_owed_month else '' }}">
+<label>Last {{ 'renewal' if saved.frequency == 'yearly' else 'billing month' }} still owed
+<input type="month" name="last_owed_month" min="{{ saved.anchor_date.strftime('%Y-%m') }}"
+       value="{{ values.get('last_owed_month') or (saved.last_owed_month.strftime('%Y-%m') if saved.last_owed_month else '') }}" required>
+</label>
+{% if saved.frequency == 'yearly' %}<p>Choose the year of the last {{ saved.anchor_date.strftime('%B') }} renewal you still owe.</p>{% endif %}
+<p>The selected month stays in the funding plan. You can review or release existing set-asides in <a href="/bills/lab">Bill Pay Lab</a>.</p>
+<label><input type="checkbox" name="confirm_stop" value="yes" required> Confirm this is the last month to fund.</label>
+<button>Save last owed month</button>
+</form>
+</details>
 <table><thead><tr><th>Month</th><th>Due date</th><th>Amount</th><th>Basis</th><th>Confirmed at (UTC)</th></tr></thead><tbody>
-{% for charge in charges %}<tr><td>{{ charge.bill_month.strftime('%Y-%m') }}</td><td>{{ charge.due_date }}</td><td>${{ net_amount_text(charge.amount_cents) }}</td><td>{{ amount_basis_text(charge) }}</td><td>{{ charge.amount_confirmed_at or 'Not confirmed' }}</td></tr>
+{% for charge in charges %}<tr><td>{{ charge.bill_month.strftime('%Y-%m') }}</td><td>{{ charge.due_date }}</td><td>${{ net_amount_text(charge.amount_cents) }}</td><td>{{ amount_basis_text(charge) }}{% if not saved.includes_month(charge.bill_month) %}<br>After last owed month{% endif %}</td><td>{{ charge.amount_confirmed_at or 'Not confirmed' }}</td></tr>
 {% else %}<tr><td colspan="5">No charges recorded.</td></tr>{% endfor %}</tbody></table>
 <h2>Confirm or correct a month's accurate amount</h2>
 <p>You may enter past amounts as history. This updates that month's charge and recalculates future unconfirmed estimates. Other confirmed amounts and unconfirmed charges due today or earlier stay unchanged. Confirmation does not mark a bill paid or initiate payment.</p>
@@ -30,5 +47,14 @@
 <p>Select an existing entry only if it is this same bill and billing month. The app never guesses from names or merges two existing charges.</p>
 <label><input type="checkbox" name="confirm" value="yes" required {% if values.get('confirm') == 'yes' %}checked{% endif %}> I confirm this month's amount is accurate. This is not payment confirmation.</label>
 <button type="submit">Confirm {{ 'renewal' if saved.frequency == 'yearly' else 'monthly' }} amount</button></form>
+{% if payments %}
+<h2>Payment history</h2>
+<table>
+<thead><tr><th>Sent</th><th>Posted</th><th>Amount</th><th>Status</th></tr></thead>
+<tbody>{% for payment, posted in payments %}
+<tr><td>{{ payment.sent_date }}</td><td>{{ posted or '—' }}</td><td>${{ net_amount_text(payment.amount_cents) }}</td><td>{{ 'Cleared' if posted else 'Sent' }}</td></tr>
+{% endfor %}</tbody>
+</table>
+{% endif %}
 {% endif %}
 </body></html>
