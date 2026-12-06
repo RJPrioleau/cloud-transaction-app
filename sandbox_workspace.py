@@ -12,10 +12,28 @@ from alembic.config import Config
 from sqlalchemy import text
 
 from account_repository import change_funding_policy, create_account, record_balance
+from budget_sheet import open_budget_worksheet
 from bill_repository import create_bill
 from database import PROJECT_ROOT, create_database_engine, session_scope
 from income_repository import create_income_source, create_official_pay_date
 from subscription_repository import configure_schedule
+from transaction_processor import MONTH_CHOICES
+
+
+class SheetsTestWorkbook:
+    """Target a single configured test workbook by ID."""
+
+    name = "Google Sheets test workbook"
+
+    def __init__(self, spreadsheet_id, credentials_path):
+        self.spreadsheet_id = spreadsheet_id
+        self.credentials_path = credentials_path
+        self.url = f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit"
+
+    def worksheet(self, month):
+        if month not in MONTH_CHOICES:
+            raise ValueError("Choose a month tab in the Google Sheets test workbook.")
+        return open_budget_worksheet(self.credentials_path, None, month, spreadsheet_id=self.spreadsheet_id)
 
 
 class SandboxWorkspace:
@@ -56,6 +74,19 @@ class SandboxWorkspace:
         with closing(self.connect()) as db:
             value, = db.execute("SELECT scenario_date FROM sandbox_metadata WHERE id=1").fetchone()
         return date.fromisoformat(value) if value else None
+
+    def demo_export(self, stage, *, tagged=False):
+        with closing(self.connect()) as db:
+            raw_date, = db.execute("SELECT scenario_date FROM sandbox_metadata WHERE id=1").fetchone()
+            if raw_date is None:
+                return None
+            tag = ""
+            if tagged:
+                account = db.execute("SELECT id FROM payment_accounts WHERE name = 'Demo Checking'").fetchone()
+                if account is None:
+                    return None
+                tag = " TEST " + account[0].split("-", 1)[0].upper()
+        return scenario_csv(date.fromisoformat(raw_date), stage, tag)
 
     def seed(self):
         engine = create_database_engine(self.database_url)
@@ -152,7 +183,7 @@ class SandboxWorksheet:
                            [(self.month, number, json.dumps(cells)) for number, cells in rows.items()])
 
 
-def scenario_csv(scenario_date, stage):
+def scenario_csv(scenario_date, stage, tag=""):
     stream = io.StringIO(newline="")
     writer = csv.writer(stream)
     writer.writerow(("Date", "Description", "Type", "Amount", "Current balance", "Status"))
@@ -160,6 +191,6 @@ def scenario_csv(scenario_date, stage):
         writer.writerow((scenario_date - timedelta(days=1), "DEMO MARKET", "Withdrawal", "-12.50", "107.50", "Posted"))
         writer.writerow((scenario_date, "DEMO COFFEE", "Withdrawal", "-7.25", "100.25", "Posted"))
     else:
-        writer.writerow((scenario_date, "ADOBE  *ADOBE DEMO", "Withdrawal", "-20.00", "80.25", "Posted"))
+        writer.writerow((scenario_date, "ADOBE  *ADOBE DEMO" + tag, "Withdrawal", "-20.00", "80.25", "Posted"))
         writer.writerow((scenario_date, "DEMO OFFICE SUPPLIES", "Withdrawal", "-20.00", "60.25", "Posted"))
     return stream.getvalue()

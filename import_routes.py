@@ -70,7 +70,14 @@ def index():
                         raise ValueError("Select the file's saved account and choose the CSV again; filename identity is uncertain.")
                     if request.form.get('confirm_save') != 'yes':
                         raise ValueError('Confirm saving this statement evidence locally for later review.')
-                    batch, created = save_import(db,account,uploaded.filename,uploaded.stream.read(MAX_BYTES+1))
+                    contents = uploaded.stream.read(MAX_BYTES+1)
+                    if current_app.config.get("SHEETS_TEST_WORKBOOK"):
+                        workspace = current_app.config["SANDBOX_WORKSPACE"]
+                        exports = (workspace.demo_export(stage, tagged=True) for stage in ("pending", "posted"))
+                        if account.name != "Demo Checking" or not any(
+                                export is not None and contents == export.encode("utf-8") for export in exports):
+                            raise ValueError("Upload a demo CSV downloaded from this Sheets test workspace.")
+                    batch, created = save_import(db,account,uploaded.filename,contents)
                     batch_id = batch.id
                 session.pop('saved_import_token',None)
                 return redirect(url_for('imports.statement_balance',batch_id=batch_id),code=303)

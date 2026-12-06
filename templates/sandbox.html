@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Bill Pay Lab Sandbox</title>
+  <title>{{ 'Bill Pay Lab Sheets Test' if test_workbook else 'Bill Pay Lab Sandbox' }}</title>
   <style>
     body { background:#f3f6f5;color:#182729;font:16px system-ui,sans-serif;margin:1.5rem auto;max-width:60rem;padding:0 1rem; }
     section { background:white;border:1px solid #ccdbd7;border-radius:.65rem;margin:1rem 0;padding:1rem 1.25rem; }
@@ -17,8 +17,12 @@
 </head>
 <body>
   {% include 'workspace_nav.html' %}
-  <h1>Bill Pay Lab Sandbox</h1>
+  <h1>{{ 'Bill Pay Lab Sheets Test' if test_workbook else 'Bill Pay Lab Sandbox' }}</h1>
+  {% if test_workbook %}
+  <p>Download the demo CSVs here, then upload them in <a href="/imports/saved">Saved CSV Imports</a>. Confirmed Sheets posts go to the <a href="{{ test_workbook.url }}">Google Sheets test workbook</a>.</p>
+  {% else %}
   <p>Use the demo exports here. The sandbox has its own database and a local simulated worksheet.</p>
+  {% endif %}
   {% if message %}<p role="status">{{ message }}</p>{% endif %}
   <section>
     <h2>Demo scenario</h2>
@@ -28,7 +32,13 @@
       <li>In the Lab, set aside <strong>$20 in Demo Checking</strong> for Adobe. Mark the payment <strong>Sent</strong> using {{ scenario_date }} as the sent date.</li>
       <li>Download <a href="{{ url_for('sandbox.export', stage='pending') }}">Export 1 · Before Adobe posts</a> and upload it in Saved CSV Imports. Confirm the $100.25 Posted balance and review the two Posted expenses. Adobe is absent from this export and stays Sent in the Lab.</li>
       <li>Download <a href="{{ url_for('sandbox.export', stage='posted') }}">Export 2 · Adobe posted</a> and upload it. Confirm the $60.25 Posted balance, then confirm both $20 withdrawals in the movement review.</li>
-      <li>In the Lab, match Adobe to its bank description. To practice a correction, match it to Demo Office Supplies first, click <strong>Undo clearance</strong>, then match the Adobe withdrawal. Choose <strong>Review for Sheets</strong>, confirm the Adobe category, and return here to see the simulated row.</li>
+      <li>In the Lab, match Adobe to its bank description. To practice a correction, match it to Demo Office Supplies first, click <strong>Undo clearance</strong>, then match the Adobe withdrawal.
+        {% if test_workbook %}
+        Choose <strong>Review for Sheets</strong> and verify the month tab and Adobe category. If the month has no Adobe category yet, add it to a blank bill category in the test workbook. Confirm the post, then open that same payment’s Sheets review and submit it again to check for a duplicate.
+        {% else %}
+        Choose <strong>Review for Sheets</strong>, confirm the Adobe category, and return here to see the simulated row.
+        {% endif %}
+      </li>
     </ol>
     <p>To practice a grouped transfer too, record one $265 move from Demo Pay Holding to Demo Bill Savings for Netflix, lights, and cable.</p>
     {% else %}
@@ -39,6 +49,7 @@
     </form>
     {% endif %}
   </section>
+  {% if not test_workbook %}
   <section>
     <h2>Simulated worksheet</h2>
     {% if rows %}
@@ -53,13 +64,14 @@
     </table></div>
     {% else %}<p>No rows posted yet.</p>{% endif %}
   </section>
+  {% endif %}
   <section>
-    <h2>Reset sandbox</h2>
-    <p>This clears all sandbox records and simulated worksheet rows. You can reload the demo afterward.</p>
+    <h2>{{ 'Reset local demo data' if test_workbook else 'Reset sandbox' }}</h2>
+    <p>{% if test_workbook %}Reset clears the local demo records. Rows already posted to the Google test workbook stay there.{% else %}This clears all sandbox records and simulated worksheet rows. You can reload the demo afterward.{% endif %}</p>
     <form method="post" action="{{ url_for('sandbox.change_scenario') }}">
       <input type="hidden" name="token" value="{{ token }}">
-      <label><input type="checkbox" name="confirm" value="yes" required> Clear everything in this sandbox</label>
-      <button name="action" value="reset">Reset sandbox</button>
+      <label><input type="checkbox" name="confirm" value="yes" required> {{ 'Clear local demo records' if test_workbook else 'Clear everything in this sandbox' }}</label>
+      <button name="action" value="reset">{{ 'Reset demo data' if test_workbook else 'Reset sandbox' }}</button>
     </form>
   </section>
 </body>

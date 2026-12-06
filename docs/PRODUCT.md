@@ -10,6 +10,8 @@ The demo includes synthetic balances, current/next pay cycles, and four bills. T
 
 The regular app and sandbox share navigation for Bill Pay Lab, Saved CSV Imports, Accounts, Bills, and Income on workflow pages. Sandbox navigation includes a link back to the demo and simulated worksheet.
 
+The Sheets test workspace uses port 5002, its own database per test workbook, and a separate browser session. It uses the same demo, saved CSV review, and explicit posting confirmation as the sandbox. Saved CSV Imports accepts only exports generated in that workspace, and each demo run includes a distinct Adobe withdrawal description. Confirmed posts use the explicitly configured Google test workbook ID. Reset affects the local demo database only.
+
 ### Bill Pay Lab Funding
 
 #### Approved debt payment planning scope

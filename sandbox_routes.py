@@ -8,10 +8,13 @@ from flask import Blueprint, abort, current_app, redirect, render_template, requ
 sandbox = Blueprint("sandbox", __name__, url_prefix="/sandbox")
 
 
-def configure_sandbox(app, workspace):
+def configure_sandbox(app, workspace, test_workbook=None):
     app.config.update(SANDBOX_WORKSPACE=workspace, DATABASE_URL=workspace.database_url,
-                      SESSION_COOKIE_NAME="cloud_transaction_sandbox",
-                      BUDGET_SPREADSHEET_NAME="Sandbox budget", BUDGET_CREDENTIALS_FILE=None)
+                      SHEETS_TEST_WORKBOOK=test_workbook,
+                      SESSION_COOKIE_NAME="cloud_transaction_sheets_test" if test_workbook else
+                      "cloud_transaction_sandbox",
+                      BUDGET_SPREADSHEET_NAME=test_workbook.name if test_workbook else "Sandbox budget",
+                      BUDGET_CREDENTIALS_FILE=None)
     app.register_blueprint(sandbox)
 
     @app.before_request
@@ -41,9 +44,11 @@ def workspace():
 @sandbox.get("/")
 def index():
     current = workspace()
+    workbook = current_app.config.get("SHEETS_TEST_WORKBOOK")
     token = session.setdefault("sandbox_form_token", secrets.token_urlsafe(32))
     return render_template("sandbox.html", scenario_date=current.scenario_date(),
-                           rows=current.posted_rows(), token=token, message=session.pop("sandbox_message", None))
+                           rows=[] if workbook else current.posted_rows(), test_workbook=workbook,
+                           token=token, message=session.pop("sandbox_message", None))
 
 
 @sandbox.post("/scenario")
@@ -72,13 +77,13 @@ def change_scenario():
 
 @sandbox.get("/exports/<stage>")
 def export(stage):
-    from sandbox_workspace import scenario_csv
-
-    scenario_date = workspace().scenario_date()
-    if stage not in ("pending", "posted") or scenario_date is None:
+    if stage not in ("pending", "posted"):
+        abort(404)
+    content = workspace().demo_export(stage, tagged=bool(current_app.config.get("SHEETS_TEST_WORKBOOK")))
+    if content is None:
         abort(404)
     filename_stage = "before" if stage == "pending" else "posted"
     return current_app.response_class(
-        scenario_csv(scenario_date, stage), mimetype="text/csv",
+        content, mimetype="text/csv",
         headers={"Content-Disposition": f'attachment; filename="Demo-Checking-{filename_stage}.csv"'},
     )

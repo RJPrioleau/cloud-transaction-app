@@ -42,14 +42,15 @@ def clear_test_imports(worksheet):
     return len(ranges)
 
 
-def open_budget_worksheet(credentials_path, spreadsheet_name, month):
+def open_budget_worksheet(credentials_path, spreadsheet_name, month, *, spreadsheet_id=None):
     scopes = [
         "https://www.googleapis.com/auth/spreadsheets",
-        "https://www.googleapis.com/auth/drive",
     ]
+    if not spreadsheet_id:
+        scopes.append("https://www.googleapis.com/auth/drive")
     credentials = Credentials.from_service_account_file(credentials_path, scopes=scopes)
     client = gspread.authorize(credentials)
-    spreadsheet = client.open(spreadsheet_name)
+    spreadsheet = client.open_by_key(spreadsheet_id) if spreadsheet_id else client.open(spreadsheet_name)
     return spreadsheet.worksheet(month)
 
 

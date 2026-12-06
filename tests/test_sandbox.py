@@ -27,9 +27,10 @@ from income_routes import income
 from movement_review import read_movement_csv
 from recurring_dates import scheduled_dates
 from sandbox_routes import configure_sandbox
-from sandbox_workspace import SandboxWorkspace
+from sandbox_workspace import SandboxWorkspace, SheetsTestWorkbook
 from statement_repository import balance_proposal
 from tests.test_movement_review import csv_bytes
+from transaction_processor import MONTH_CHOICES
 
 
 class SandboxTests(unittest.TestCase):
@@ -40,14 +41,17 @@ class SandboxTests(unittest.TestCase):
         self.workspace = SandboxWorkspace(self.root / "sandbox")
         self.engine = create_database_engine(self.workspace.database_url)
         self.addCleanup(self.engine.dispose)
+        self.client = self.make_client()
+
+    def make_client(self, test_workbook=None):
         app = Flask(__name__, template_folder=str(PROJECT_ROOT / "templates"))
         app.config.update(TESTING=True, SECRET_KEY="synthetic", DATABASE_URL="sqlite:///never-used.sqlite3")
         app.add_url_rule("/", "home", lambda: "Live home")
         app.add_url_rule("/upload", "upload", lambda: self.fail("Live upload was used"), methods=["POST"])
         for blueprint in (income, bills, accounts, imports, funding):
             app.register_blueprint(blueprint)
-        configure_sandbox(app, self.workspace)
-        self.client = app.test_client()
+        configure_sandbox(app, self.workspace, test_workbook)
+        return app.test_client()
 
     def token(self, key):
         with self.client.session_transaction() as cookie:
@@ -225,6 +229,61 @@ class SandboxTests(unittest.TestCase):
             for table in ("bill_occurrences", "official_pay_dates", "import_rows", "sent_bill_payments",
                           "bill_set_asides", "bill_payment_sheet_receipts", "bill_clearance_undos"):
                 self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone(), (0,))
+
+    def test_sheets_test_uploads_demo_and_retries_in_the_pinned_workbook(self):
+        workbook = SheetsTestWorkbook("synthetic-sheets-workbook-id", "synthetic.json")
+        self.client = self.make_client(workbook)
+        sheet_store = SandboxWorkspace(self.root / "mock-workbook")
+        month = MONTH_CHOICES[date.today().month - 1]
+        overview = self.client.get("/sandbox/")
+        self.assertIn(b"cloud_transaction_sheets_test", overview.headers["Set-Cookie"].encode())
+        self.assertIn(workbook.url.encode(), overview.data)
+        self.assertNotIn(b"Simulated worksheet", overview.data)
+        reset = dict(token=self.token("sandbox_form_token"), action="seed")
+        self.assertEqual(self.client.post("/sandbox/scenario", data=reset).status_code, 303)
+        self.client.get("/imports/saved")
+        exported = self.client.get("/sandbox/exports/posted").data
+        refused = self.client.post("/imports/saved", data=dict(
+            token=self.token("saved_import_token"), confirm_save="yes",
+            file=(io.BytesIO(exported.replace(b"ADOBE", b"OTHER")), "Demo-Checking-posted.csv")))
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn(b"Upload a demo CSV downloaded from this Sheets test workspace", refused.data)
+        self.client.get("/bills/lab")
+        plan = self.plan()
+        account = next(a for a in plan["accounts"].values() if a.name == "Demo Checking")
+        key = plan["groups"][account.id][0]["key"]
+
+        def lab(**data):
+            response = self.client.post("/bills/lab", data=dict(
+                token=self.token("bill_lab_token"), version=self.plan()["version"], **data))
+            self.assertEqual(response.status_code, 303)
+
+        lab(destination=account.id, bill=key, keep="20", transfer_amount="0", confirm="yes")
+        lab(action="sent", destination=account.id, bill_key=key, sent_amount="20",
+            sent_date=date.today().isoformat())
+        self.import_export("pending")
+        batch = self.import_export("posted")
+        with session_scope(self.engine) as db:
+            movement = next(row.movement_id for row in db.scalars(
+                select(ImportRow).where(ImportRow.batch_id == batch))
+                if "ADOBE" in evidence(row)["description"])
+        lab(action="clear", payment_id=self.plan()["pending"][0].id, movement_id=movement)
+        payment = self.plan()["needs_sheets"][0]
+        url = f"/bills/lab/payments/{payment.id}/sheets"
+        self.assertIn(workbook.url.encode(), self.client.get(url).data)
+        form = dict(token=self.token("payment_sheet_token"), confirm="yes", category="Adobe",
+                    clearance=f"{payment.cleared_movement_id}:{payment.cleared_at.isoformat()}")
+        with patch("sandbox_workspace.open_budget_worksheet", return_value=sheet_store.worksheet(month)) as open_sheet:
+            self.assertIn(b"Posted to row 69", self.client.post(url, data=form).data)
+            self.assertIn(b"No duplicate was added", self.client.post(url, data=form).data)
+            self.assertEqual(open_sheet.call_count, 2)
+            open_sheet.assert_called_with("synthetic.json", None, month, spreadsheet_id=workbook.spreadsheet_id)
+        self.assertEqual(self.workspace.posted_rows(), [])
+        self.assertEqual(len(sheet_store.posted_rows()), 1)
+        self.assertIn(b"TEST", exported)
+        self.assertEqual(self.client.post("/sandbox/scenario", data=dict(
+            reset, action="reset", confirm="yes")).status_code, 303)
+        self.assertEqual(len(sheet_store.posted_rows()), 1)
 
     def test_refuses_to_initialize_over_an_unmarked_database(self):
         other = self.root / "outside"

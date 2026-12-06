@@ -99,6 +99,7 @@ def review_payment_sheet(engine, entry, receipt, token):
     workbook = current_app.config.get('BUDGET_SPREADSHEET_NAME')
     credentials = current_app.config.get('BUDGET_CREDENTIALS_FILE')
     sandbox = current_app.config.get('SANDBOX_WORKSPACE')
+    test_workbook = current_app.config.get('SHEETS_TEST_WORKBOOK')
     transaction = entry['transaction']
     if receipt is not None:
         transaction['budget_name'] = receipt.category
@@ -119,7 +120,7 @@ def review_payment_sheet(engine, entry, receipt, token):
         else:
             try:
                 result, receipt = post_and_record_sheet_payment(
-                    engine, entry, workbook, credentials, request.form.get('expected_category'), sandbox,
+                    engine, entry, workbook, credentials, request.form.get('expected_category'), test_workbook or sandbox,
                     remember=remember,
                 )
                 if result[0] == 'conflict':

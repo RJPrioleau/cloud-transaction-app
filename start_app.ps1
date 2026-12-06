@@ -2,21 +2,26 @@ param(
     [switch]$Restart,
     [switch]$Stop,
     [switch]$Status,
-    [switch]$Sandbox
+    [switch]$Sandbox,
+    [switch]$SheetsTest
 )
 
 $ErrorActionPreference = 'Stop'
 if (([int]$Restart.IsPresent + [int]$Stop.IsPresent + [int]$Status.IsPresent) -gt 1) {
     throw 'Use only one of -Restart, -Stop, or -Status.'
 }
+if ($Sandbox -and $SheetsTest) {
+    throw 'Use either -Sandbox or -SheetsTest.'
+}
 $taskRoot = $PSScriptRoot
 $taskPython = Join-Path $taskRoot '.venv\Scripts\python.exe'
 $taskLauncher = Join-Path $taskRoot 'local_server.py'
-$taskPort = if ($Sandbox) { 5001 } else { 5000 }
+$taskPort = if ($SheetsTest) { 5002 } elseif ($Sandbox) { 5001 } else { 5000 }
 $taskBaseUrl = "http://127.0.0.1:$taskPort"
 $taskStatusUrl = "$taskBaseUrl/_local/status"
-$taskModeArgs = @(if ($Sandbox) { '--sandbox' })
-$taskLogName = if ($Sandbox) { 'sandbox-server.log' } else { 'local-server.log' }
+$taskModeArgs = @(if ($SheetsTest) { '--sheets-test' } elseif ($Sandbox) { '--sandbox' })
+$taskLogName = if ($SheetsTest) { 'sheets-test-server.log' } elseif ($Sandbox) { 'sandbox-server.log' } else { 'local-server.log' }
+$taskIsSandbox = $Sandbox.IsPresent -or $SheetsTest.IsPresent
 
 if (-not (Test-Path -LiteralPath $taskPython -PathType Leaf)) {
     throw 'Create the project .venv and install requirements.txt first. See README.md.'
@@ -25,7 +30,7 @@ if (-not (Test-Path -LiteralPath $taskPython -PathType Leaf)) {
 function Get-AppStatus {
     try {
         $result = Invoke-RestMethod -Uri $taskStatusUrl -TimeoutSec 2
-        if ($result.application -eq 'cloud-transaction-app' -and $result.project_root -eq $taskRoot -and [bool]$result.sandbox -eq $Sandbox.IsPresent) {
+        if ($result.application -eq 'cloud-transaction-app' -and $result.project_root -eq $taskRoot -and [bool]$result.sandbox -eq $taskIsSandbox -and [bool]$result.sheets_test -eq $SheetsTest.IsPresent) {
             return $result
         }
     } catch { }
@@ -34,7 +39,7 @@ function Get-AppStatus {
 
 function Stop-ManagedApp {
     # Match both absolute paths and the exact script argument, not all Python processes.
-    $modePattern = if ($Sandbox) { '\s+"?--sandbox"?' } else { '' }
+    $modePattern = if ($taskModeArgs) { '\s+"?' + [regex]::Escape($taskModeArgs[0]) + '"?' } else { '' }
     $expectedCommand = '^"?' + [regex]::Escape($taskPython) + '"?\s+"?' + [regex]::Escape($taskLauncher) + '"?' + $modePattern + '\s*$'
     $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" |
         Where-Object { $_.CommandLine -match $expectedCommand })
