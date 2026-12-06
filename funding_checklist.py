@@ -9,6 +9,7 @@ from account_models import PaymentAccount
 from bill_funding_models import BillPaymentFeeOverride
 from bill_models import BillOccurrence, BillSchedule, SubscriptionSchedule
 from debt_models import DebtBillLink, DebtCyclePlan
+from debt_repository import paid_off_bill_schedules
 from income_models import OfficialPayDate
 from monthly_bill_repository import estimate_amount, amount_basis_text
 from recurring_dates import scheduled_dates
@@ -34,6 +35,7 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
     if cutoff is None:
         return dict(today=today, payday=payday, cutoff=None, accounts=accounts, rows=[], version=None)
     stored = list(db.scalars(select(BillOccurrence)))
+    paid_off = set(db.scalars(paid_off_bill_schedules()))
     plans = {p.bill_schedule_id: p for p in db.scalars(select(DebtBillLink))}
     cycle_plans = {(p.link_id, p.bill_month): p for p in db.scalars(select(DebtCyclePlan))}
     fee_overrides = {item.bill_key: item.fee_cents for item in db.scalars(select(BillPaymentFeeOverride))}
@@ -77,7 +79,7 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
             key = f'subscription:{charge.subscription_schedule_id}:{charge.due_date}'
         else:
             key = f'bill:{charge.id}'
-        if not charge.charge_is_owed:
+        if not charge.charge_is_owed or charge.bill_schedule_id in paid_off:
             continue
         plan = plans.get(charge.bill_schedule_id)
         setting = monthly_schedules.get(charge.bill_schedule_id) or subscriptions.get(charge.subscription_schedule_id) or charge
@@ -96,6 +98,8 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
         return scheduled_dates(schedule.anchor_date, frequency, start, date.fromordinal(ordinal))
 
     for schedule in monthly_schedules.values():
+        if schedule.id in paid_off:
+            continue
         for due in dates(schedule, 'monthly'):
             month = due.replace(day=1)
             if (schedule.id, month) in monthly_seen:

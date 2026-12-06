@@ -223,6 +223,7 @@ def inventory(debt_id=None):
                     if debt is None:
                         debt = create_debt(db, request.form, request_key=token)
                     amount = parse_net_cents(request.form.get('balance', ''))
+                    mark_paid_off = bool(debt_id) and request.form.get('mark_paid_off') == 'yes'
                     if amount is None and debt_id:
                         raise ValueError('Enter a known outstanding balance; zero is allowed.')
                     if amount is not None:
@@ -233,7 +234,8 @@ def inventory(debt_id=None):
                         record_debt_balance(db, debt.id, amount,
                             optional_date(request.form.get('balance_date', ''), 'balance date'),
                             request.form.get('note', ''), request_key=token,
-                            expected_version=previous, check_version=bool(debt_id))
+                            expected_version=previous, check_version=bool(debt_id),
+                            mark_paid_off=mark_paid_off)
                     destination = debt.id
                 session.pop(key, None)
                 return redirect(url_for('debts.inventory', debt_id=destination), code=303)

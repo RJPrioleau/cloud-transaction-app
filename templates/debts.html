@@ -6,7 +6,7 @@
 {% if not config.get('SANDBOX_WORKSPACE') %}<p><a href="{{ url_for('debts.snowball_sheet') }}">Preview Debt Snowball worksheet updates</a></p>{% endif %}
 {% if debt %}<p><a href="{{ url_for('debts.bill_link',debt_id=debt.id) }}">Link a recurring bill / regular payment baseline</a></p>{% endif %}
 {% if not debt or debt.debt_type=='credit_card' %}<p><a href="{{ url_for('debts.projection',debt_id=debt.id) if debt else url_for('debts.projection') }}">Estimate a fixed-payment credit-card payoff</a></p>{% endif %}
-<p>Debt balances are amounts owed, separate from money held in accounts or vaults. Saving a debt balance does not record a payment, change a bill, or update Google Sheets. No payoff projections are calculated here.</p>
+<p>Debt balances are amounts owed, separate from money held in accounts or vaults. Payments are recorded in Bill Pay Lab. Worksheet updates use the Debt Snowball preview.</p>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 {% if debt %}
 {% set current=balances.get(debt.id) %}
@@ -22,7 +22,7 @@
 <dt>Prepayment restrictions / penalties</dt><dd>{{ debt.prepayment_notes or 'Unknown — no assumption of unrestricted prepayment' }}</dd>
 {% if debt.debt_type=='credit_card' %}<dt>New purchases expected (future projection assumption)</dt><dd>{{ 'Unknown' if debt.new_purchases_expected is none else 'Yes' if debt.new_purchases_expected else 'No' }}</dd>{% endif %}</dl>
 <h2>Record a balance / correction</h2>
-<p>Enter the full outstanding balance, not a payment amount or adjustment. The newest as-of date wins; a later entry on the same date corrects that date. Earlier records remain visible. Backdated entries do not replace a newer-date balance. Status is not inferred from a zero balance.</p>
+<p>Enter the full outstanding balance. The newest as-of date wins, and a later entry on the same date corrects that date. Earlier records remain visible.</p>
 {% else %}
 <div class="table-wrap"><table><thead><tr><th>Debt</th><th>Type / status</th><th>Outstanding balance</th><th>APR</th><th>Next due</th></tr></thead><tbody>
 {% for item in debts %}{% set balance=balances.get(item.id) %}<tr><td><a href="{{ url_for('debts.inventory',debt_id=item.id) }}">{{ item.name }}</a></td><td>{{ kinds[item.debt_type] }} / {{ item.status.replace('_',' ') }}</td><td>{% if balance %}${{ money(balance.amount_cents) }} as of {{ balance.balance_date }}{% else %}Unknown{% endif %}</td><td>{{ apr_text(item.apr_units) }}</td><td>{{ item.next_due_date or 'Unknown' }}</td></tr>{% else %}<tr><td colspan="5">No debts recorded yet.</td></tr>{% endfor %}</tbody></table></div>
@@ -42,6 +42,9 @@
 <label>Outstanding balance ($) {{ '(required)' if debt else '(optional)' }} <input name="balance" inputmode="decimal" value="{{ values.get('balance','') }}" {% if debt %}required{% endif %}></label>
 <label>Balance as-of date <input type="date" name="balance_date" max="{{ today }}" value="{{ values.get('balance_date',today) }}" {% if debt %}required{% endif %}></label>
 <label>Balance source / correction reason (required when recording a balance) <textarea name="note" maxlength="500" {% if debt %}required{% endif %}>{{ values.get('note','') }}</textarea></label>
+{% if debt and debt.status == 'active' %}
+<label><input type="checkbox" name="mark_paid_off" value="yes" {% if values.get('mark_paid_off') == 'yes' %}checked{% endif %}> Mark paid off using this lender-confirmed $0 balance. This stops funding plans for the linked bill and keeps its payment history.</label>
+{% endif %}
 <label><input type="checkbox" name="confirm" value="yes" required> Confirm saving these facts and preserving balance history. This does not record a payment.</label>
 <button type="submit">{{ 'Save balance entry' if debt else 'Create debt account' }}</button></form>
 {% if debt %}<h2>Balance history</h2><div class="table-wrap"><table><thead><tr><th>Entry</th><th>As of</th><th>Outstanding</th><th>Source / reason</th><th>Audit</th></tr></thead><tbody>{% for row in history %}<tr><td>#{{ row.id }}</td><td>{{ row.balance_date }}</td><td>${{ money(row.amount_cents) }}</td><td>{{ row.note }}</td><td>Recorded {{ row.created_at }} UTC{% if row.supersedes_id %}; corrects entry #{{ row.supersedes_id }}{% endif %}</td></tr>{% else %}<tr><td colspan="5">No balance recorded. Outstanding balance is unknown.</td></tr>{% endfor %}</tbody></table></div>{% endif %}

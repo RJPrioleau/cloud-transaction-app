@@ -8,6 +8,7 @@ from bill_models import BillOccurrence, BillSchedule
 from bill_repository import create_bill, validate_bill
 from recurring_dates import scheduled_dates
 from debt_models import DebtBillLink
+from debt_repository import paid_off_bill_schedules
 
 
 def month_start(day):
@@ -83,7 +84,7 @@ def materialize_monthly_bills(session, start, days):
     if type(days) is not int or not 1 <= days <= 365:
         raise ValueError("Choose a whole number of days from 1 to 365.")
     end = start + timedelta(days=days)
-    for schedule in session.scalars(select(BillSchedule)):
+    for schedule in session.scalars(select(BillSchedule).where(BillSchedule.id.not_in(paid_off_bill_schedules()))):
         existing = {r.bill_month for r in session.scalars(select(BillOccurrence).where(
             BillOccurrence.bill_schedule_id == schedule.id))}
         for due in scheduled_dates(schedule.anchor_date, "monthly", start, end):

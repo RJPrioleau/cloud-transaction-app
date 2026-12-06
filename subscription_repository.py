@@ -2,12 +2,13 @@
 from datetime import date, timedelta
 import json
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from bill_models import BillOccurrence, SubscriptionChange, SubscriptionSchedule
 from bill_repository import create_bill, validate_bill
 from recurring_dates import scheduled_dates
 from monthly_bill_repository import materialize_monthly_bills
+from debt_repository import paid_off_bill_schedules
 
 _UNSET = object()
 
@@ -101,7 +102,9 @@ def outgoing_forecast(session, start, days):
     materialize_subscriptions(session, start, days)
     materialize_monthly_bills(session, start, days)
     rows = list(session.scalars(select(BillOccurrence).where(
-        BillOccurrence.due_date >= start, BillOccurrence.due_date < start + timedelta(days=days)
+        BillOccurrence.due_date >= start, BillOccurrence.due_date < start + timedelta(days=days),
+        or_(BillOccurrence.bill_schedule_id.is_(None),
+            BillOccurrence.bill_schedule_id.not_in(paid_off_bill_schedules())),
     ).order_by(BillOccurrence.due_date, BillOccurrence.name, BillOccurrence.id)))
     schedules = list(session.scalars(select(SubscriptionSchedule).order_by(SubscriptionSchedule.name, SubscriptionSchedule.id)))
     covering_bills = {bill.id: bill.name for bill in session.scalars(

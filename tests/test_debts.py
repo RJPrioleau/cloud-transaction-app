@@ -17,6 +17,16 @@ from debt_models import DebtAccount, DebtBalance
 from debt_repository import (create_debt, record_debt_balance, debt_history,
     latest_debt_balances, parse_apr, inventory_fields)
 from debt_routes import debts
+from bill_funding_lab import funding_plan
+from bill_funding_models import BillSetAside, SentBillPayment
+from bill_models import BillOccurrence
+from bill_repository import create_bill
+from debt_bill_repository import save_debt_bill_link
+from funding_checklist import checklist
+from income_repository import create_income_source, create_official_pay_date
+from monthly_bill_repository import enable_monthly_bill
+from paycheck_preview import paycheck_preview
+from subscription_repository import outgoing_forecast
 
 
 class DebtTests(unittest.TestCase):
@@ -92,6 +102,51 @@ class DebtTests(unittest.TestCase):
             self.assertEqual(db.get(DebtAccount, other.id).status, 'active')
             self.assertEqual(latest_debt_balances(db)[debt.id].amount_cents, 0)
         self.assertIn(b'$0.00', self.client.get('/debts/' + debt.id).data)
+
+    def test_confirmed_payoff_stops_linked_planning_and_preserves_existing_records(self):
+        today = date.today()
+        debt = self.create()
+        initial = self.balance(debt)
+        with session_scope(self.engine) as db:
+            account = create_account(db, 'Example checking')
+            payroll = create_income_source(db, 'Paycheck')
+            payroll.expected_net_cents = 100000
+            for offset in (0, 14, 28):
+                create_official_pay_date(db, payroll.id, today + timedelta(days=offset))
+            bill = create_bill(db, 'Example loan bill', 10000, today + timedelta(days=1), 0,
+                               payment_account_id=account.id)
+            schedule = enable_monthly_bill(db, bill, 10000, confirmed=True)
+            save_debt_bill_link(db, debt.id, schedule.id, 10000, expected_revision=0,
+                                request_key='test-link', note='Lender payment', confirmed=True)
+            key = f'monthly:{schedule.id}:{bill.bill_month}'
+            db.add(BillSetAside(bill_key=key, bill_name=bill.name, account_id=account.id,
+                               amount_cents=10000, kept_cents=10000))
+            db.add(SentBillPayment(bill_key=key, active_key=key, occurrence_id=bill.id, bill_name=bill.name,
+                                   account_id=account.id, amount_cents=10000, sent_date=today))
+            self.assertTrue(checklist(db, today)['rows'])
+        path = '/debts/' + debt.id
+        token = self.token(path)
+        self.assertIn(b'Mark paid off', self.client.get(path).data)
+        form = dict(token=token, confirm='yes', previous=initial.id,
+                    balance_date=str(today), note='Final lender statement')
+        self.assertEqual(self.client.post(path, data=dict(form, balance='1', mark_paid_off='yes')).status_code, 400)
+        self.assertEqual(self.client.post(path, data=dict(
+            form, balance='0', mark_paid_off='yes', balance_date=str(today - timedelta(days=1)))).status_code, 400)
+        self.assertEqual(self.client.post(path, data=dict(form, balance='0', mark_paid_off='yes')).status_code, 303)
+        with session_scope(self.engine) as db:
+            self.assertEqual(db.get(DebtAccount, debt.id).status, 'paid_off')
+            self.assertEqual([(row.amount_cents, row.note) for row in debt_history(db, debt.id)],
+                             [(0, 'Final lender statement'), (10000, 'Statement / correction')])
+            self.assertEqual(checklist(db, today)['rows'], [])
+            self.assertEqual(outgoing_forecast(db, today, 90)['rows'], [])
+            self.assertEqual(paycheck_preview(db, today)['gaps'], [])
+            plan = funding_plan(db, 'current', '', today)
+            self.assertEqual(plan['groups'], {})
+            self.assertEqual([row.bill_key for row in plan['pending']], [key])
+            self.assertEqual([row.bill_key for row in plan['active']], [key])
+            saved = list(db.scalars(select(BillOccurrence)))
+            self.assertEqual([row.id for row in saved], [bill.id])
+            self.assertEqual((saved[0].amount_cents, saved[0].funding_needed_cents), (10000, 0))
 
     def test_all_debt_types_and_card_assumptions_are_independent(self):
         for kind in ('credit_card', 'vehicle_loan', 'personal_loan', 'other_installment', 'other_revolving'):

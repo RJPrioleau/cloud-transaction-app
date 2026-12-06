@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from sqlalchemy import select, update
 
-from debt_models import DebtAccount, DebtBalance
+from debt_models import DebtAccount, DebtBalance, DebtBillLink
 from income_repository import parse_net_cents
 
 DEBT_TYPES = {
@@ -95,8 +95,14 @@ def latest_debt_balances(db):
     return result
 
 
+def paid_off_bill_schedules():
+    return (select(DebtBillLink.bill_schedule_id)
+            .join(DebtAccount, DebtAccount.id == DebtBillLink.debt_id)
+            .where(DebtAccount.status == 'paid_off'))
+
+
 def record_debt_balance(db, debt_id, amount_cents, balance_date, note, *, request_key=None,
-                        expected_version=None, check_version=False, today=None):
+                        expected_version=None, check_version=False, today=None, mark_paid_off=False):
     if type(amount_cents) is not int or not 0 <= amount_cents <= MAX_CENTS:
         raise ValueError('Enter a nonnegative outstanding balance in whole cents.')
     if not isinstance(balance_date, date) or isinstance(balance_date, datetime) or balance_date > (today or date.today()):
@@ -107,12 +113,19 @@ def record_debt_balance(db, debt_id, amount_cents, balance_date, note, *, reques
     # Acquire the same local SQLite write protection used by transfer/import reviews.
     db.execute(update(DebtAccount).where(DebtAccount.id == debt_id).values(name=DebtAccount.name))
     db.expire_all()
-    if db.get(DebtAccount, debt_id) is None:
+    debt = db.get(DebtAccount, debt_id)
+    if debt is None:
         raise ValueError('Debt account not found.')
     history = debt_history(db, debt_id)
     current = history[0] if history else None
     if check_version and expected_version != (current.id if current else None):
         raise ValueError('The debt balance changed. Review the refreshed history and confirm again.')
+    if mark_paid_off:
+        if amount_cents != 0:
+            raise ValueError('Mark paid off requires a lender-confirmed zero balance.')
+        if current and balance_date < current.balance_date:
+            raise ValueError('Mark paid off using a balance dated on or after the latest recorded balance.')
+        debt.status = 'paid_off'
     prior = next((row for row in history if row.balance_date == balance_date), None)
     balance = DebtBalance(debt_id=debt_id, amount_cents=amount_cents, balance_date=balance_date,
         note=note, supersedes_id=prior.id if prior else None, request_key=request_key or str(uuid4()))

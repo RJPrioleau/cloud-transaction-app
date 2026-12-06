@@ -3,7 +3,7 @@ from datetime import date, datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from database import Base
 
@@ -66,6 +66,7 @@ class DebtBillLink(Base):
     __table_args__ = (CheckConstraint('baseline_cents >= 0', name='ck_debt_link_baseline'),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     debt_id: Mapped[str] = mapped_column(String(36), ForeignKey('debt_accounts.id', ondelete='RESTRICT'), unique=True)
+    debt: Mapped[DebtAccount] = relationship(lazy='selectin')
     bill_schedule_id: Mapped[str] = mapped_column(String(36), ForeignKey('bill_schedules.id', ondelete='RESTRICT'), unique=True)
     baseline_cents: Mapped[int] = mapped_column(BigInteger)
     revision: Mapped[int] = mapped_column(Integer, default=1)

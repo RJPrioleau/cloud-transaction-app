@@ -59,8 +59,12 @@ class BillOccurrence(Base):
         return self.due_date - timedelta(days=self.funding_buffer_days)
 
     @property
+    def linked_debt_paid_off(self):
+        return bool(self.debt_plan and self.debt_plan.debt.status == 'paid_off')
+
+    @property
     def funding_needed_cents(self):
-        if not self.charge_is_owed:
+        if not self.charge_is_owed or self.linked_debt_paid_off:
             return 0
         if self.debt_plan and self.due_date > date.today():
             return self.debt_plan.baseline_cents
