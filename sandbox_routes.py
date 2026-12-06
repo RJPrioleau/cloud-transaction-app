@@ -21,7 +21,7 @@ def configure_sandbox(app, workspace, test_workbook=None):
     def isolate_legacy_upload():
         if request.endpoint == "home":
             return redirect(url_for("sandbox.index"))
-        if request.endpoint in {"upload", "reset_test", "download"}:
+        if request.endpoint in {"upload", "confirm_upload_categories", "reset_test", "download"}:
             abort(404)
 
     @app.after_request

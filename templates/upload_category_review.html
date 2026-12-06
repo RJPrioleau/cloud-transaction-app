@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Review unmatched transactions</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; max-width: 66rem; margin: 2rem auto; padding: 0 1rem; }
+    article { border-bottom: 1px solid #cbdad6; padding: 1rem 0; }
+    h2 { font-size: 1rem; overflow-wrap: anywhere; }
+    input, button { font: inherit; }
+    label { display: block; margin: .5rem 0; }
+    input[type="text"] { width: min(100%, 35rem); }
+    [role="alert"] { color: #a00; }
+  </style>
+</head>
+<body>
+  {% include 'workspace_nav.html' %}
+  <h1>Review unmatched transactions</h1>
+  <p>Choose a Budget Name for each row, or enter MISC to leave it uncategorized. Use the same spelling as your budget category in Sheets.</p>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="{{ url_for('confirm_upload_categories') }}">
+    <input type="hidden" name="key" value="{{ key }}">
+    <datalist id="category-choices">{% for choice in choices %}<option value="{{ choice }}">{% endfor %}</datalist>
+    {% for index in staged.indices %}
+    {% set row = staged.transactions[index] %}
+    {% set category = 'category_' ~ index %}
+    {% set prefix = 'prefix_' ~ index %}
+    {% set remember = 'remember_' ~ index %}
+    <article aria-labelledby="description_{{ index }}">
+      <h2 id="description_{{ index }}">{{ row.description }}</h2>
+      <p>{{ row.date.strftime('%Y-%m-%d') }} · {{ row.account }} · ${{ '%.2f' | format(row.amount) }}</p>
+      <label>Budget Name <input type="text" name="{{ category }}" list="category-choices" value="{{ values.get(category, '') }}" maxlength="200" required></label>
+      {% if staged.mode != 'TEST' %}
+      <details{% if values.get(remember) %} open{% endif %}>
+        <summary>Remember for future uploads</summary>
+        <label><input type="checkbox" name="{{ remember }}" value="yes"{% if values.get(remember) %} checked{% endif %}> Save a rule for this category</label>
+        <label>Start of bank description <input type="text" name="{{ prefix }}" maxlength="200" value="{{ values.get(prefix, row.description[:200]) }}"></label>
+        <p>Keep the part that identifies the merchant. You can remove changing details at the end.</p>
+      </details>
+      {% endif %}
+    </article>
+    {% endfor %}
+    <p><button type="submit">Post reviewed upload to Sheets</button> <a href="{{ url_for('home') }}">Back to Upload</a></p>
+  </form>
+</body>
+</html>

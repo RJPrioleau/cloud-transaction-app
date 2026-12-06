@@ -1,12 +1,17 @@
 import csv
 import io
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 from app import app
+from alembic import command
+from alembic.config import Config
+from category_rules import load_rules
+from database import PROJECT_ROOT
 
 
 class UploadRouteTests(unittest.TestCase):
@@ -20,6 +25,53 @@ class UploadRouteTests(unittest.TestCase):
         self.assertIn(b'action="/upload"', response.data)
         self.assertIn(b'multipart/form-data', response.data)
 
+    def test_unmatched_upload_reviews_only_new_rows_and_can_remember_one_rule(self):
+        sheet = Mock()
+        duplicate = [""] * 16
+        duplicate[7], duplicate[10], duplicate[14], duplicate[15] = (
+            "01/04/2027", "3.00", "SoFi Checking (2695)", "Unmatched duplicate")
+        sheet.get_all_values.return_value = [[""]] * 68 + [duplicate]
+
+        def upload(rows):
+            return self.client.post("/upload", data={
+                "file": (io.BytesIO(("Date,Description,Amount\n" + rows).encode()), "SoFi Checking-2695.csv"),
+            })
+
+        original = Path.cwd()
+        with tempfile.TemporaryDirectory() as temporary:
+            db_url = "sqlite:///" + str(Path(temporary) / "review.sqlite3")
+            config = Config(str(PROJECT_ROOT / "alembic.ini"))
+            config.attributes["database_url"] = db_url
+            command.upgrade(config, "head")
+            try:
+                os.chdir(temporary)
+                Path("credentials.json").write_text("{}", encoding="utf-8")
+                with patch("app.CREDENTIALS_FILE", "credentials.json"), patch.dict(
+                        app.config, DATABASE_URL=db_url, BUDGET_WORKBOOK_IDS={"2027": "january-test-workbook-id"}), patch(
+                        "app.open_budget_worksheet", return_value=sheet):
+                    preview = upload("01/01/2027,SHELL GAS,-10.00\n01/02/2027,Corner Mart 123,-5.00\n"
+                                     "01/03/2027,One-off store,-2.00\n01/04/2027,Unmatched duplicate,-3.00\n")
+                    self.assertIn(b"Review unmatched transactions", preview.data)
+                    self.assertNotIn(b"SHELL GAS", preview.data)
+                    self.assertNotIn(b"Unmatched duplicate", preview.data)
+                    sheet.batch_update.assert_not_called()
+                    key = re.search(rb'name="key" value="([^"]+)"', preview.data)[1].decode()
+                    values = dict(key=key, category_1="Groceries", prefix_1="Corner Mart", remember_1="yes")
+                    self.assertEqual(self.client.post("/upload/review", data=values).status_code, 400)
+                    sheet.batch_update.assert_not_called()
+                    values["category_2"] = "Household"
+                    result = self.client.post("/upload/review", data=values)
+                    self.assertIn(b"Processed 4 transactions", result.data)
+                    self.assertIn({"range": "I70:I72", "values": [["Gas"], ["Groceries"], ["Household"]]},
+                                  sheet.batch_update.call_args.args[0])
+                    self.assertEqual([(row.prefix, row.category) for row in load_rules(db_url)],
+                                     [("corner mart", "Groceries")])
+                    self.assertEqual(self.client.post("/upload/review", data=values).status_code, 400)
+                    future = upload("01/05/2027,CORNER MART 999,-8.00\n")
+                    self.assertIn(b"Processed 1 transactions", future.data)
+                    self.assertIn({"range": "I70:I70", "values": [["Groceries"]]}, sheet.batch_update.call_args.args[0])
+            finally:
+                os.chdir(original)
     def test_mixed_posted_years_are_preflighted_and_written_separately(self):
         workbook_ids = {"2026": "december-test-workbook-id", "2027": "january-test-workbook-id"}
         december, january = Mock(), Mock()

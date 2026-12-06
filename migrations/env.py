@@ -8,6 +8,7 @@ import import_models
 import debt_models
 import bill_funding_models
 import expense_models
+import category_rules
 
 
 config = context.config

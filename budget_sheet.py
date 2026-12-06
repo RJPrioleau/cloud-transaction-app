@@ -59,7 +59,7 @@ def import_transactions_to_worksheet(worksheet, transactions):
     return results[0][1:]
 
 
-def import_transaction_groups(groups):
+def import_transaction_groups(groups, review=None):
     """Read and prepare all destinations before applying any worksheet writes."""
     with worksheet_write_lock:
         plans = []
@@ -73,6 +73,9 @@ def import_transaction_groups(groups):
                     raise
                 raise ValueError(f"Could not check {label}. No worksheet writes were attempted.") from unavailable
             plans.append((label, worksheet, updates, added, duplicates))
+
+        if review is not None:
+            review([item for _, _, _, added, _ in plans for item in added])
 
         results = []
         for label, worksheet, updates, added, duplicates in plans:

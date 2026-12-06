@@ -21,7 +21,10 @@ from import_routes import imports
 from debt_routes import debts
 from funding_routes import funding
 from expense_routes import expenses
-from transaction_processor import MONTH_CHOICES
+from transaction_processor import CATEGORY_RULES, MONTH_CHOICES
+from category_rules import category_choices, load_rules, normalized_description, remember_rules
+from upload_category_review import (PendingUpload, ReviewRequired, apply_review, finish_review,
+                                    get_review, queue_review, require_categories)
 from workbook_routing import WorkbookDestination, annual_destination
 
 
@@ -112,90 +115,149 @@ def upload():
         if validation_error is not None:
             return validation_error
 
-        # ===== GOOGLE SHEETS =====
-        if not os.path.isfile(CREDENTIALS_FILE):
-            return render_template(
-                "missing_credentials.html", credentials_path=CREDENTIALS_FILE
-            )
-
-        groups = {}
-        for transaction in all_transactions:
-            destination = (WorkbookDestination(SPREADSHEET_NAME, "TEST") if mode == "TEST" else
-                           annual_destination(app.config, transaction["date"]))
-            groups.setdefault(destination, []).append(transaction)
-        if not groups:
-            return render_template("upload_error.html", error_message="No eligible transactions were found."), 400
-        sheets, resolved_years = [], {}
-        for destination, transactions in groups.items():
-            try:
-                worksheet = destination.open(open_budget_worksheet, CREDENTIALS_FILE)
-            except Exception as unavailable:
-                raise ValueError(f"Could not open {destination.label}. No worksheet writes were attempted.") from unavailable
-            resolved_id = getattr(worksheet, "spreadsheet_id", None)
-            if isinstance(resolved_id, str) and mode != "TEST":
-                year = transactions[0]["date"].year
-                if resolved_years.setdefault(resolved_id, year) != year:
-                    raise ValueError("Two years resolve to the same workbook. No worksheet writes were attempted.")
-            sheets.append((destination.label, worksheet, transactions))
-
-        new_transactions, duplicate_transactions, destinations = [], [], []
-        for label, added, duplicates in import_transaction_groups(sheets):
-            destinations.append(dict(label=label, added=len(added), duplicates=len(duplicates)))
-            new_transactions.extend(added)
-            duplicate_transactions.extend(duplicates)
-        month = next(iter(groups)).month if len(groups) == 1 else "MULTI"
-
-        total_added_amount = sum(float(item["amount"]) for item in new_transactions)
-        total_duplicate_amount = sum(float(item["amount"]) for item in duplicate_transactions)
-
-        # ===== REPORT FILE =====
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        report_filename = f"transaction_report_{month}_{timestamp}.csv"
-        report_path = os.path.join(report_folder, report_filename)
-
-        write_transaction_report_csv(report_path, new_transactions, duplicate_transactions)
-
-        # ===== LOGGING =====
-        log_file_path = os.path.join(log_folder, "upload_log.csv")
-        append_upload_log_csv(
-            log_file_path,
-            build_upload_log_row(
-                datetime.now(),
-                month,
-                len(files),
-                len(all_transactions),
-                len(new_transactions),
-                len(duplicate_transactions),
-                report_filename,
-            ),
-        )
-
-        # ===== HTML OUTPUT =====
-        report_html = build_transaction_report_html(
-            new_transactions,
-            duplicate_transactions,
-        )
-
-        return render_template(
-            "report.html",
-            processed_count=len(all_transactions),
-            file_count=len(files),
-            month=month,
-            destinations=destinations,
-            added_count=len(new_transactions),
-            duplicate_count=len(duplicate_transactions),
-            total_added_amount=total_added_amount,
-            total_duplicate_amount=total_duplicate_amount,
-            report_html=report_html,
-            budget_summary=build_budget_summary(new_transactions, duplicate_transactions),
-            misc_review=build_misc_review(new_transactions, duplicate_transactions),
-            report_filename=report_filename,
-        )
+        if (mode != "TEST" and os.path.isfile(CREDENTIALS_FILE)
+                and any(transaction["budget_name"] == "MISC" for transaction in all_transactions)):
+            learned = load_rules(app.config.get("DATABASE_URL"))
+            for transaction in all_transactions:
+                if transaction["budget_name"] == "MISC":
+                    description = normalized_description(transaction["description"])
+                    match = next((rule for rule in learned if description.startswith(rule.prefix)), None)
+                    if match:
+                        transaction["budget_name"] = match.category
+        try:
+            return post_upload(all_transactions, mode, len(files))
+        except ReviewRequired as review:
+            staged = PendingUpload(all_transactions, mode, len(files), review.indices)
+            key = queue_review(staged, session.get("upload_category_review"))
+            session["upload_category_review"] = key
+            return render_category_review(staged, key)
 
     except Exception as e:
         return render_template(
             "upload_error.html", error_message=str(e)
         )
+
+def post_upload(all_transactions, mode, file_count, *, approved=(), rules=None):
+    # ===== GOOGLE SHEETS =====
+    if not os.path.isfile(CREDENTIALS_FILE):
+        return render_template(
+            "missing_credentials.html", credentials_path=CREDENTIALS_FILE
+        )
+
+    groups = {}
+    for transaction in all_transactions:
+        destination = (WorkbookDestination(SPREADSHEET_NAME, "TEST") if mode == "TEST" else
+                       annual_destination(app.config, transaction["date"]))
+        groups.setdefault(destination, []).append(transaction)
+    if not groups:
+        return render_template("upload_error.html", error_message="No eligible transactions were found."), 400
+    sheets, resolved_years = [], {}
+    for destination, transactions in groups.items():
+        try:
+            worksheet = destination.open(open_budget_worksheet, CREDENTIALS_FILE)
+        except Exception as unavailable:
+            raise ValueError(f"Could not open {destination.label}. No worksheet writes were attempted.") from unavailable
+        resolved_id = getattr(worksheet, "spreadsheet_id", None)
+        if isinstance(resolved_id, str) and mode != "TEST":
+            year = transactions[0]["date"].year
+            if resolved_years.setdefault(resolved_id, year) != year:
+                raise ValueError("Two years resolve to the same workbook. No worksheet writes were attempted.")
+        sheets.append((destination.label, worksheet, transactions))
+
+    new_transactions, duplicate_transactions, destinations = [], [], []
+    for label, added, duplicates in import_transaction_groups(sheets, review=require_categories(all_transactions, approved)):
+        destinations.append(dict(label=label, added=len(added), duplicates=len(duplicates)))
+        new_transactions.extend(added)
+        duplicate_transactions.extend(duplicates)
+    remember_rules(app.config.get("DATABASE_URL"), rules or {})
+    month = next(iter(groups)).month if len(groups) == 1 else "MULTI"
+
+    total_added_amount = sum(float(item["amount"]) for item in new_transactions)
+    total_duplicate_amount = sum(float(item["amount"]) for item in duplicate_transactions)
+
+    # ===== REPORT FILE =====
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    report_filename = f"transaction_report_{month}_{timestamp}.csv"
+    report_path = os.path.join("reports", report_filename)
+
+    write_transaction_report_csv(report_path, new_transactions, duplicate_transactions)
+
+    # ===== LOGGING =====
+    log_file_path = os.path.join("logs", "upload_log.csv")
+    append_upload_log_csv(
+        log_file_path,
+        build_upload_log_row(
+            datetime.now(),
+            month,
+            file_count,
+            len(all_transactions),
+            len(new_transactions),
+            len(duplicate_transactions),
+            report_filename,
+        ),
+    )
+
+    # ===== HTML OUTPUT =====
+    report_html = build_transaction_report_html(
+        new_transactions,
+        duplicate_transactions,
+    )
+
+    return render_template(
+        "report.html",
+        processed_count=len(all_transactions),
+        file_count=file_count,
+        month=month,
+        destinations=destinations,
+        added_count=len(new_transactions),
+        duplicate_count=len(duplicate_transactions),
+        total_added_amount=total_added_amount,
+        total_duplicate_amount=total_duplicate_amount,
+        report_html=report_html,
+        budget_summary=build_budget_summary(new_transactions, duplicate_transactions),
+        misc_review=build_misc_review(new_transactions, duplicate_transactions),
+        report_filename=report_filename,
+    )
+
+
+def render_category_review(staged, key, error=None, status=200):
+    choices = {name for _, name in CATEGORY_RULES} | {"Apple Music", "iCloud +", "MISC"}
+    if staged.mode != "TEST":
+        choices |= category_choices(app.config.get("DATABASE_URL"))
+        choices |= {rule.category for rule in load_rules(app.config.get("DATABASE_URL"))}
+    return render_template("upload_category_review.html", staged=staged, key=key,
+                           choices=sorted(choices, key=str.casefold), values=request.form,
+                           error=error), status
+
+
+@app.post("/upload/review")
+def confirm_upload_categories():
+    key = session.get("upload_category_review", "")
+    if not key or not secrets.compare_digest(key, request.form.get("key", "")):
+        return "Upload review expired. Reopen Upload and select your files again.", 400
+    staged = get_review(key)
+    if staged is None:
+        return "Upload review expired. Reopen Upload and select your files again.", 400
+    with staged.lock:
+        if get_review(key) is not staged:
+            return "This review is no longer available. Check the upload report or re-upload the files.", 409
+        try:
+            transactions, rules = apply_review(staged, request.form)
+            existing = {rule.prefix: rule.category for rule in load_rules(app.config.get("DATABASE_URL"))} if rules else {}
+            if any(prefix in existing and existing[prefix] != category for prefix, category in rules.items()):
+                raise ValueError("That prefix already has a different rule. Adjust the prefix or use a one-time category.")
+            result = post_upload(transactions, staged.mode, staged.file_count, approved=staged.indices, rules=rules)
+        except ReviewRequired:
+            return render_category_review(staged, key, "The worksheet changed. Re-upload the files to review any newly unmatched rows.", 409)
+        except ValueError as invalid:
+            return render_category_review(staged, key, str(invalid), 400)
+        except Exception:
+            app.logger.exception("Reviewed upload could not be confirmed")
+            return render_category_review(staged, key, "The upload could not be confirmed. Retry to check for existing rows before posting again.", 503)
+        finish_review(key)
+        session.pop("upload_category_review", None)
+        return result
+
 
 @app.route("/download/<filename>")
 def download_file(filename):
