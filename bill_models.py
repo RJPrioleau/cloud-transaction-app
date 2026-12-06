@@ -43,6 +43,7 @@ class BillOccurrence(Base):
     amount_basis: Mapped[str | None] = mapped_column(String(16))
     payment_account_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("payment_accounts.id", ondelete="RESTRICT"))
     payment_account: Mapped[PaymentAccount | None] = relationship(lazy="selectin")
+    bill_schedule: Mapped["BillSchedule | None"] = relationship(lazy="selectin")
     debt_plan: Mapped[DebtBillLink | None] = relationship(
         primaryjoin='BillOccurrence.bill_schedule_id == foreign(DebtBillLink.bill_schedule_id)',
         viewonly=True, uselist=False, lazy='selectin')
@@ -118,6 +119,7 @@ class BillSchedule(Base):
     name: Mapped[str] = mapped_column(String(200))
     anchor_date: Mapped[date] = mapped_column(Date)
     starting_estimate_cents: Mapped[int] = mapped_column(BigInteger)
+    frequency: Mapped[str] = mapped_column(String(16), server_default="monthly")
     funding_buffer_days: Mapped[int] = mapped_column(Integer)
     payment_account_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("payment_accounts.id", ondelete="RESTRICT"))
     sheets_category: Mapped[str | None] = mapped_column(String(200))

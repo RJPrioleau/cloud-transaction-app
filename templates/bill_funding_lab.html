@@ -65,6 +65,22 @@
   {% if plan.cutoff %}
   <section>
     <h2>Fund bills by destination</h2>
+    <details>
+      <summary>Annual bill savings{% if plan.annual_account_id %} · {{ plan.accounts[plan.annual_account_id].name }}{% endif %}</summary>
+      <form method="post" class="controls">
+        <input type="hidden" name="token" value="{{ token }}">
+        <input type="hidden" name="version" value="{{ plan.version }}">
+        <label class="field">Main savings for annual bills and yearly subscriptions
+          <select name="annual_account" required>
+            <option value="">Choose main savings</option>
+            {% for id, account in plan.accounts.items() if account.kind == 'account' %}
+            <option value="{{ id }}" {% if id == plan.annual_account_id %}selected{% endif %}>{{ account.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button name="action" value="save_annual_savings">Save main savings</button>
+      </form>
+    </details>
     {% if plan.unassigned or default_id %}
     <form method="get" class="controls">
       <input type="hidden" name="cycle" value="{{ cycle }}">
@@ -145,10 +161,23 @@
               <small>Lender remaining due ${{ money(row.debt_plan.remaining) }} · Optional extra ${{ money(row.debt_plan.extra) }}</small>
               {% endif %}
               {% if row.fee_cents and not row.sent %}<small>Includes ${{ money(row.fee_cents) }} payment fee</small>{% endif %}
+              {% if row.annual_target and not row.sent %}
+              <small>Annual renewal ${{ money(row.amount_cents) }} · ${{ money(row.renewal_remaining) }} still needed for renewal</small>
+              {% endif %}
             </td>
             <td>{{ row.due_date }}</td><td>{{ row.deadline }}</td>
-            <td class="amount">${{ money(row.amount_cents) }}</td><td class="amount">${{ money(row.assigned) }}</td>
-            <td class="amount">{% if row.sent and row.sent.cleared_at %}Cleared{% elif row.sent %}Sent{% elif row.remaining %}${{ money(row.remaining) }}{% elif row.debt_plan and not row.amount_cents %}No payment planned{% else %}Funded{% endif %}
+            <td class="amount">
+              {% if row.annual_target and not row.sent %}
+                ${{ money(row.annual_target.target) }}
+                <small>{{ 'Renewal funding due this cycle' if row.annual_target.due_now else row.annual_target.month.strftime('%b %Y') + ' target' }}</small>
+              {% else %}${{ money(row.amount_cents) }}{% endif %}
+            </td><td class="amount">${{ money(row.assigned) }}</td>
+            <td class="amount">{% if row.sent and row.sent.cleared_at %}Cleared{% elif row.sent %}Sent{% elif row.remaining %}${{ money(row.remaining) }}{% elif row.annual_target and row.renewal_remaining %}Monthly target met{% elif row.debt_plan and not row.amount_cents %}No payment planned{% else %}Funded{% endif %}
+              {% if row.annual_target and row.remaining and not row.conflict and not row.sent %}
+              <label class="field">Set aside now ($)
+                <input name="annual_amount_{{ row.key }}" inputmode="decimal" value="{{ money(row.remaining) }}" data-annual-amount>
+              </label>
+              {% endif %}
               {% if row.excess %}<small>${{ money(row.excess) }} above plan</small>{% endif %}
             </td>
           </tr>
@@ -184,7 +213,7 @@
         <button name="action" value="release_debt_excess">Release ${{ money(row.excess) }} excess for {{ row.name }}</button>
       </form>
       {% endfor %}
-      {% for row in rows if row.assigned and not row.sent and not row.remaining and not row.conflict and (not row.debt_plan or row.amount_cents) %}
+      {% for row in rows if row.assigned and not row.sent and not row.renewal_remaining and not row.conflict and ((not row.debt_plan and not row.annual) or row.amount_cents) %}
       <details>
         <summary>Record payment sent for {{ row.name }}</summary>
         <form method="post" class="controls">
@@ -192,7 +221,7 @@
           <input type="hidden" name="version" value="{{ plan.version }}">
           <input type="hidden" name="destination" value="{{ id }}">
           <input type="hidden" name="bill_key" value="{{ row.key }}">
-          <label class="field">Amount sent ($)<input name="sent_amount" inputmode="decimal" value="{{ money(row.amount_cents or row.assigned) }}" {% if row.debt_plan or row.fee_cents %}readonly{% endif %} required></label>
+          <label class="field">Amount sent ($)<input name="sent_amount" inputmode="decimal" value="{{ money(row.amount_cents or row.assigned) }}" {% if row.debt_plan or row.fee_cents or row.annual %}readonly{% endif %} required></label>
           <label class="field">Date sent<input name="sent_date" type="date" value="{{ plan.today }}" max="{{ plan.today }}" required></label>
           <button name="action" value="sent">Mark Sent from {{ plan.accounts[id].name }}</button>
         </form>
@@ -317,18 +346,31 @@
       if (!keep) continue;
       const move = form.elements.transfer_amount;
       move.readOnly = true;
-      function refresh() {
-        const selected = form.querySelectorAll('input[data-cents]:checked');
-        const total = Array.from(selected).reduce((sum, bill) => sum + BigInt(bill.dataset.cents), 0n);
-        const value = keep.value.trim() || '0';
+      function parseCents(value) {
         const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value);
-        const kept = match ? BigInt(match[1]) * 100n + BigInt((match[2] || '').padEnd(2, '0')) : null;
+        return match ? BigInt(match[1]) * 100n + BigInt((match[2] || '').padEnd(2, '0')) : null;
+      }
+      function refresh() {
+        const bills = form.querySelectorAll('input[data-cents]');
+        let total = 0n;
+        for (const bill of bills) {
+          const maximum = BigInt(bill.dataset.cents);
+          const annual = bill.closest('tr').querySelector('[data-annual-amount]');
+          const amount = annual ? parseCents(annual.value.trim()) : maximum;
+          const valid = amount !== null && amount > 0n && amount <= maximum;
+          if (annual) {
+            annual.disabled = !bill.checked;
+            annual.setCustomValidity(bill.checked && !valid ? 'Enter a positive amount up to the remaining target.' : '');
+          }
+          if (bill.checked && valid) total += amount;
+        }
+        const kept = parseCents(keep.value.trim() || '0');
         keep.setCustomValidity(kept === null || kept > total ? 'Enter an amount between zero and the selected bills total.' : '');
         const remaining = kept !== null && kept <= total ? total - kept : 0n;
         move.value = String(remaining / 100n) + '.' + String(remaining % 100n).padStart(2, '0');
         form.elements.source.required = remaining > 0n;
         form.elements.transfer_date.required = remaining > 0n;
-        form.querySelector('button').disabled = selected.length === 0;
+        form.querySelector('button').disabled = total === 0n;
       }
       form.addEventListener('input', refresh);
       refresh();

@@ -12,6 +12,8 @@ The default upload splits mixed files by posted year and month and checks all re
 
 Open **Paycheck funding preview** in Bill Pay Lab to see suggested bill set-asides, expected dollars left per paycheck, and gaps for review. The default forecast covers 90 days. Previewing does not save transfers or set-asides.
 
+For yearly bills and subscriptions, choose your main savings account under **Annual bill savings** in Bill Pay Lab. The Lab shows a monthly target, supports partial set-asides, and recalculates what is left to fund before renewal.
+
 On an income source, **Project wage and per diem forecast** estimates biweekly take-home wages from your inputs and a prior pay stub. Add a confirmed first weekly deposit date to forecast per diem separately. In Saved CSV Imports, assign a regular posted deposit to its source, then confirm its scheduled payday. From the paycheck preview, open the debt comparison to choose a one-time extra from projected income after bills.
 
 ## Local test sandbox

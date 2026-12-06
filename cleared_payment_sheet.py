@@ -15,7 +15,7 @@ from transaction_processor import CATEGORY_RULES, MONTH_CHOICES, detect_account_
 def payment_schedule(db, payment):
     kind, _, remainder = payment.bill_key.partition(":")
     schedule_id = remainder.split(":", 1)[0]
-    if kind == "monthly":
+    if kind in ("monthly", "yearly"):
         return db.get(BillSchedule, schedule_id)
     if kind == "subscription":
         return db.get(SubscriptionSchedule, schedule_id)

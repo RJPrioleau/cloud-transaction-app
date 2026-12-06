@@ -17,7 +17,7 @@ from recurring_dates import scheduled_dates
 MAX_ROWS = 2000
 
 
-def checklist(db, today=None, *, window=None, include_past_due=False):
+def checklist(db, today=None, *, window=None, include_past_due=False, annual_month=None, active_annual_keys=()):
     today = today or date.today()
     accounts = list(db.scalars(select(PaymentAccount).order_by(PaymentAccount.name, PaymentAccount.id)))
     names = {a.id: a.name for a in accounts}
@@ -41,12 +41,16 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
     fee_overrides = {item.bill_key: item.fee_cents for item in db.scalars(select(BillPaymentFeeOverride))}
     monthly_schedules = {schedule.id: schedule for schedule in db.scalars(select(BillSchedule))}
     subscriptions = {schedule.id: schedule for schedule in db.scalars(select(SubscriptionSchedule))}
+    annual_cutoff = (max(cutoff, date.fromordinal(min(date.max.toordinal(), annual_month.toordinal() + 370)))
+                     if annual_month else cutoff)
     rows = []
 
     def add(key, name, amount, due, buffer, account_id, basis, virtual=False, confirmed_amount=None,
-            occurrence_id=None, debt_link=None, bill_month=None, default_fee=0):
+            occurrence_id=None, debt_link=None, bill_month=None, default_fee=0, annual=False):
         deadline = due - timedelta(days=buffer)
-        if deadline > cutoff or (window is not None and due < start and not include_past_due):
+        carried_renewal = annual and (key in active_annual_keys or f'bill:{occurrence_id}' in active_annual_keys)
+        if deadline > (annual_cutoff if annual else cutoff) or (
+                window is not None and due < start and not (include_past_due or carried_renewal)):
             return
         if len(rows) >= MAX_ROWS:
             raise ValueError('Too many eligible bill occurrences. Review schedules and funding buffers before calculating.')
@@ -64,7 +68,7 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
             basis=basis, virtual=virtual, confirmed_amount=confirmed_gross, occurrence_id=occurrence_id,
             default_fee=default_fee, fee_override=override, fee_cents=fee if
                 (amount if confirmed_amount is None else confirmed_amount) else 0,
-            debt_link_id=debt_link.id if debt_link else None, bill_month=bill_month,
+            debt_link_id=debt_link.id if debt_link else None, bill_month=bill_month, annual=annual,
             debt_plan=dict(remaining=cycle_plan.remaining_cents, extra=cycle_plan.extra_cents,
                            revision=cycle_plan.revision) if cycle_plan else None,
             past_due=due < today, funding_overdue=deadline < today))
@@ -73,7 +77,8 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
     for charge in stored:
         if charge.bill_schedule_id:
             monthly_seen.add((charge.bill_schedule_id, charge.bill_month))
-            key = f'monthly:{charge.bill_schedule_id}:{charge.bill_month}'
+            frequency = monthly_schedules[charge.bill_schedule_id].frequency
+            key = f'{frequency}:{charge.bill_schedule_id}:{charge.bill_month}'
         elif charge.subscription_schedule_id:
             subscription_seen.add((charge.subscription_schedule_id, charge.due_date))
             key = f'subscription:{charge.subscription_schedule_id}:{charge.due_date}'
@@ -87,12 +92,14 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
         basis = 'Regular debt payment baseline' if plan and charge.due_date >= today else amount_basis_text(charge)
         add(key, charge.name, amount, charge.due_date, charge.funding_buffer_days, charge.payment_account_id,
             basis, confirmed_amount=charge.amount_cents if charge.amount_confirmed_at else None, occurrence_id=charge.id,
-            debt_link=plan, bill_month=charge.bill_month, default_fee=setting.default_fee_cents)
+            debt_link=plan, bill_month=charge.bill_month, default_fee=setting.default_fee_cents,
+            annual=getattr(setting, 'frequency', None) == 'yearly')
 
     def dates(schedule, frequency):
         # Funding deadlines, not due dates, define eligibility. Generate far enough
         # beyond payday to include a later bill whose buffer ends before payday.
-        ordinal = cutoff.toordinal() + schedule.funding_buffer_days + 1
+        end = annual_cutoff if frequency == 'yearly' else cutoff
+        ordinal = end.toordinal() + schedule.funding_buffer_days + 1
         if ordinal > date.max.toordinal():
             raise ValueError('The funding window exceeds the supported calendar range.')
         return scheduled_dates(schedule.anchor_date, frequency, start, date.fromordinal(ordinal))
@@ -100,17 +107,19 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
     for schedule in monthly_schedules.values():
         if schedule.id in paid_off:
             continue
-        for due in dates(schedule, 'monthly'):
+        for due in dates(schedule, schedule.frequency):
             month = due.replace(day=1)
             if (schedule.id, month) in monthly_seen:
                 continue
             amount, basis = estimate_amount(db, schedule, month)
             label = ('Regular debt payment baseline' if schedule.id in plans else
+                     'Yearly renewal estimate' if schedule.frequency == 'yearly' else
                      'Estimated — starting estimate' if basis == 'starting' else
                      'Estimated — confirmed monthly history')
-            add(f'monthly:{schedule.id}:{month}', schedule.name, amount, due,
+            add(f'{schedule.frequency}:{schedule.id}:{month}', schedule.name, amount, due,
                 schedule.funding_buffer_days, schedule.payment_account_id, label, virtual=True,
-                debt_link=plans.get(schedule.id), bill_month=month, default_fee=schedule.default_fee_cents)
+                debt_link=plans.get(schedule.id), bill_month=month, default_fee=schedule.default_fee_cents,
+                annual=schedule.frequency == 'yearly')
     for schedule in subscriptions.values():
         if schedule.state != 'active':
             continue
@@ -118,7 +127,7 @@ def checklist(db, today=None, *, window=None, include_past_due=False):
             if (schedule.id, due) not in subscription_seen:
                 add(f'subscription:{schedule.id}:{due}', schedule.name, schedule.amount_cents, due,
                     schedule.funding_buffer_days, schedule.payment_account_id, 'Scheduled subscription', virtual=True,
-                    default_fee=schedule.default_fee_cents)
+                    default_fee=schedule.default_fee_cents, annual=schedule.frequency == 'yearly')
     rows.sort(key=lambda r: (r['past_due'], r['deadline'], r['due_date'], r['name'], r['key']))
     version = sha256(json.dumps(
         dict(payday=payday, cutoff=cutoff, rows=rows), default=str, sort_keys=True

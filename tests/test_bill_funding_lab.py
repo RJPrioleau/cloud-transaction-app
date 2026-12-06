@@ -8,7 +8,7 @@ from sqlalchemy.exc import OperationalError
 
 from account_models import AccountTransfer, PaymentAccount
 from account_repository import create_account, latest_balances, record_balance
-from bill_funding_lab import confirm_funding, funding_plan
+from bill_funding_lab import clear_sent_payment, confirm_funding, funding_plan, mark_payment_sent
 from bill_funding_models import BillSetAside, SentBillPayment
 from bill_repository import create_bill
 from database import session_scope
@@ -19,6 +19,7 @@ from import_models import ImportMovement, ImportRow
 from import_repository import apply_row, save_import
 from income_repository import create_income_source, create_official_pay_date
 from monthly_bill_repository import enable_monthly_bill
+from subscription_repository import configure_schedule
 import tests.test_account_balances as account_tests
 from tests.test_movement_review import csv_bytes
 from transaction_processor import MONTH_CHOICES
@@ -57,6 +58,99 @@ class BillFundingLabTests(unittest.TestCase):
     def token(self):
         with self.client.session_transaction() as cookie:
             return cookie["bill_lab_token"]
+
+    def test_annual_bills_use_savings_and_carry_partial_monthly_targets_to_renewal(self):
+        jan, feb, apr = date(2027, 1, 4), date(2027, 2, 6), date(2027, 4, 25)
+        due = date(2027, 4, 30)
+        with session_scope(self.engine) as db:
+            payroll = create_income_source(db, "Annual planning payroll")
+            for day in (date(2027, 1, 1), date(2027, 1, 15), date(2027, 2, 5), date(2027, 2, 19),
+                        date(2027, 4, 23), date(2027, 5, 7), date(2027, 5, 21)):
+                create_official_pay_date(db, payroll.id, day)
+            account = db.get(PaymentAccount, self.destination)
+            record_balance(db, account, 50000, jan, today=jan)
+            registration = create_bill(db, "Registration", 24000, due, 3, payment_account_id=self.checking)
+            schedule = enable_monthly_bill(db, registration, 24000, confirmed=True, today=jan, frequency="yearly")
+            service = create_bill(db, "Yearly plan", 12000, due, 3, kind="subscription")
+            configure_schedule(db, service, "yearly", 12000, due, confirmed=True, today=jan)
+            key = f"yearly:{schedule.id}:{due.replace(day=1)}"
+
+        def get_plan(day, cycle="current"):
+            with session_scope(self.engine) as db:
+                return funding_plan(db, cycle, "", today=day)
+
+        def annual_row(plan):
+            return next(row for row in plan["groups"][self.destination] if row["key"] == key)
+
+        class JanuaryDate(date):
+            @classmethod
+            def today(cls):
+                return jan
+
+        with patch("bill_funding_lab.date", JanuaryDate):
+            self.client.get(self.path)
+            configured = self.client.post(self.path, data=dict(token=self.token(), version=get_plan(jan)["version"],
+                action="save_annual_savings", annual_account=self.destination))
+            self.assertEqual(configured.status_code, 303)
+            self.assertIn(b"Set aside now", self.client.get(self.path).data)
+        january = get_plan(jan)
+        self.assertEqual(annual_row(january)["remaining"], 6000)
+        self.assertEqual([r["remaining"] for r in january["groups"][self.destination] if r["name"] == "Yearly plan"],
+                         [3000])
+        with patch("bill_funding_lab.date", JanuaryDate):
+            partial = self.client.post(self.path, data={
+                "token": self.token(), "version": january["version"], "destination": self.destination,
+                "bill": key, "keep": "20", "transfer_amount": "0", "confirm": "yes",
+                "annual_amount_" + key: "20",
+            })
+            self.assertEqual(partial.status_code, 303)
+        later_in_january = annual_row(get_plan(date(2027, 1, 16)))
+        self.assertEqual((later_in_january["annual_target"]["target"], later_in_january["remaining"]),
+                         (6000, 4000))
+        self.assertEqual(later_in_january["renewal_remaining"], 22000)
+        self.assertEqual(annual_row(get_plan(feb))["remaining"], 7334)
+        renewal = annual_row(get_plan(apr))
+        self.assertTrue(renewal["annual_target"]["due_now"])
+        self.assertEqual(renewal["remaining"], 22000)
+        with session_scope(self.engine) as db:
+            saved = db.scalar(select(BillSetAside).where(BillSetAside.bill_key == key))
+            self.assertEqual(saved.funding_month, date(2027, 1, 1))
+        class RenewalDate(date):
+            @classmethod
+            def today(cls):
+                return apr
+
+        april = get_plan(apr)
+        with session_scope(self.engine) as db:
+            confirm_funding(db, cycle="current", default_id="", version=april["version"],
+                            destination=self.destination, selected=[key], kept=22000, transfer_amount=0,
+                            source="", transfer_date=None, confirmed=True, override=False, today=apr)
+        with patch("bill_funding_lab.date", RenewalDate):
+            review = dict(cycle="current", default_id="", version=get_plan(apr)["version"])
+            with self.assertRaisesRegex(ValueError, "full annual renewal"):
+                with session_scope(self.engine) as db:
+                    mark_payment_sent(db, destination=self.destination, bill_key=key,
+                                      amount=22000, sent_date=apr, **review)
+            with session_scope(self.engine) as db:
+                mark_payment_sent(db, destination=self.destination, bill_key=key,
+                                  amount=24000, sent_date=apr, **review)
+                account = db.get(PaymentAccount, self.destination)
+                batch, _ = save_import(db, account, "registration.csv", csv_bytes([
+                    [str(apr), "Annual registration", "WITHDRAWAL", "-240.00", "260.00", "Posted"],
+                ]))
+                bank_row = db.scalar(select(ImportRow).where(ImportRow.batch_id == batch.id))
+                movement = apply_row(db, bank_row.id, confirmed=True, today=apr,
+                                     expected_versions={self.destination: latest_balances(db)[self.destination].id})
+                movement_id = movement.movement_id
+            pending = get_plan(apr)
+            with session_scope(self.engine) as db:
+                clear_sent_payment(db, cycle="current", default_id="", version=pending["version"],
+                                   payment_id=str(pending["pending"][0].id), movement_id=movement_id)
+        self.assertEqual(get_plan(apr)["reserved"][self.destination], 0)
+        may = get_plan(date(2027, 5, 8))
+        next_registration = next(row for row in may["groups"][self.destination] if row["name"] == "Registration")
+        self.assertEqual(next_registration["remaining"], 2000)
+        self.assertEqual(next_registration["assigned"], 0)
 
     def test_december_due_bill_routes_by_january_withdrawal_and_pins_retry_workbook(self):
         due, posted = date(2026, 12, 30), date(2027, 1, 2)

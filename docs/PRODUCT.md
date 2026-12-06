@@ -32,6 +32,12 @@ The Sheets test workspace uses port 5002, its own database per test workbook, an
 
 ### Bill Pay Lab Funding
 
+#### Annual bill savings
+
+Choose **Yearly** for annual bills such as registration. Yearly subscriptions use the same funding workflow. Select the main savings account in Bill Pay Lab's **Annual bill savings** settings to see monthly targets for annual renewals alongside regular bills. Historical due dates and recorded payments stay available. A regular yearly bill uses its last confirmed renewal amount or the starting estimate.
+
+The Lab divides the amount still needed at the start of a month by the remaining funding months, up to 12, rounding up to the cent. A partially funded monthly target carries across that month's pay cycles. At a new month, a shortfall raises the target for the remaining months. When the funding deadline is in the displayed pay cycle, the Lab shows the full amount still needed. Confirm all or part of the target as a set-aside. Each set-aside belongs to the renewal, and only a fully funded renewal can be recorded as one payment. The next renewal has a separate target. No transfers or reservations are created by a preview.
+
 Accounts shows the recorded balance, active bill set-asides, and uncommitted amount per account. Uncommitted equals the recorded balance less active set-asides, with a floor of zero and a visible shortfall if commitments exceed the balance. Missing balances stay unknown. General bill funding totals only uncommitted amounts from accounts marked Available. Click the overall set-aside total or an account's total to see its bill breakdown. Multiple active allocations for the same bill occurrence in an account are grouped into one row. The breakdown is read-only.
 
 #### Approved debt payment planning scope

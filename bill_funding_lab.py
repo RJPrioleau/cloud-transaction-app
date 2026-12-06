@@ -8,7 +8,10 @@ from sqlalchemy import select, update
 
 from account_models import PaymentAccount
 from account_repository import latest_balances
-from bill_funding_models import BillClearanceUndo, BillPaymentFeeOverride, BillPaymentSheetReceipt, BillSetAside, SentBillPayment
+from bill_funding_models import (
+    AnnualFundingSettings, BillClearanceUndo, BillPaymentFeeOverride, BillPaymentSheetReceipt,
+    BillSetAside, SentBillPayment,
+)
 from debt_models import DebtBillLink, DebtCyclePlan
 from funding_checklist import checklist
 from income_models import OfficialPayDate
@@ -16,6 +19,26 @@ from income_repository import net_amount_text
 from import_models import ImportMovement, ImportRow
 from import_repository import evidence
 from transfer_repository import record_transfer
+
+
+def annual_monthly_target(row, allocations, month, cutoff):
+    deadline = row["deadline"]
+    months = (deadline.year - month.year) * 12 + deadline.month - month.month + 1
+    if months > 12 and deadline > cutoff:
+        return None
+    if deadline <= cutoff:
+        return dict(month=month, target=row["renewal_remaining"], contributed=0, due_now=True,
+                    remaining=row["renewal_remaining"])
+    contributed_before = contributed_now = 0
+    for item in allocations:
+        funding_month = item.funding_month or item.created_at.date().replace(day=1)
+        if funding_month < month:
+            contributed_before += item.amount_cents
+        elif funding_month == month:
+            contributed_now += item.amount_cents
+    target = (max(0, row["amount_cents"] - contributed_before) + months - 1) // months
+    return dict(month=month, target=target, contributed=contributed_now, due_now=False,
+                remaining=min(row["renewal_remaining"], max(0, target - contributed_now)))
 
 
 def funding_plan(db, cycle, default_id, today=None):
@@ -27,10 +50,16 @@ def funding_plan(db, cycle, default_id, today=None):
     else:
         payday = db.scalar(select(pay_date).where(pay_date <= today).order_by(pay_date.desc()).limit(1))
         cutoff = upcoming[0] if upcoming else None
-    preview = checklist(db, today, window=(payday, cutoff if payday else None))
+    setting = db.get(AnnualFundingSettings, 1)
+    annual_account = db.get(PaymentAccount, setting.account_id) if setting else None
+    annual_account_id = annual_account.id if annual_account and annual_account.kind == "account" else None
+    plan_month = (payday if cycle == "next" and payday else today).replace(day=1)
+    active = list(db.scalars(select(BillSetAside).where(BillSetAside.released_at.is_(None)).order_by(BillSetAside.id)))
+    preview = checklist(db, today, window=(payday, cutoff if payday else None),
+                        annual_month=plan_month if annual_account_id else None,
+                        active_annual_keys={item.bill_key for item in active} if annual_account_id else ())
     accounts = {account.id: account for account in preview["accounts"]}
     balances = latest_balances(db)
-    active = list(db.scalars(select(BillSetAside).where(BillSetAside.released_at.is_(None)).order_by(BillSetAside.id)))
     payments = list(db.scalars(select(SentBillPayment).where(SentBillPayment.voided_at.is_(None))
                                .order_by(SentBillPayment.sent_date.desc(), SentBillPayment.id.desc())))
     pending = [payment for payment in payments if payment.cleared_at is None]
@@ -56,6 +85,8 @@ def funding_plan(db, cycle, default_id, today=None):
         row["sent"] = by_key.get(row["key"]) or by_occurrence.get(row["occurrence_id"])
         target = row["account_id"] or (saved[0].account_id if saved else
                                       row["sent"].account_id if row["sent"] else default_id)
+        if row["annual"] and annual_account_id:
+            target = row["sent"].account_id if row["sent"] else annual_account_id
         row["earlier"] = earlier
         row["needs_review"] = earlier or row["past_due"]
         row["assigned"] = sum(item.amount_cents for item in saved if item.account_id == target)
@@ -63,6 +94,17 @@ def funding_plan(db, cycle, default_id, today=None):
         if row["confirmed_amount"] is not None:
             row["amount_cents"] = row["confirmed_amount"]
         row["remaining"] = max(0, row["amount_cents"] - row["assigned"])
+        row["renewal_remaining"] = row["remaining"]
+        row["annual_target"] = None
+        if row["annual"] and annual_account_id:
+            if row["sent"] and row["deadline"] > cutoff:
+                continue
+            monthly = annual_monthly_target(row, [item for item in saved if item.account_id == target],
+                                            plan_month, cutoff)
+            if monthly is None:
+                continue
+            row["annual_target"] = monthly
+            row["remaining"] = monthly["remaining"]
         row["excess"] = max(0, row["assigned"] - row["amount_cents"]) if row["debt_plan"] else 0
         row["debt_plan_editable"] = bool(row["debt_link_id"] and not row["sent"] and
                                          row["bill_month"] <= today.replace(day=1))
@@ -74,7 +116,7 @@ def funding_plan(db, cycle, default_id, today=None):
             unassigned.append(row)
 
     fingerprint = (
-        preview["version"], today, cycle, default_id,
+        preview["version"], today, cycle, default_id, annual_account_id,
         [(account.id, account.funding_policy, account.purpose) for account in accounts.values()],
         [(key, balance.id) for key, balance in sorted(balances.items())],
         [item.id for item in active],
@@ -82,14 +124,14 @@ def funding_plan(db, cycle, default_id, today=None):
     )
     return dict(payday=payday, cutoff=preview["cutoff"], today=today, accounts=accounts,
                 balances=balances, active=active, reserved=reserved, groups=groups,
-                unassigned=unassigned, pending=pending, locked_keys=locked_keys,
+                unassigned=unassigned, pending=pending, locked_keys=locked_keys, annual_account_id=annual_account_id,
                 needs_sheets=[payment for payment in cleared if payment.id not in receipts],
                 posted_sheets=[(payment, receipts[payment.id]) for payment in cleared if payment.id in receipts][:20],
                 version=sha256(repr(fingerprint).encode()).hexdigest())
 
 
 def confirm_funding(db, *, cycle, default_id, version, destination, selected, kept, transfer_amount,
-                    source, transfer_date, confirmed, override, today=None):
+                    source, transfer_date, confirmed, override, today=None, annual_amounts=None):
     if not confirmed:
         raise ValueError("Confirm the reviewed balances and funding before saving.")
     plan = locked_plan(db, cycle, default_id, version, today)
@@ -98,7 +140,13 @@ def confirm_funding(db, *, cycle, default_id, version, destination, selected, ke
             if row["key"] in keys and row["remaining"] and not row["conflict"] and not row["sent"]]
     if not keys or keys != {row["key"] for row in rows}:
         raise ValueError("Select bills with a remaining amount in this destination.")
-    required = sum(row["remaining"] for row in rows)
+    amounts = {}
+    for row in rows:
+        amount = (annual_amounts or {}).get(row["key"], row["remaining"]) if row["annual_target"] else row["remaining"]
+        if amount is None or not 0 < amount <= row["remaining"]:
+            raise ValueError("Enter a positive annual set-aside up to the remaining amount shown.")
+        amounts[row["key"]] = amount
+    required = sum(amounts.values())
     if required > 9223372036854775807:
         raise ValueError("The selected funding total exceeds the supported amount.")
     if kept < 0 or kept > required or transfer_amount != required - kept:
@@ -128,12 +176,25 @@ def confirm_funding(db, *, cycle, default_id, version, destination, selected, ke
                                    source_balance.id, dest_balance.id, confirmed=True, override_protection=override,
                                    note="Confirmed in Bill Pay Lab", today=plan["today"])
     for row in rows:
-        amount = row["remaining"]
+        amount = amounts[row["key"]]
         existing = min(kept, amount)
         kept -= existing
         db.add(BillSetAside(bill_key=row["key"], bill_name=row["name"], account_id=destination,
                            amount_cents=amount, kept_cents=existing,
+                           funding_month=row["annual_target"]["month"] if row["annual_target"] else None,
                            transfer_id=transfer.id if existing < amount else None))
+
+
+def save_annual_savings_account(db, *, cycle, default_id, version, account_id):
+    plan = locked_plan(db, cycle, default_id, version)
+    account = plan["accounts"].get(account_id)
+    if account is None or account.kind != "account":
+        raise ValueError("Choose the existing account you use as main savings.")
+    setting = db.get(AnnualFundingSettings, 1)
+    if setting:
+        setting.account_id = account.id
+    else:
+        db.add(AnnualFundingSettings(id=1, account_id=account.id))
 
 
 def locked_plan(db, cycle, default_id, version, today=None):
@@ -204,7 +265,7 @@ def allocation_part(item, amount, kept, released_at=None):
     return BillSetAside(bill_key=item.bill_key, bill_name=item.bill_name, account_id=item.account_id,
                         amount_cents=amount, kept_cents=kept,
                         transfer_id=item.transfer_id if kept < amount else None,
-                        created_at=item.created_at, released_at=released_at)
+                        created_at=item.created_at, released_at=released_at, funding_month=item.funding_month)
 
 
 def release_debt_excess(db, *, cycle, default_id, version, destination, bill_key):
@@ -230,7 +291,7 @@ def release_debt_excess(db, *, cycle, default_id, version, destination, bill_key
 def mark_payment_sent(db, *, cycle, default_id, version, destination, bill_key, amount, sent_date):
     plan = locked_plan(db, cycle, default_id, version)
     row = next((row for row in plan["groups"].get(destination, []) if row["key"] == bill_key), None)
-    if not row or row["sent"] or row["conflict"] or row["remaining"] or not row["assigned"]:
+    if not row or row["sent"] or row["conflict"] or row["renewal_remaining"] or not row["assigned"]:
         raise ValueError("Choose a funded bill without a payment already marked Sent.")
     if not amount or amount > row["assigned"]:
         raise ValueError("Enter a positive payment amount no higher than the amount set aside for this bill.")
@@ -238,6 +299,8 @@ def mark_payment_sent(db, *, cycle, default_id, version, destination, bill_key, 
         raise ValueError("The amount sent must equal the combined debt plan. Review the plan first.")
     if row["fee_cents"] and amount != row["amount_cents"]:
         raise ValueError("The amount sent must include the planned fee. Review the payment amount first.")
+    if row["annual"] and amount != row["amount_cents"]:
+        raise ValueError("Record the full annual renewal as one payment.")
     if sent_date > plan["today"]:
         raise ValueError("Enter the date you sent the payment, today or earlier.")
     db.add(SentBillPayment(bill_key=bill_key, active_key=bill_key, occurrence_id=row["occurrence_id"],

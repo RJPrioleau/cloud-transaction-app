@@ -22,6 +22,7 @@ class BillSetAside(Base):
     bill_key: Mapped[str] = mapped_column(String(100))
     bill_name: Mapped[str] = mapped_column(String(200))
     account_id: Mapped[str] = mapped_column(String(36), ForeignKey("payment_accounts.id", ondelete="RESTRICT"))
+    funding_month: Mapped[date | None] = mapped_column(Date)
     amount_cents: Mapped[int] = mapped_column(BigInteger)
     kept_cents: Mapped[int] = mapped_column(BigInteger)
     transfer_id: Mapped[int | None] = mapped_column(ForeignKey("account_transfers.id", ondelete="RESTRICT"))
@@ -29,6 +30,15 @@ class BillSetAside(Base):
         DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
     )
     released_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class AnnualFundingSettings(Base):
+    __tablename__ = "annual_funding_settings"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_annual_funding_singleton"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("payment_accounts.id", ondelete="RESTRICT"))
 
 
 class BillPaymentFeeOverride(Base):

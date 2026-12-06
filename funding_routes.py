@@ -13,7 +13,8 @@ from budget_sheet import WorksheetConflict, open_budget_worksheet, post_cleared_
 from bill_funding_models import BillPaymentSheetReceipt, SentBillPayment
 from bill_funding_lab import (
     clear_sent_payment, confirm_funding, funding_plan, mark_payment_sent, release_funding,
-    release_debt_excess, save_debt_cycle_plan, save_payment_fee_override, undo_clearance, undo_payment_sent,
+    release_debt_excess, save_annual_savings_account, save_debt_cycle_plan, save_payment_fee_override,
+    undo_clearance, undo_payment_sent,
     withdrawal_suggestions,
 )
 from funding_checklist import checklist, transfer_totals
@@ -238,6 +239,9 @@ def lab():
                             remaining=parse_net_cents(request.form.get('remaining_due', '')),
                             extra=parse_net_cents(request.form.get('optional_extra', '')) or 0, **review)
                         message = 'Debt payment plan saved. Existing set-asides are unchanged.'
+                    elif action == 'save_annual_savings':
+                        save_annual_savings_account(db, account_id=request.form.get('annual_account'), **review)
+                        message = 'Main savings saved for annual bills and yearly subscriptions.'
                     elif action == 'release_debt_excess':
                         release_debt_excess(db, destination=request.form.get('destination'),
                                             bill_key=request.form.get('bill_key'), **review)
@@ -272,11 +276,14 @@ def lab():
                             transfer_date = date.fromisoformat(request.form.get('transfer_date', '')) if transfer_amount else None
                         except ValueError:
                             raise ValueError('Enter the date the transfer was completed.') from None
+                        selected = request.form.getlist('bill')
+                        annual_amounts = {key: parse_net_cents(request.form[f'annual_amount_{key}'])
+                                          for key in selected if f'annual_amount_{key}' in request.form}
                         confirm_funding(db, destination=request.form.get('destination'),
-                            selected=request.form.getlist('bill'), kept=parse_net_cents(request.form.get('keep', '')) or 0,
+                            selected=selected, kept=parse_net_cents(request.form.get('keep', '')) or 0,
                             transfer_amount=transfer_amount, source=request.form.get('source'),
                             transfer_date=transfer_date, confirmed=request.form.get('confirm') == 'yes',
-                            override=request.form.get('override') == 'yes', **review)
+                            override=request.form.get('override') == 'yes', annual_amounts=annual_amounts, **review)
                         message = 'Funding confirmed.'
                 session['bill_lab_message'] = message
                 return redirect(url_for('funding.lab', cycle=cycle, default=default_id), code=303)

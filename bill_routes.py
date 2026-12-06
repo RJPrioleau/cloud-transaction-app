@@ -99,9 +99,7 @@ def index(bill_id=None):
                         recurrence = request.form.get("recurrence", "once")
                         if recurrence != "once":
                             if created.kind == "bill":
-                                if recurrence != "monthly":
-                                    raise ValueError("Bills support Monthly or One-time recurrence.")
-                                enable_monthly_bill(db, created, amount, confirmed=True)
+                                enable_monthly_bill(db, created, amount, confirmed=True, frequency=recurrence)
                             else:
                                 configure_schedule(db, created, recurrence, amount, due, confirmed=True)
                 else:
@@ -155,7 +153,8 @@ def monthly(bill_id):
                 if request.method == "POST":
                     if saved is None:
                         enable_monthly_bill(db, record, parse_net_cents(request.form.get("starting_estimate", "")),
-                                            confirmed=request.form.get("confirm") == "yes")
+                                            confirmed=request.form.get("confirm") == "yes",
+                                            frequency=request.form.get("frequency", "monthly"))
                     else:
                         raw_month = request.form.get("month", "")
                         if len(raw_month) != 7:

@@ -179,7 +179,8 @@ def bill_link(debt_id):
         with session_scope(engine) as db:
             debt = db.get(DebtAccount, debt_id)
             link = db.scalar(select(DebtBillLink).where(DebtBillLink.debt_id == debt_id))
-            schedules = list(db.scalars(select(BillSchedule).order_by(BillSchedule.name)))
+            schedules = list(db.scalars(select(BillSchedule).where(BillSchedule.frequency == 'monthly')
+                                        .order_by(BillSchedule.name)))
             changes = list(db.scalars(select(DebtBillChange).where(DebtBillChange.link_id == link.id)
                 .order_by(DebtBillChange.id.desc()))) if link else []
         values = request.form if request.method == 'POST' else dict(

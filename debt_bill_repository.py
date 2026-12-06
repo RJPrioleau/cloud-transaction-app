@@ -19,7 +19,7 @@ def save_debt_bill_link(db, debt_id, schedule_id, baseline_cents, *, expected_re
     db.execute(update(DebtAccount).values(name=DebtAccount.name))
     db.expire_all()
     debt, schedule = db.get(DebtAccount, debt_id), db.get(BillSchedule, schedule_id)
-    if debt is None or schedule is None:
+    if debt is None or schedule is None or schedule.frequency != 'monthly':
         raise ValueError('Choose an existing debt and recurring monthly Bill.')
     if db.scalar(select(DebtBillChange.id).where(DebtBillChange.request_key == request_key)):
         raise ValueError('This decision was already saved. Refresh the page.')

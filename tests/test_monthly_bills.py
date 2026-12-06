@@ -199,7 +199,7 @@ class MonthlyBillTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             command.downgrade(self.config, '0007_subscription_schedules')
         with self.engine.connect() as conn:
-            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0029_project_federal_wages')
+            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0030_annual_bill_funding')
 
     def test_migration_preserves_old_columns_and_starts_unconfirmed(self):
         command.downgrade(self.config, '0007_subscription_schedules')
@@ -218,7 +218,7 @@ class MonthlyBillTests(unittest.TestCase):
             token = cookie['bill_form_token']
         values = dict(token=token, kind='bill', name='Monthly example', amount='10.01',
                       due_date='2027-01-31', funding_buffer_days='0', recurrence='monthly')
-        self.assertEqual(self.client.post('/bills', data={**values, 'recurrence': 'yearly'}).status_code, 400)
+        self.assertEqual(self.client.post('/bills', data={**values, 'recurrence': 'weekly'}).status_code, 400)
         self.assertEqual(self.client.post('/bills', data=values).status_code, 303)
         with session_scope(self.engine) as db:
             rows = [r for r in outgoing_forecast(db, date(2027, 1, 1), 90)['rows']
@@ -234,3 +234,16 @@ class MonthlyBillTests(unittest.TestCase):
             with self.assertRaises(IntegrityError):
                 with self.engine.begin() as conn:
                     conn.execute(text('UPDATE bill_occurrences SET '+statement+' WHERE id=:id'), {'id': self.seed.id})
+
+    def test_yearly_regular_bill_repeats_in_its_renewal_month_only(self):
+        self.client.get('/bills')
+        with self.client.session_transaction() as cookie:
+            token = cookie['bill_form_token']
+        response = self.client.post('/bills', data=dict(token=token, kind='bill', name='Registration',
+            amount='240', due_date='2027-04-30', funding_buffer_days='3', recurrence='yearly'))
+        self.assertEqual(response.status_code, 303)
+        self.assertIn(b'Annual history / confirm amount', self.client.get('/bills').data)
+        with session_scope(self.engine) as db:
+            rows = outgoing_forecast(db, date(2027, 5, 2), 365)['rows']
+            self.assertEqual([(row.due_date, row.amount_cents) for row in rows if row.name == 'Registration'],
+                             [(date(2028, 4, 30), 24000)])

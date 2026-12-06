@@ -156,16 +156,15 @@ class SubscriptionRecurrenceTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             command.downgrade(self.config, '0006_subscription_controls')
         with self.engine.connect() as conn:
-            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0029_project_federal_wages')
+            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0030_annual_bill_funding')
             self.assertEqual(conn.scalar(text('SELECT count(*) FROM bill_occurrences')), 12)
 
-    def test_new_subscription_entry_can_enable_yearly_recurrence_and_reject_regular_bill(self):
+    def test_new_subscription_entry_can_enable_yearly_recurrence(self):
         self.client.get('/bills')
         with self.client.session_transaction() as cookie:
             token = cookie['bill_form_token']
         fields = dict(token=token, kind='subscription', name='Annual example', amount='99.99',
                       due_date='2030-06-01', recurrence='yearly', funding_buffer_days='0')
-        self.assertEqual(self.client.post('/bills', data={**fields, 'kind': 'bill'}).status_code, 400)
         self.assertEqual(self.client.post('/bills', data=fields).status_code, 303)
         with session_scope(self.engine) as db:
             schedules = list(db.scalars(select(SubscriptionSchedule)))

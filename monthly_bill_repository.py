@@ -19,6 +19,12 @@ def estimate_amount(session, schedule, target_month):
     link = session.scalar(select(DebtBillLink).where(DebtBillLink.bill_schedule_id == schedule.id))
     if link is not None:
         return link.baseline_cents, 'starting'
+    if schedule.frequency == "yearly":
+        prior = session.scalar(select(BillOccurrence.amount_cents).where(
+            BillOccurrence.bill_schedule_id == schedule.id,
+            BillOccurrence.bill_month < target_month,
+            BillOccurrence.amount_confirmed_at.is_not(None)).order_by(BillOccurrence.bill_month.desc()).limit(1))
+        return (schedule.starting_estimate_cents if prior is None else prior), "starting"
     target_month = month_start(target_month)
     ordinal = (target_month.year - 1) * 12 + target_month.month - 1
     year, month = divmod(max(0, ordinal - 3), 12)
@@ -39,6 +45,8 @@ def amount_basis_text(charge):
         return 'Regular debt payment baseline (not remaining due or payment status)'
     if charge.amount_confirmed_at:
         return "Confirmed amount (not payment status)"
+    if charge.bill_schedule and charge.bill_schedule.frequency == "yearly":
+        return "Yearly renewal estimate"
     if charge.amount_basis == "starting":
         return "Estimated — starting estimate"
     if charge.amount_basis and charge.amount_basis.startswith("history_"):
@@ -58,20 +66,22 @@ def refresh_estimates(session, schedule, today=None):
     session.flush()
 
 
-def enable_monthly_bill(session, bill, starting_estimate_cents, confirmed=False, today=None):
+def enable_monthly_bill(session, bill, starting_estimate_cents, confirmed=False, today=None, *, frequency="monthly"):
     if bill.kind != "bill" or bill.subscription_schedule_id:
         raise ValueError("Monthly bill recurrence applies only to regular Bills.")
     if bill.bill_schedule_id:
         raise ValueError("This bill already has a monthly schedule. Use its monthly history.")
     if not confirmed:
         raise ValueError("Confirm the monthly schedule and starting estimate.")
+    if frequency not in ("monthly", "yearly"):
+        raise ValueError("Choose Monthly or Yearly recurrence.")
     validate_bill(session, bill.name, starting_estimate_cents, bill.due_date,
                   bill.funding_buffer_days, "bill", bill.payment_account_id)
     schedule = BillSchedule(name=bill.name, anchor_date=bill.due_date,
                             starting_estimate_cents=starting_estimate_cents,
                             funding_buffer_days=bill.funding_buffer_days,
                             payment_account_id=bill.payment_account_id,
-                            default_fee_cents=bill.default_fee_cents)
+                            default_fee_cents=bill.default_fee_cents, frequency=frequency)
     session.add(schedule)
     session.flush()
     bill.bill_schedule_id, bill.bill_month = schedule.id, month_start(bill.due_date)
@@ -87,7 +97,7 @@ def materialize_monthly_bills(session, start, days):
     for schedule in session.scalars(select(BillSchedule).where(BillSchedule.id.not_in(paid_off_bill_schedules()))):
         existing = {r.bill_month for r in session.scalars(select(BillOccurrence).where(
             BillOccurrence.bill_schedule_id == schedule.id))}
-        for due in scheduled_dates(schedule.anchor_date, "monthly", start, end):
+        for due in scheduled_dates(schedule.anchor_date, schedule.frequency, start, end):
             month = month_start(due)
             if month in existing:
                 continue
@@ -104,6 +114,9 @@ def confirm_month_amount(session, schedule, month, amount_cents, confirmed=False
         raise ValueError("Choose a valid billing month (YYYY-MM).")
     if not confirmed:
         raise ValueError("Confirm that this month's amount is accurate; this does not mark it paid.")
+    if schedule.frequency == "yearly" and (month.month != schedule.anchor_date.month or
+                                           month < month_start(schedule.anchor_date)):
+        raise ValueError("Choose an annual renewal month on or after the original due date.")
     due = date(month.year, month.month, min(schedule.anchor_date.day, calendar.monthrange(month.year, month.month)[1]))
     validate_bill(session, schedule.name, amount_cents, due, schedule.funding_buffer_days,
                   "bill", schedule.payment_account_id)
