@@ -20,6 +20,7 @@ from account_routes import accounts
 from import_routes import imports
 from debt_routes import debts
 from funding_routes import funding
+from expense_routes import expenses
 from transaction_processor import MONTH_CHOICES
 from workbook_routing import WorkbookDestination, annual_destination
 
@@ -48,6 +49,7 @@ app.register_blueprint(accounts)
 app.register_blueprint(imports)
 app.register_blueprint(debts)
 app.register_blueprint(funding)
+app.register_blueprint(expenses)
 
 @app.route("/")
 def home():

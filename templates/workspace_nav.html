@@ -16,4 +16,5 @@
   <a href="/accounts" {% if path.startswith('/accounts') %}aria-current="page"{% endif %}>Accounts</a>
   <a href="/bills" {% if path.startswith('/bills') and not path.startswith('/bills/lab') and path != '/bills/funding' %}aria-current="page"{% endif %}>Bills</a>
   <a href="/income" {% if path.startswith('/income') %}aria-current="page"{% endif %}>Income</a>
+  <a href="/expenses" {% if path == '/expenses' %}aria-current="page"{% endif %}>Expenses</a>
 </nav>

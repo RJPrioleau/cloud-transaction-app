@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Expense budgets</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; margin: 2rem auto; max-width: 70rem; padding: 0 1rem; }
+    form { margin: .75rem 0; } input, button { font: inherit; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border-bottom: 1px solid #cbdad6; padding: .5rem; text-align: left; }
+    input[inputmode="decimal"] { width: 7rem; } .table-wrap { overflow-x: auto; }
+    [role="alert"], .over { color: #a00; }
+  </style>
+</head>
+<body>
+  {% include 'workspace_nav.html' %}
+  <h1>Expense budgets</h1>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if message %}<p role="status">{{ message }}</p>{% endif %}
+  <form method="get">
+    <label>Budget month <input type="month" name="month" value="{{ month_text }}" required></label>
+    <button>Open month</button>
+    <label>Target reduction (%) <input name="reduction" inputmode="decimal" value="{{ reduction }}" maxlength="6"></label>
+    <button name="view" value="actuals">Read actuals and suggest targets</button>
+  </form>
+  <h2>{{ month.strftime('%B %Y') }}</h2>
+  <p>Use $0 to track a category without setting a budget.</p>
+  {% if actual_error %}<p role="status">{{ actual_error }}</p>{% endif %}
+  {% if show_actuals %}<p>Suggestions use the three completed months preceding this budget. Categories with missing history keep their starting or saved amount.</p>{% endif %}
+  {% if rows %}
+  <form method="post" action="{{ url_for('expenses.index', month=month_text) }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <div class="table-wrap"><table>
+      <thead><tr><th>Category</th><th>Planned ($)</th>{% if show_actuals %}<th>Actual</th><th>Budget status</th><th>Suggested</th>{% endif %}</tr></thead>
+      <tbody>{% for row in rows %}
+      <tr>
+        <th scope="row">{{ row.category.name }}</th>
+        <td>{% if month >= current %}<input id="target_{{ row.category.id }}" name="target_{{ row.category.id }}"
+          inputmode="decimal" value="{{ row.entered }}" aria-label="{{ row.category.name }} planned amount" required>
+        {% else %}{{ '$' ~ money(row.planned) if row.planned else 'No budget set' }}{% endif %}</td>
+        {% if show_actuals %}
+        <td>{{ '$' ~ money(row.actual) if row.actual is not none else '—' }}</td>
+        <td>{% if not row.planned %}No budget set{% elif row.actual is not none %}
+          {% set diff = row.planned - row.actual %}
+          {% if diff < 0 %}<strong class="over">${{ money(-diff) }} over</strong>{% else %}${{ money(diff) }} left{% endif %}
+        {% else %}—{% endif %}</td>
+        <td>{% if row.suggestion is not none %}${{ money(row.suggestion) }}
+          {% if month >= current %}<button type="button" data-target="target_{{ row.category.id }}" data-amount="{{ money(row.suggestion) }}">Use</button>{% endif %}
+          {% else %}—{% endif %}</td>
+        {% endif %}
+      </tr>{% endfor %}</tbody>
+    </table></div>
+    {% if month >= current %}<button name="action" value="save_month">Save monthly targets</button>{% endif %}
+  </form>
+  {% if month >= current %}
+  <p><a href="{{ url_for('expenses.index', month=month_text, view='sheet') }}">Preview saved targets in Google Sheets</a></p>
+  {% endif %}
+  {% else %}<p>No targets for this month. Add expense categories to start planning.</p>{% endif %}
+
+  {% if sheet_checked %}
+  <h2>Sheets preview · {{ destination }}</h2>
+  {% if display %}
+  <table>
+    <thead><tr><th>Row</th><th>Description</th><th>Current planned</th><th>New planned</th></tr></thead>
+    <tbody>{% for number, name, old, cents in display %}
+    <tr><td>{{ number }}</td><td>{{ name }}</td><td>{{ old if old not in (none, '') else '—' }}</td><td>{{ '$' ~ money(cents) if cents else 'Blank' }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  <form method="post">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="version" value="{{ version }}">
+    <label><input type="checkbox" name="confirm" value="yes" required> Apply these expense budgets to {{ destination }}.</label>
+    <button name="action" value="write_sheet">Update Expenses Summary</button>
+  </form>
+  {% else %}<p>Saved targets already match the Expenses Summary.</p>{% endif %}
+  {% endif %}
+
+  <h2>Starting budgets</h2>
+  <p>Changes apply to unsaved months. Retiring a category removes it from new plans beginning next month.</p>
+  <form method="post" action="{{ url_for('expenses.index', month=month_text) }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <label>Category <input name="name" maxlength="200" required></label>
+    <label>Monthly amount ($) <input name="amount" inputmode="decimal" required></label>
+    <button name="action" value="add">Add category</button>
+  </form>
+  {% if categories %}<details><summary>Manage existing categories</summary>
+    {% for category in categories %}
+    <form method="post" action="{{ url_for('expenses.index', month=month_text) }}">
+      <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="category" value="{{ category.id }}">
+      <label>{{ category.name }} <input name="amount" inputmode="decimal" value="{{ money(category.default_cents) }}" required></label>
+      <button name="action" value="default">Save starting amount</button>
+      {% if category.retired_month %}
+      <button name="action" value="restore" formnovalidate>Restore</button>
+      {% else %}
+      <button name="action" value="retire" formnovalidate>Retire for future months</button>
+      {% endif %}
+    </form>
+    {% endfor %}
+  </details>{% endif %}
+  <script>
+    document.querySelectorAll('button[data-target]').forEach(button => {
+      button.addEventListener('click', () => {
+        const amount = document.getElementById(button.dataset.target);
+        amount.value = button.dataset.amount;
+        amount.focus();
+      });
+    });
+  </script>
+</body>
+</html>

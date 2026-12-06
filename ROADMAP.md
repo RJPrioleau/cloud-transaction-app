@@ -2,6 +2,8 @@
 
 ## Debt And Expense Phase — Approved Slice 1
 
+- [x] Add reusable expense categories and monthly targets, three-month actual-spending suggestions, and confirmed Expenses Summary updates through the existing workbook routing.
+
 - [x] Add Bill Pay Lab for current and next cycles, displayed balances, destination grouping, confirmed transfers, and saved and releasable bill set-asides.
 - [x] Plan monthly set-asides for yearly bills and subscriptions in main savings, with catch-up targets and one renewal payment.
 - [x] Count annual monthly set-asides in paycheck and debt payoff forecasts, and count only the remaining funding need at renewal.

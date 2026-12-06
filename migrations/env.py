@@ -7,6 +7,7 @@ import account_models
 import import_models
 import debt_models
 import bill_funding_models
+import expense_models
 
 
 config = context.config

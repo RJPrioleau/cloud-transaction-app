@@ -4,6 +4,16 @@ Cloud Transaction App is a local Flask application for importing personal bank t
 
 The current app processes CSV/XLSX files, detects duplicate transactions, assigns basic budget categories, routes new rows to the workbook and month for their posted date, and produces local upload reports.
 
+## Expense budgets
+
+Open **Expenses** to add categories and their starting monthly amounts. Choose the month, adjust any targets, and save. Unsaved months start from your current defaults. Retiring a category excludes it from new plans beginning next month. Saved plans retain the category and target.
+
+Enter $0 to track a category without setting a budget. It still appears in Sheets with a blank Planned cell and contributes to spending history. The app shows its actual spending without an over-budget flag.
+
+**Read actuals and suggest targets** reads spending from the workbook's Expenses Summary. A suggestion applies your chosen reduction to the average of the three completed months immediately before the selected month. A category must have a readable actual in each of those months. Use any suggestion as an editable monthly target.
+
+After saving the targets, preview and confirm the Sheets update for the selected month. The app updates Description and Planned in columns O and P, rows 19–64. The Transactions tracker's Budget Name feeds Actual through the sheet's formulas. Use matching category names in the budget and transaction tracker.
+
 ### Annual Google Sheets routing
 
 Set `BUDGET_SPREADSHEET_ID_2026` and `BUDGET_SPREADSHEET_ID_2027` to the spreadsheet IDs for the corresponding annual workbooks before starting the app. The ID is the part between `/d/` and `/edit` in a Google Sheets URL. Grant the service account access to both workbooks. If 2026 has no ID setting, its existing `BUDGET_SPREADSHEET_NAME` setting is used. Other years need their own ID setting. Restart the app after changing settings.
