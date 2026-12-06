@@ -23,6 +23,7 @@ class BillSetAside(Base):
     bill_name: Mapped[str] = mapped_column(String(200))
     account_id: Mapped[str] = mapped_column(String(36), ForeignKey("payment_accounts.id", ondelete="RESTRICT"))
     funding_month: Mapped[date | None] = mapped_column(Date)
+    renewal_reserve: Mapped[bool] = mapped_column(default=False, server_default=false())
     amount_cents: Mapped[int] = mapped_column(BigInteger)
     kept_cents: Mapped[int] = mapped_column(BigInteger)
     transfer_id: Mapped[int | None] = mapped_column(ForeignKey("account_transfers.id", ondelete="RESTRICT"))

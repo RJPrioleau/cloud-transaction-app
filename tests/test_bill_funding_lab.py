@@ -10,7 +10,7 @@ from sqlalchemy.exc import OperationalError
 from account_models import AccountTransfer, PaymentAccount
 from account_repository import create_account, latest_balances, record_balance
 from bill_funding_lab import clear_sent_payment, confirm_funding, funding_plan, mark_payment_sent
-from bill_funding_models import BillSetAside, SentBillPayment
+from bill_funding_models import AnnualFundingSettings, BillSetAside, SentBillPayment
 from bill_repository import create_bill
 from database import session_scope
 from debt_bill_repository import save_debt_bill_link
@@ -99,6 +99,36 @@ class BillFundingLabTests(unittest.TestCase):
         self.assertNotIn("Nothing due", remaining)
         with session_scope(self.engine) as db:
             self.assertIsNone(db.scalar(select(BillSetAside)))
+
+    def test_reserve_current_annual_renewal_in_protected_account(self):
+        due = self.today + timedelta(days=20)
+        with session_scope(self.engine) as db:
+            db.add(AnnualFundingSettings(id=1, account_id=self.destination))
+            bill = create_bill(db, "Annual dues", 30000, due)
+            schedule = enable_monthly_bill(db, bill, 30000, confirmed=True, today=self.today, frequency="yearly")
+            key = f"yearly:{schedule.id}:{due.replace(day=1)}"
+        page = self.client.get(self.path)
+        self.assertIn(b"Already funded elsewhere", page.data)
+        version = self.plan()["version"]
+        fields = dict(token=self.token(), version=version, action="reserve_annual_renewal",
+                      bill_key=key, reserve_account=self.source, confirm_reserve="yes")
+        self.assertEqual(self.client.post(self.path, data=fields).status_code, 400)
+        self.assertEqual(self.client.post(self.path, data={**fields, "override": "yes"}).status_code, 303)
+        plan = self.plan()
+        renewal = next(row for row in plan["groups"][self.destination] if row["key"] == key)
+        self.assertEqual((renewal["assigned"], renewal["renewal_remaining"], renewal["conflict"]), (30000, 0, False))
+        self.assertEqual(plan["reserved"][self.source], 30000)
+        self.assertEqual(plan["annual_account_id"], self.destination)
+        with session_scope(self.engine) as db:
+            allocation = db.scalar(select(BillSetAside).where(BillSetAside.bill_key == key))
+            self.assertTrue(allocation.renewal_reserve)
+            self.assertEqual(allocation.account_id, self.source)
+            self.assertEqual(latest_balances(db)[self.source].amount_cents, 50000)
+            self.assertIsNone(db.scalar(select(AccountTransfer)))
+            with self.assertRaisesRegex(ValueError, "payment account"):
+                mark_payment_sent(db, cycle="current", default_id="", version=plan["version"],
+                                  destination=self.destination, bill_key=key, amount=30000, sent_date=self.today)
+        self.assertEqual(self.client.post(self.path, data={**fields, "override": "yes"}).status_code, 400)
 
     def test_annual_bills_use_savings_and_carry_partial_monthly_targets_to_renewal(self):
         jan, feb, apr = date(2027, 1, 4), date(2027, 2, 6), date(2027, 4, 25)

@@ -95,8 +95,10 @@ def funding_plan(db, cycle, default_id, today=None):
             target = row["sent"].account_id if row["sent"] else annual_account_id
         row["earlier"] = earlier
         row["needs_review"] = earlier or row["past_due"]
-        row["assigned"] = sum(item.amount_cents for item in saved if item.account_id == target)
-        row["conflict"] = any(item.account_id != target for item in saved)
+        assigned = [item for item in saved if item.account_id == target or (row["annual"] and item.renewal_reserve)]
+        row["off_account_reserves"] = [item for item in assigned if item.account_id != target]
+        row["assigned"] = sum(item.amount_cents for item in assigned)
+        row["conflict"] = len(assigned) != len(saved)
         if row["confirmed_amount"] is not None:
             row["amount_cents"] = row["confirmed_amount"]
         row["remaining"] = max(0, row["amount_cents"] - row["assigned"])
@@ -105,8 +107,7 @@ def funding_plan(db, cycle, default_id, today=None):
         if row["annual"] and annual_account_id:
             if row["sent"] and row["deadline"] > cutoff:
                 continue
-            monthly = annual_monthly_target(row, [item for item in saved if item.account_id == target],
-                                            plan_month, cutoff)
+            monthly = annual_monthly_target(row, assigned, plan_month, cutoff)
             if monthly is None:
                 continue
             row["annual_target"] = monthly
@@ -243,6 +244,30 @@ def release_funding(db, *, cycle, default_id, version, allocation_id):
     item.released_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def reserve_annual_renewal(db, *, cycle, default_id, version, bill_key, account_id, confirmed, override):
+    if not confirmed:
+        raise ValueError("Confirm the existing money to reserve for this renewal.")
+    plan = locked_plan(db, cycle, default_id, version)
+    renewal = next(((destination, row) for destination, rows in plan["groups"].items() for row in rows
+                    if row["key"] == bill_key and row["annual_target"] and not row["sent"]
+                    and not row["conflict"] and row["renewal_remaining"]), None)
+    if renewal is None:
+        raise ValueError("Choose an unpaid annual renewal with funding still needed.")
+    destination, row = renewal
+    account = plan["accounts"].get(account_id)
+    balance = plan["balances"].get(account_id)
+    amount = row["renewal_remaining"]
+    if not account or account_id == destination:
+        raise ValueError("Choose the other account already holding the renewal money.")
+    if not balance or balance.amount_cents - plan["reserved"][account_id] < amount:
+        raise ValueError("The selected account's recorded balance after other set-asides must cover the renewal.")
+    if account.funding_policy == "protected" and not override:
+        raise ValueError("Confirm use of protected money for this renewal.")
+    db.add(BillSetAside(bill_key=bill_key, bill_name=row["name"], account_id=account_id,
+                        amount_cents=amount, kept_cents=amount, renewal_reserve=True,
+                        funding_month=plan["today"].replace(day=1)))
+
+
 def save_debt_cycle_plan(db, *, cycle, default_id, version, bill_key, remaining, extra):
     plan = locked_plan(db, cycle, default_id, version)
     rows = plan["unassigned"] + [row for group in plan["groups"].values() for row in group]
@@ -342,6 +367,8 @@ def mark_payment_sent(db, *, cycle, default_id, version, destination, bill_key, 
     row = next((row for row in plan["groups"].get(destination, []) if row["key"] == bill_key), None)
     if not row or row["sent"] or row["conflict"] or row["renewal_remaining"] or not row["assigned"]:
         raise ValueError("Choose a funded bill without a payment already marked Sent.")
+    if row["off_account_reserves"]:
+        raise ValueError("Reserve the renewal in the payment account before marking it Sent.")
     if not amount or amount > row["assigned"]:
         raise ValueError("Enter a positive payment amount no higher than the amount set aside for this bill.")
     if row["debt_plan"] and amount != row["amount_cents"]:

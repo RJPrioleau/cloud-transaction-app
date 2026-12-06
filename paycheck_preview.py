@@ -94,13 +94,14 @@ def paycheck_preview(db, today=None, days=90):
         assigned_accounts = {item.account_id for item in saved}
         if account_id is None and len(assigned_accounts) == 1:
             account_id = next(iter(assigned_accounts))
-        assigned_items = [item for item in saved if item.account_id == account_id]
+        assigned_items = [item for item in saved if item.account_id == account_id
+                          or (annual_plan and item.renewal_reserve)]
         assigned = sum(item.amount_cents for item in assigned_items)
         amount = bill["confirmed_amount"]
         if amount is None:
             amount = bill["amount_cents"]
         remaining = max(0, amount - assigned)
-        conflict = bool(assigned_accounts - {account_id})
+        conflict = len(assigned_items) != len(saved)
         if remaining or conflict:
             row = dict(bill, amount_cents=amount, remaining=remaining, conflict=conflict, annual_plan=annual_plan)
             if annual_plan:

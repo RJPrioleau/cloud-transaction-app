@@ -14,7 +14,7 @@ from bill_funding_models import BillPaymentSheetReceipt, SentBillPayment
 from bill_funding_lab import (
     bill_amount_review_rows, clear_sent_payment, confirm_cycle_bill_amounts, confirm_funding,
     debt_extra_options, funding_plan, mark_payment_sent, release_funding,
-    release_debt_excess, save_annual_savings_account, save_debt_cycle_plan, save_payment_fee_override,
+    release_debt_excess, reserve_annual_renewal, save_annual_savings_account, save_debt_cycle_plan, save_payment_fee_override,
     undo_clearance, undo_payment_sent,
     withdrawal_suggestions,
 )
@@ -282,6 +282,12 @@ def lab():
                     elif action == 'save_annual_savings':
                         save_annual_savings_account(db, account_id=request.form.get('annual_account'), **review)
                         message = 'Main savings saved for annual bills and yearly subscriptions.'
+                    elif action == 'reserve_annual_renewal':
+                        reserve_annual_renewal(db, bill_key=request.form.get('bill_key'),
+                            account_id=request.form.get('reserve_account'),
+                            confirmed=request.form.get('confirm_reserve') == 'yes',
+                            override=request.form.get('override') == 'yes', **review)
+                        message = 'Existing money reserved for this renewal. No transfer was recorded.'
                     elif action == 'release_debt_excess':
                         release_debt_excess(db, destination=request.form.get('destination'),
                                             bill_key=request.form.get('bill_key'), **review)
