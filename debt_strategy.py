@@ -27,12 +27,28 @@ def compare_strategies(debts, extra_cents=0, *, first_month_extra_cents=0):
         raise ValueError('A positive total monthly payment is needed for outstanding debts.')
     results = {strategy: _simulate(active, budget, strategy, first_month_extra_cents)
                for strategy in ('snowball', 'avalanche')}
+    if extra_cents or first_month_extra_cents:
+        for result in results.values():
+            if result['schedule']:
+                result['extra_payment'] = _first_extra_payment(result['schedule'][0]['rows'], regular)
     complete = all(result['paid_off'] for result in results.values())
     return dict(results=results, regular_cents=regular, extra_cents=extra_cents,
         first_month_extra_cents=first_month_extra_cents,
         budget_cents=budget, principal_cents=principal,
         interest_difference_cents=(results['snowball']['interest_cents']-results['avalanche']['interest_cents']) if complete else None,
         zero_balance_names=[d['name'] for d in debts if d['balance_cents'] == 0])
+
+
+def _first_extra_payment(rows, regular_budget):
+    """Find the first allocation funded with the user's extra, after using freed regular payments."""
+    unused_regular = regular_budget - sum(row['regular_cents'] for row in rows)
+    for row in rows:
+        applied = row['extra_cents']
+        rolled = min(unused_regular, applied)
+        unused_regular -= rolled
+        if applied > rolled:
+            return dict(debt_id=row['id'], name=row['name'], amount=applied - rolled)
+    return None
 
 
 def _simulate(debts, budget, strategy, first_month_extra):

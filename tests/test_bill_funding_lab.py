@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+import re
 import unittest
 from unittest.mock import Mock, patch
 
@@ -14,6 +15,7 @@ from bill_repository import create_bill
 from database import session_scope
 from debt_bill_repository import save_debt_bill_link
 from debt_repository import create_debt
+from debt_models import DebtCyclePlan
 from funding_routes import funding
 from import_models import ImportMovement, ImportRow
 from import_repository import apply_row, save_import
@@ -151,6 +153,45 @@ class BillFundingLabTests(unittest.TestCase):
         next_registration = next(row for row in may["groups"][self.destination] if row["name"] == "Registration")
         self.assertEqual(next_registration["remaining"], 2000)
         self.assertEqual(next_registration["assigned"], 0)
+
+    def test_strategy_handoff_prefills_then_allows_changing_debt_and_amount(self):
+        with session_scope(self.engine) as db:
+            names = ("Suggested debt", "Other debt")
+            debts = [create_debt(db, dict(name=name, debt_type="vehicle_loan")) for name in names]
+            links = []
+            for debt in debts:
+                bill = create_bill(db, debt.name, 20000, self.today, 0, payment_account_id=self.destination)
+                schedule = enable_monthly_bill(db, bill, 20000, confirmed=True, today=self.today)
+                links.append(save_debt_bill_link(db, debt.id, schedule.id, 20000, expected_revision=0,
+                    request_key=debt.name, note="Regular payment", confirmed=True))
+            month = self.today.replace(day=1)
+            db.add(DebtCyclePlan(link_id=links[1].id, bill_month=month, remaining_cents=5000, extra_cents=1000))
+            recommended_id = debts[0].id
+            first_link, second_link = [link.id for link in links]
+        url = self.path + "/debt-extra"
+        response = self.client.post(url, data=dict(action="prefill", recommended_debt=recommended_id,
+                                                  billing_month=month.strftime("%Y-%m"), extra="50.00"))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'Lender remaining due for Suggested debt', response.data)
+        self.assertIn(b'name="extra" inputmode="decimal" value="50.00"', response.data)
+        with session_scope(self.engine) as db:
+            self.assertIsNone(db.get(DebtCyclePlan, (first_link, month)))
+            self.assertEqual(db.get(DebtCyclePlan, (second_link, month)).extra_cents, 1000)
+        original = re.search(rb'name="reviewed_option" value="([^"]+)"', response.data).group(1).decode()
+        other = re.search(rb'<option value="([^"]+)"\s*>Other debt', response.data).group(1).decode()
+        values = dict(token=self.token(), billing_month=month.strftime("%Y-%m"), option=other,
+                      reviewed_option=original, extra="35.00")
+        self.assertEqual(self.client.post(url, data=dict(values, action="save", remaining_due="50")).status_code, 400)
+        reviewed = self.client.post(url, data=dict(values, action="select"))
+        self.assertIn(b'Lender remaining due for Other debt', reviewed.data)
+        self.assertIn(b'name="remaining_due" inputmode="decimal" value="50.00"', reviewed.data)
+        self.assertEqual(self.client.post(url, data=dict(values, reviewed_option=other, action="save",
+                                                        remaining_due="50")).status_code, 303)
+        with session_scope(self.engine) as db:
+            self.assertIsNone(db.get(DebtCyclePlan, (first_link, month)))
+            stored = db.get(DebtCyclePlan, (second_link, month))
+            self.assertEqual((stored.remaining_cents, stored.extra_cents), (5000, 3500))
+            self.assertEqual(list(db.scalars(select(BillSetAside))), [])
 
     def test_december_due_bill_routes_by_january_withdrawal_and_pins_retry_workbook(self):
         due, posted = date(2026, 12, 30), date(2027, 1, 2)

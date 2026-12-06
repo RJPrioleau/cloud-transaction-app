@@ -20,6 +20,8 @@ An assigned regular posted deposit can be matched to one unused payday for its s
 
 The paycheck preview feeds an optional, unsaved debt comparison for a selected month. Bill funding comes first, and uncovered regular debt payments reduce the estimate available for extra debt. A bill funding gap blocks a positive forecast-based extra payment. The operator chooses the amount, which the comparison uses once in its first month. No debt payment or set-aside is saved.
 
+Each strategy can open the first suggested extra payment in a Bill Pay Lab review. The handoff preselects the recommended linked debt and the portion of new extra money applied to it, after using any freed regular payments. It applies to one billing month. The operator can select and review a different editable linked debt, change the extra, and confirm the lender's remaining due. Opening or changing the draft creates no allocation. Saving updates the cycle's payment plan, and setting aside money remains a separate confirmation in the Lab.
+
 ### Local Bill Pay Lab Sandbox
 
 The sandbox launcher serves the same local planning and saved-import routes on port 5001, with its own browser session and SQLite database under ignored `instance/sandbox/`. It has a local simulated worksheet and blocks the legacy upload and TEST reset routes that connect to the real workbook. The production and regular local app do not register the sandbox controls. The confirmed sandbox reset clears all sandbox business records and simulated worksheet rows without touching the regular database. Reloading the demo after reset creates a new scenario dated for the current day.

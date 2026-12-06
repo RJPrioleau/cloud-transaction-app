@@ -21,6 +21,15 @@ def debt(identity, balance=10000, apr=120000, payment=2000):
 
 
 class StrategyTests(unittest.TestCase):
+    def test_handoff_uses_only_new_extra_money_on_the_first_target(self):
+        result = compare_strategies([debt('small', 500, 0, 1000), debt('large', 10000, 0, 1000)], 750)
+        for strategy in result['results'].values():
+            self.assertEqual(strategy['extra_payment'], dict(
+                debt_id='large', name='Example large', amount=750))
+        limited = compare_strategies([debt('small', 1250, 0, 1000), debt('large', 10000, 0, 1000)],
+                                     first_month_extra_cents=750)
+        self.assertEqual(limited['results']['snowball']['extra_payment']['amount'], 250)
+
     def test_different_priority_orders_and_minimums_before_extra(self):
         result=compare_strategies([debt('small',10000,0,1000),debt('high',20000,240000,1000)],500)
         snow,ava=result['results']['snowball'],result['results']['avalanche']
@@ -177,6 +186,7 @@ class StrategyRouteTests(unittest.TestCase):
             debt, funding_month=chosen, forecast_extra="50"))
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Extra in the first month only: $50.00.", response.data)
+        self.assertIn(b"Review in Bill Pay Lab", response.data)
         scenario = compare_strategies([dict(id=debt.id, name="Example debt", balance_cents=10000,
             apr_units=0, payment_cents=2000)], first_month_extra_cents=5000)
         self.assertEqual([m["payment_cents"] for m in scenario["results"]["snowball"]["schedule"]],

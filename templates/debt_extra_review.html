@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Review extra debt payment</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; max-width: 55rem; }
+    label { display: block; margin: .75rem 0; }
+    input, select, button { font: inherit; padding: .4rem; }
+    [role="alert"] { color: #a00; }
+  </style>
+</head>
+<body>
+  {% include 'workspace_nav.html' %}
+  <p><a href="{{ url_for('funding.lab') }}">Back to Bill Pay Lab</a></p>
+  <h1>Review extra debt payment</h1>
+  <p>Billing month {{ month }}. Save the combined payment plan here, then confirm any set-aside in the Lab.</p>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if options %}
+  {% if not selected %}<p>Choose a linked debt with an editable bill for this month.</p>{% endif %}
+  <form method="post">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="billing_month" value="{{ month }}">
+    <input type="hidden" name="reviewed_option" value="{{ selected.value if selected else '' }}">
+    <label>Debt and bill cycle
+      <select name="option" required>
+        <option value="">Choose a debt</option>
+        {% for option in options %}
+        <option value="{{ option.value }}" {% if selected and option.value == selected.value %}selected{% endif %}>{{ option.debt_name }} · due {{ option.due_date }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button name="action" value="select" formnovalidate>Review selected debt</button>
+    <label>Optional extra ($) <input name="extra" inputmode="decimal" value="{{ extra }}" required></label>
+    {% if selected %}
+    {% if selected.current_extra is not none %}<p>Currently planned extra: ${{ money(selected.current_extra) }}. Saving uses the new amount.</p>{% endif %}
+    <label>Lender remaining due for {{ selected.debt_name }} ($)
+      <input name="remaining_due" inputmode="decimal" value="{{ remaining }}" required>
+    </label>
+    <button name="action" value="save">Save payment plan</button>
+    {% endif %}
+  </form>
+  {% else %}
+  <p>There are no editable linked debt bills for this month in the current or next pay cycle. Review the debt’s recurring bill link or return when the bill enters the Lab.</p>
+  {% endif %}
+</body>
+</html>

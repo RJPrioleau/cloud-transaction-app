@@ -12,7 +12,7 @@ from bill_funding_models import (
     AnnualFundingSettings, BillClearanceUndo, BillPaymentFeeOverride, BillPaymentSheetReceipt,
     BillSetAside, SentBillPayment,
 )
-from debt_models import DebtBillLink, DebtCyclePlan
+from debt_models import DebtAccount, DebtBillLink, DebtCyclePlan
 from funding_checklist import checklist
 from income_models import OfficialPayDate
 from income_repository import net_amount_text
@@ -239,6 +239,28 @@ def save_debt_cycle_plan(db, *, cycle, default_id, version, bill_key, remaining,
         entry.remaining_cents = remaining
         entry.extra_cents = extra
         entry.revision += 1
+
+
+def debt_extra_options(db, month, today=None):
+    active_links = {link.id: debt for link, debt in db.execute(
+        select(DebtBillLink, DebtAccount).join(DebtAccount, DebtAccount.id == DebtBillLink.debt_id)
+        .where(DebtAccount.status == "active"))}
+    options = {}
+    for cycle in ("current", "next"):
+        plan = funding_plan(db, cycle, "", today)
+        rows = plan["unassigned"] + [row for group in plan["groups"].values() for row in group]
+        for row in rows:
+            debt = active_links.get(row["debt_link_id"])
+            if debt is None or not row["debt_plan_editable"] or row["bill_month"] != month:
+                continue
+            options.setdefault(row["key"], dict(
+                value=f'{cycle}|{row["key"]}|{plan["version"]}',
+                debt_id=debt.id, debt_name=debt.name, due_date=row["due_date"], key=row["key"],
+                cycle=cycle, version=plan["version"],
+                remaining=row["debt_plan"]["remaining"] if row["debt_plan"] else None,
+                current_extra=row["debt_plan"]["extra"] if row["debt_plan"] else None,
+            ))
+    return sorted(options.values(), key=lambda option: (option["due_date"], option["debt_name"].casefold()))
 
 
 def save_payment_fee_override(db, *, cycle, default_id, version, bill_key, fee):

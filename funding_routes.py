@@ -12,7 +12,7 @@ from database import create_database_engine, session_scope
 from budget_sheet import WorksheetConflict, open_budget_worksheet, post_cleared_payment
 from bill_funding_models import BillPaymentSheetReceipt, SentBillPayment
 from bill_funding_lab import (
-    clear_sent_payment, confirm_funding, funding_plan, mark_payment_sent, release_funding,
+    clear_sent_payment, confirm_funding, debt_extra_options, funding_plan, mark_payment_sent, release_funding,
     release_debt_excess, save_annual_savings_account, save_debt_cycle_plan, save_payment_fee_override,
     undo_clearance, undo_payment_sent,
     withdrawal_suggestions,
@@ -300,3 +300,57 @@ def lab():
         return 'Bill Pay Lab is unavailable. Check the database connection and migration status.', 503
     finally:
         engine.dispose()
+
+
+@funding.post('/bills/lab/debt-extra')
+def debt_extra_review():
+    action = request.form.get('action')
+    if action not in ('prefill', 'select', 'save'):
+        abort(400)
+    token = session.setdefault('bill_lab_token', secrets.token_urlsafe(32))
+    if action != 'prefill' and not secrets.compare_digest(token, request.form.get('token', '')):
+        return 'Form expired. Reopen the debt comparison and review the payment again.', 400
+    raw_month = request.form.get('billing_month') or date.today().strftime('%Y-%m')
+    try:
+        month = date.fromisoformat(raw_month + '-01')
+    except ValueError:
+        return 'Choose a valid billing month.', 400
+    engine = create_database_engine(current_app.config.get('DATABASE_URL'))
+    options, selected, error = [], None, None
+    extra = request.form.get('extra', '')
+    recommended = request.form.get('recommended_debt', '')
+    keep_lender_value = False
+    try:
+        with session_scope(engine) as db:
+            options = debt_extra_options(db, month)
+            if action == 'prefill':
+                selected = next((option for option in options if option['debt_id'] == recommended), None)
+            else:
+                selected = next((option for option in options if option['value'] == request.form.get('option')), None)
+                if selected is None:
+                    raise ValueError('The available bill cycles changed. Choose a debt to review again.')
+            if action == 'save':
+                if selected['value'] != request.form.get('reviewed_option'):
+                    raise ValueError('Review the newly selected debt and its lender amount before saving.')
+                keep_lender_value = True
+                amount = parse_net_cents(extra)
+                if amount is None:
+                    raise ValueError('Enter an optional extra amount, including zero.')
+                save_debt_cycle_plan(
+                    db, bill_key=selected['key'], remaining=parse_net_cents(request.form.get('remaining_due', '')),
+                    extra=amount, cycle=selected['cycle'], default_id='', version=selected['version'])
+        if action == 'save':
+            session['bill_lab_message'] = 'Debt payment plan saved. Review funding for the selected bill.'
+            return redirect(url_for('funding.lab', cycle=selected['cycle']), code=303)
+    except ValueError as invalid:
+        error = str(invalid)
+    except SQLAlchemyError as unavailable:
+        current_app.logger.error('Debt extra review unavailable (%s)', type(unavailable).__name__)
+        return 'Bill Pay Lab is unavailable. Check the database connection and migration status.', 503
+    finally:
+        engine.dispose()
+    remaining = (request.form.get('remaining_due', '') if keep_lender_value else
+                 net_amount_text(selected['remaining']) if selected else '')
+    return render_template('debt_extra_review.html', token=token, options=options, selected=selected,
+                           month=raw_month, extra=extra, remaining=remaining, error=error,
+                           money=net_amount_text), 400 if error else 200
