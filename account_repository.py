@@ -1,6 +1,7 @@
 from datetime import date, datetime
-from sqlalchemy import select
+from sqlalchemy import func, select
 from account_models import PaymentAccount, AccountBalance, AccountFundingChange
+from bill_funding_models import BillSetAside
 
 
 def account_name(value):
@@ -96,9 +97,31 @@ def change_funding_policy(db, account, policy, confirmed=False):
     db.flush()
 
 
-def funding_overview(accounts, balances):
+def set_aside_totals(db):
+    return dict(db.execute(select(BillSetAside.account_id, func.sum(BillSetAside.amount_cents))
+                           .where(BillSetAside.released_at.is_(None))
+                           .group_by(BillSetAside.account_id)).all())
+
+
+def active_bill_commitments(db, account_id=None):
+    query = (select(BillSetAside, PaymentAccount.name)
+             .join(PaymentAccount, PaymentAccount.id == BillSetAside.account_id)
+             .where(BillSetAside.released_at.is_(None)).order_by(BillSetAside.id.desc()))
+    if account_id is not None:
+        query = query.where(BillSetAside.account_id == account_id)
+    grouped = {}
+    for allocation, account_name in db.execute(query):
+        key = allocation.account_id, allocation.bill_key
+        row = grouped.setdefault(key, dict(account=account_name, bill=allocation.bill_name, cents=0))
+        row["cents"] += allocation.amount_cents
+    return sorted(grouped.values(), key=lambda row: (row["account"].casefold(), row["bill"].casefold()))
+
+
+def funding_overview(accounts, balances, set_asides=None):
     """Partition each latest known snapshot once; unknown is never zero."""
-    result = dict(recorded=0, available=0, protected=0, unreviewed=0, unknown=0, dates=set())
+    set_asides = set_asides or {}
+    result = dict(recorded=0, available=0, protected=0, unreviewed=0, unknown=0, dates=set(),
+                  set_aside=sum(set_asides.values()), available_uncommitted=0, uncommitted={})
     for account in accounts:
         balance = balances.get(account.id)
         if balance is None:
@@ -107,4 +130,8 @@ def funding_overview(accounts, balances):
         result["recorded"] += balance.amount_cents
         result[account.funding_policy] += balance.amount_cents
         result["dates"].add(balance.balance_date)
+        remaining = max(0, balance.amount_cents - set_asides.get(account.id, 0))
+        result["uncommitted"][account.id] = remaining
+        if account.funding_policy == "available":
+            result["available_uncommitted"] += remaining
     return result

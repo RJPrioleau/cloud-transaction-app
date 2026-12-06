@@ -10,7 +10,7 @@ from sqlalchemy import select, or_, func
 from sqlalchemy.orm import Session
 from account_repository import (create_account, rename_account, list_accounts, update_account,
                                 record_balance, balance_history, latest_balances,
-                                change_funding_policy, funding_overview)
+                                change_funding_policy, funding_overview, set_aside_totals, active_bill_commitments)
 from database import create_database_engine, session_scope
 from income_repository import parse_net_cents, net_amount_text
 from transfer_repository import record_transfer
@@ -145,6 +145,7 @@ def index(account_id=None):
                 else:
                     records = list_accounts(db)
                     balances = latest_balances(db)
+                    set_asides = set_aside_totals(db)
                     pending_import_rows = db.scalar(select(func.count()).select_from(ImportRow).where(
                         ImportRow.state=='pending',ImportRow.bank_posted.is_(True)))
             if request.method == "POST":
@@ -155,15 +156,35 @@ def index(account_id=None):
             with session_scope(engine) as db:
                 records = list_accounts(db)
                 balances = latest_balances(db)
+                set_asides = set_aside_totals(db)
                 pending_import_rows = db.scalar(select(func.count()).select_from(ImportRow).where(
                     ImportRow.state=='pending',ImportRow.bank_posted.is_(True)))
         return render_template("accounts.html", accounts=records, token=token, error=error,
                                values=request.form, renaming=account_id, balances=balances,
-                               overview=funding_overview(records, balances),
+                               overview=funding_overview(records, balances, set_asides), set_asides=set_asides,
                                pending_import_rows=pending_import_rows,
                                today=date.today().isoformat(), net_amount_text=net_amount_text), status
     except SQLAlchemyError:
         current_app.logger.exception("Payment accounts unavailable")
+        return render_template("accounts.html", unavailable=True), 503
+    finally:
+        engine.dispose()
+
+
+@accounts.get("/accounts/set-asides")
+@accounts.get("/accounts/<account_id>/set-asides")
+def bill_set_asides(account_id=None):
+    engine = create_database_engine(current_app.config.get("DATABASE_URL"))
+    try:
+        with session_scope(engine) as db:
+            account = db.get(PaymentAccount, account_id) if account_id else None
+            if account_id and account is None:
+                abort(404)
+            commitments = active_bill_commitments(db, account_id)
+        return render_template("account_set_asides.html", account=account, commitments=commitments,
+                               total=sum(row["cents"] for row in commitments), money=net_amount_text)
+    except SQLAlchemyError:
+        current_app.logger.exception("Bill set-asides unavailable")
         return render_template("accounts.html", unavailable=True), 503
     finally:
         engine.dispose()

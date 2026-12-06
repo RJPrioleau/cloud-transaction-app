@@ -32,6 +32,8 @@ The Sheets test workspace uses port 5002, its own database per test workbook, an
 
 ### Bill Pay Lab Funding
 
+Accounts shows the recorded balance, active bill set-asides, and uncommitted amount per account. Uncommitted equals the recorded balance less active set-asides, with a floor of zero and a visible shortfall if commitments exceed the balance. Missing balances stay unknown. General bill funding totals only uncommitted amounts from accounts marked Available. Click the overall set-aside total or an account's total to see its bill breakdown. Multiple active allocations for the same bill occurrence in an account are grouped into one row. The breakdown is read-only.
+
 #### Approved debt payment planning scope
 
 - For a linked debt bill, enter the lender-reported remaining amount due for the current billing cycle. An explicit zero means the cycle needs no required funding.

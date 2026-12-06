@@ -11,9 +11,10 @@ from sqlalchemy.exc import IntegrityError
 
 from account_models import AccountBalance, PaymentAccount
 from account_repository import (create_account, update_account, record_balance,
-                                balance_history, latest_balances)
+                                balance_history, latest_balances, change_funding_policy)
 from account_routes import accounts
 from bill_repository import create_bill
+from bill_funding_models import BillSetAside
 from bill_models import BillOccurrence
 from bill_routes import bills
 from database import PROJECT_ROOT, backup_sqlite_database, create_database_engine, session_scope
@@ -57,6 +58,40 @@ class AccountBalanceTests(unittest.TestCase):
             record_balance(db, self.account, 0, date.today())
         self.assertIn(b'$0.00', self.client.get('/accounts').data)
         self.assertIn(b'Recorded balance: $0.00', self.client.get(self.path).data)
+
+    def test_overview_shows_active_set_aside_totals_with_clickable_breakdown(self):
+        with session_scope(self.engine) as db:
+            checking = db.get(PaymentAccount, self.account.id)
+            second = create_account(db, "Small checking")
+            unknown = create_account(db, "Unknown balance")
+            for account in (checking, second, unknown):
+                change_funding_policy(db, account, "available", confirmed=True)
+            record_balance(db, checking, 60000, date.today())
+            record_balance(db, second, 1000, date.today())
+            for account, name, amount, key, released in (
+                (checking, "Example rent", 40000, "bill:rent", None),
+                (checking, "Example rent", 5000, "bill:rent", None),
+                (checking, "Old released allocation", 2500, "bill:old", datetime.now()),
+                (second, "Example lights", 1500, "bill:lights", None),
+                (unknown, "Example subscription", 200, "bill:subscription", None),
+            ):
+                db.add(BillSetAside(account_id=account.id, bill_key=key, bill_name=name,
+                                    amount_cents=amount, kept_cents=amount, released_at=released))
+        overview = self.client.get("/accounts")
+        self.assertIn(b"Available for general bill funding: $150.00", overview.data)
+        self.assertIn(b"$467.00", overview.data)
+        self.assertIn(b"$5.00 short", overview.data)
+        self.assertNotIn(b"Example rent", overview.data)
+        self.assertIn(f'href="{self.path}/set-asides"'.encode(), overview.data)
+        breakdown = self.client.get(self.path + "/set-asides")
+        self.assertIn(b"$450.00", breakdown.data)
+        self.assertEqual(breakdown.data.count(b"Example rent"), 1)
+        self.assertNotIn(b"Old released allocation", breakdown.data)
+        self.assertNotIn(b"Example lights", breakdown.data)
+        all_accounts = self.client.get("/accounts/set-asides")
+        self.assertIn(b"Example lights", all_accounts.data)
+        self.assertIn(b"Example subscription", all_accounts.data)
+        self.assertEqual(self.client.get("/accounts/invalid/set-asides").status_code, 404)
 
     def test_snapshot_corrections_backdates_and_account_vault_balances_are_separate(self):
         with session_scope(self.engine) as db:
