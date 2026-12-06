@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Debt Snowball worksheet preview</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; margin: 2rem auto; max-width: 65rem; padding: 0 1rem; color: #182729; }
+    .table-wrap { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border-bottom: 1px solid #ccdbd7; padding: .5rem; text-align: left; }
+    label { display: block; margin-bottom: .65rem; }
+    button, select { font: inherit; padding: .35rem; }
+    [role="alert"] { color: #a00; }
+    section, article { margin: 1.25rem 0; }
+  </style>
+</head>
+<body>
+  {% include 'workspace_nav.html' %}
+  <p><a href="{{ url_for('debts.inventory') }}">Back to debt inventory</a></p>
+  <h1>Debt Snowball worksheet preview</h1>
+  {% if message %}<p role="status">{{ message }}</p>{% endif %}
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if preview %}
+  <p>Workbook <strong>{{ preview.workbook }}</strong> · <a href="{{ preview.sheet_url }}">{{ preview.sheet_title }}</a></p>
+  {% macro form_fields() %}
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="version" value="{{ preview.version }}">
+  {% endmacro %}
+  {% macro value(field, entry) %}
+    {%- if entry is number and entry is not boolean and field == 'APR' -%}
+      {{ ('%.4f' | format(entry * 100)).rstrip('0').rstrip('.') }}%
+    {%- elif entry is number and entry is not boolean and field in ('Balance', 'Minimum payment') -%}
+      ${{ '%.2f' | format(entry) }}
+    {%- else -%}
+      {{ entry if entry != '' else 'Blank' }}
+    {%- endif -%}
+  {% endmacro %}
+  <section>
+    <h2>Linked debts</h2>
+    <p>Review the worksheet values beside the app’s proposed values. Missing app figures leave the current cells in place.</p>
+    {% for slot in preview.slots if slot.debt %}
+    <article>
+      <h3>Slot {{ slot.number }} · {{ slot.debt.name }}</h3>
+      {% if slot.balance_date %}<p>App balance as of {{ slot.balance_date }}</p>{% endif %}
+      {% if slot.protected %}<p role="alert">A formula is present in an input cell. Updates to this slot are blocked.</p>{% endif %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Field</th><th>Worksheet cell</th><th>Current in worksheet</th><th>Proposed from app</th></tr></thead>
+          <tbody>
+          {% for field, cell, old, new in slot.fields %}
+          <tr><th scope="row">{{ field }}</th><td>{{ cell }}</td><td>{{ value(field, old) }}</td>
+            <td>{{ 'Missing · leave as is' if new is none else value(field, new) }}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <form method="post">
+        {{ form_fields() }}
+        <input type="hidden" name="debt_id" value="{{ slot.debt.id }}">
+        <button name="action" value="unlink">Remove link for slot {{ slot.number }}</button>
+      </form>
+    </article>
+    {% else %}
+    <p>No debts are linked to this worksheet yet.</p>
+    {% endfor %}
+    {% if preview.changes %}
+    <form method="post">
+      {{ form_fields() }}
+      <label><input type="checkbox" name="confirm" value="yes" required> I reviewed these {{ preview.changes | length }} cell updates.</label>
+      <button name="action" value="update">Update Debt Snowball</button>
+    </form>
+    {% else %}
+    <p>No cell updates ready.</p>
+    {% endif %}
+  </section>
+  {% set free = preview.slots | rejectattr('debt') | rejectattr('protected') | list %}
+  {% if preview.unlinked and free %}
+  <section>
+    <h2>Link an app debt to a worksheet slot</h2>
+    <p>Choose an existing entry or an unused slot. Saving the link lets you preview its updates before writing to the worksheet.</p>
+    <form method="post">
+      {{ form_fields() }}
+      <label>App debt <select name="debt_id" required>
+        <option value="">Choose a debt</option>
+        {% for debt in preview.unlinked %}<option value="{{ debt.id }}">{{ debt.name }}</option>{% endfor %}
+      </select></label>
+      <label>Worksheet slot <select name="slot" required>
+        <option value="">Choose a slot</option>
+        {% for slot in free %}<option value="{{ slot.number }}">Slot {{ slot.number }} · {{ slot['values'][0] or 'Blank name' }}</option>{% endfor %}
+      </select></label>
+      <button name="action" value="link">Save link</button>
+    </form>
+  </section>
+  {% endif %}
+  {% endif %}
+</body>
+</html>

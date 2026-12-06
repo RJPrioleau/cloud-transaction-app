@@ -8,6 +8,7 @@
 - [x] Explicit recurring bill/debt links and user-controlled regular monthly baselines, with audit/replay/stale safeguards. Future unconfirmed estimates use the baseline; confirmed and historical amounts are preserved. Automatic paid-off handling remains deferred. See `docs/PRODUCT.md`.
 - [x] Plan lender-reported remaining due and optional extra per linked debt billing month. Fund and clear the combined payment in the Lab, with explicit release of excess set-asides.
 - [x] Set default payment fees per bill, override them for one payment, and retain the fee in the Lab while matching one bank withdrawal and posting one Sheets row.
+- [x] Link app debts to the existing Debt Snowball worksheet and preview input updates before a confirmed write.
 
 - [x] Debt inventory and dated balance history: separate liabilities, optional terms, explicit status, per-card purchase assumptions, confirmed absolute balances, and preserved corrections. See `docs/PRODUCT.md`. Visual acceptance pending.
 - [x] Separately approved fixed-payment single-card estimate: unchanged APR/12 monthly approximation, no new purchases, editable unsaved scenario and schedule. Visual acceptance pending. Issuer-specific accrual/minimum-payment formulas remain unsupported.

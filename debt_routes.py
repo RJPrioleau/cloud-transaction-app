@@ -1,11 +1,16 @@
-"""Debt inventory forms; never write asset balances, bills, or Sheets."""
+"""Debt inventory, projections, and reviewed worksheet updates."""
+from contextlib import nullcontext
 from datetime import date
 import secrets
 
 from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
-from sqlalchemy import select
+from google.auth.exceptions import GoogleAuthError
+from gspread.exceptions import GSpreadException, SpreadsheetNotFound, WorksheetNotFound
+from requests.exceptions import RequestException
+from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 
+from budget_sheet import worksheet_write_lock
 from database import create_database_engine, session_scope
 from debt_models import DebtAccount, DebtBillLink, DebtBillChange
 from bill_models import BillSchedule
@@ -14,9 +19,67 @@ from debt_repository import (DEBT_TYPES, apr_text, create_debt, debt_history,
     latest_debt_balances, optional_date, record_debt_balance, parse_apr)
 from debt_calculations import fixed_payment_projection
 from debt_strategy import compare_strategies
+from debt_snowball_sheet import open_snowball_sheet, set_snowball_link, snowball_preview
 from income_repository import parse_net_cents, net_amount_text
 
 debts = Blueprint('debts', __name__)
+
+
+@debts.route('/debts/snowball-sheet', methods=['GET', 'POST'])
+def snowball_sheet():
+    if current_app.config.get('SANDBOX_WORKSPACE'):
+        abort(404)
+    token = session.setdefault('snowball_sheet_token', secrets.token_urlsafe(32))
+    action = request.form.get('action') if request.method == 'POST' else None
+    if request.method == 'POST' and not secrets.compare_digest(token, request.form.get('token', '')):
+        return 'Form expired. Reopen the Debt Snowball preview.', 400
+    credentials = current_app.config.get('BUDGET_CREDENTIALS_FILE')
+    workbook_id = current_app.config.get('DEBT_SNOWBALL_SPREADSHEET_ID')
+    workbook_name = current_app.config.get('BUDGET_SPREADSHEET_NAME')
+    preview, error, status = None, None, 200
+    engine = create_database_engine(current_app.config.get('DATABASE_URL'))
+    try:
+        if request.method == 'POST' and action not in ('link', 'unlink', 'update'):
+            raise ValueError('Choose a Debt Snowball action.')
+        if action == 'update' and request.form.get('confirm') != 'yes':
+            raise ValueError('Check the confirmation box after reviewing the proposed worksheet updates.')
+        if not credentials or not (workbook_id or workbook_name):
+            raise ValueError('Configure Google credentials and the target workbook for Debt Snowball.')
+        guard = worksheet_write_lock if action else nullcontext()
+        with guard, session_scope(engine) as db:
+            if action:
+                # Serialize with debt balance corrections before checking the confirmed preview.
+                db.execute(update(DebtAccount).values(name=DebtAccount.name))
+            title, sheet = open_snowball_sheet(credentials, workbook_id, workbook_name, write=action == 'update')
+            preview = snowball_preview(db, title, sheet)
+            if action and request.form.get('version') != preview['version']:
+                raise ValueError('Debt facts, links, or worksheet cells changed. Review the refreshed preview.')
+            if action == 'update':
+                if preview['changes']:
+                    sheet.batch_update(preview['changes'], raw=True)
+                message = f"Updated {len(preview['changes'])} Debt Snowball cells."
+            if action in ('link', 'unlink'):
+                set_snowball_link(db, preview, action, request.form.get('debt_id'),
+                                  request.form.get('slot', type=int))
+                message = 'Link saved.' if action == 'link' else 'Link removed. Worksheet cells were left in place.'
+        if action:
+            session['snowball_sheet_message'] = message
+            return redirect(url_for('debts.snowball_sheet'), code=303)
+    except ValueError as invalid:
+        error, status = str(invalid), 400
+    except (SpreadsheetNotFound, WorksheetNotFound):
+        error = 'The configured workbook or its DEBT SNOWBALL tab was not found. Check the workbook setting and service-account access.'
+        status = 503
+    except (GoogleAuthError, GSpreadException, RequestException, OSError, SQLAlchemyError) as unavailable:
+        current_app.logger.error('Debt Snowball unavailable (%s)', type(unavailable).__name__)
+        error = 'Debt Snowball is unavailable. Check the database, credentials, and workbook access.'
+        if action == 'update':
+            error += ' Review the worksheet before retrying this update.'
+        status = 503
+    finally:
+        engine.dispose()
+    return render_template('debt_snowball_sheet.html', preview=preview, token=token,
+                           message=session.pop('snowball_sheet_message', None), error=error), status
 
 
 @debts.route('/debts/compare', methods=['GET', 'POST'])

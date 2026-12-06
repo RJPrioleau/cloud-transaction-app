@@ -35,7 +35,8 @@ def open_browser():
     webbrowser.open("http://127.0.0.1:5000")
 app = Flask(__name__)
 app.secret_key = secrets.token_hex(32)
-app.config.update(BUDGET_SPREADSHEET_NAME=SPREADSHEET_NAME, BUDGET_CREDENTIALS_FILE=CREDENTIALS_FILE)
+app.config.update(BUDGET_SPREADSHEET_NAME=SPREADSHEET_NAME, BUDGET_CREDENTIALS_FILE=CREDENTIALS_FILE,
+                  DEBT_SNOWBALL_SPREADSHEET_ID=os.environ.get("DEBT_SNOWBALL_SPREADSHEET_ID"))
 app.register_blueprint(income)
 app.register_blueprint(bills)
 app.register_blueprint(accounts)

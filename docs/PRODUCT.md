@@ -202,6 +202,12 @@ Additional direction from the funding-preview discussion:
 - Recognize transfers from bank CSV evidence and suggest matches to manually recorded moves for user confirmation. An accepted match represents the same move and must not update balances twice. Examples supplied in screenshots include To Savings with an account suffix and To/From a named Vault, together with transaction date, signed amount, and Posted status. These are observed examples, not a complete approved parsing/matching contract. Do not commit screenshots or real transaction data.
 - Roundups use a saved default destination vault, currently the user's 52-week plan vault. Reassigning the default requires an effective date, preserves recorded history, and routes older files imported later according to transaction date. No per-import destination confirmation is required by default. Destination identity must survive renaming. Imported roundup handling must preserve the existing Sheets category behavior unless separately changed.
 
+## Debt Snowball Worksheet Preview
+
+Use the existing `DEBT SNOWBALL` worksheet as the payoff projection. From the debt inventory, explicitly link an app debt to one of its 20 worksheet slots. A link belongs to the exact Google workbook and worksheet, and saving or removing it only updates the app. Existing worksheet slots can be linked even when their names differ.
+
+The preview shows each linked slot's existing values alongside the debt name, latest recorded balance and date, saved minimum payment, and APR. Unknown app values leave the worksheet inputs in place. Each update requires a review checkbox and checks both the app facts and worksheet cells again before writing. A formula in a linked input blocks that slot. Unlinked slots, formulas, charts, starting month, and extra monthly payment are preserved. The worksheet calculates estimates. Its outputs do not mark a debt paid off or change Bill Pay Lab.
+
 ## Monthly Bills With Historical Estimates
 
 Product baseline, implementation approach, and implementation commit approved on 2026-10-29. Automated tests and live-response checks passed; explicit user visual acceptance is not yet recorded. This supersedes the earlier deferral of recurring regular Bills.

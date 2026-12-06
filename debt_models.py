@@ -2,7 +2,7 @@
 from datetime import date, datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, String
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import Base
@@ -70,6 +70,20 @@ class DebtBillLink(Base):
     baseline_cents: Mapped[int] = mapped_column(BigInteger)
     revision: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
+
+class DebtSnowballLink(Base):
+    __tablename__ = 'debt_snowball_links'
+    __table_args__ = (
+        UniqueConstraint('workbook_id', 'sheet_id', 'slot', name='uq_debt_snowball_slot'),
+        CheckConstraint('slot BETWEEN 1 AND 20', name='ck_debt_snowball_slot'),
+    )
+
+    workbook_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    sheet_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    debt_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey('debt_accounts.id', ondelete='RESTRICT'), primary_key=True)
+    slot: Mapped[int] = mapped_column(Integer)
 
 
 class DebtCyclePlan(Base):

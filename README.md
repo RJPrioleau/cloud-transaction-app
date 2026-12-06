@@ -222,6 +222,8 @@ You can also point to another credentials file by setting:
 $env:GOOGLE_APPLICATION_CREDENTIALS = "C:\path\to\credentials.json"
 ```
 
+From **Debt inventory**, open **Preview Debt Snowball worksheet updates**. Link each debt to an existing or empty slot, review the input changes, then check the box and update the worksheet. The app uses the configured budget workbook by default. To point Debt Snowball at another Google workbook, set `$env:DEBT_SNOWBALL_SPREADSHEET_ID` to the ID from its Google Sheets URL before starting the app. The service account needs access to the workbook and permission to edit the input cells.
+
 Generated uploads, reports, logs, credentials, virtual environments, and IDE settings are local-only and should not be committed.
 
 Read `AGENTS.md` and the repository documentation before making implementation or architectural decisions.
