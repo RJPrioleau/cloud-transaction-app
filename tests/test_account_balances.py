@@ -202,7 +202,7 @@ class AccountBalanceTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             command.downgrade(self.config, '0008_monthly_bills')
         with self.engine.connect() as conn:
-            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0033_learned_category_rules')
+            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0034_saved_import_sheets')
 
     def test_migration_preserves_account_id_and_existing_bill_references_without_inventing_balances(self):
         with session_scope(self.engine) as db:

@@ -68,26 +68,30 @@ def require_categories(transactions, approved):
     return check
 
 
+def categorize_row(transaction, index, values, rules, new_categories, *, allow_saving=True):
+    category = values.get(f"category_{index}", "").strip()
+    if not category or len(category) > 200 or any(c in category for c in "\r\n"):
+        raise ValueError("Choose a category for every row. Use MISC to leave a row uncategorized.")
+    transaction["budget_name"] = category
+    if values.get(f"add_category_{index}") == "yes" and allow_saving:
+        if category.casefold() == "misc":
+            raise ValueError("Choose a name other than MISC for a new expense category.")
+        key = validate_expense_category(category)
+        new_categories.setdefault(key, category)
+    if values.get(f"remember_{index}") == "yes" and allow_saving:
+        prefix = normalized_description(values.get(f"prefix_{index}", ""))
+        description = normalized_description(transaction["description"])
+        if (not prefix or len(prefix) > 200 or not description.startswith(prefix)
+                or category.casefold() == "misc"):
+            raise ValueError("A rule needs a category and a prefix matching the start of the bank description.")
+        if prefix in rules and rules[prefix] != category:
+            raise ValueError("Choose one category for each remembered description prefix.")
+        rules[prefix] = category
+
+
 def apply_review(upload, values):
     transactions = [dict(item) for item in upload.transactions]
     rules, new_categories = {}, {}
     for index in upload.indices:
-        category = values.get(f"category_{index}", "").strip()
-        if not category or len(category) > 200 or any(c in category for c in "\r\n"):
-            raise ValueError("Choose a category for every row. Use MISC to leave a row uncategorized.")
-        transactions[index]["budget_name"] = category
-        if values.get(f"add_category_{index}") == "yes" and upload.mode != "TEST":
-            if category.casefold() == "misc":
-                raise ValueError("Choose a name other than MISC for a new expense category.")
-            key = validate_expense_category(category)
-            new_categories.setdefault(key, category)
-        if values.get(f"remember_{index}") == "yes" and upload.mode != "TEST":
-            prefix = normalized_description(values.get(f"prefix_{index}", ""))
-            description = normalized_description(transactions[index]["description"])
-            if (not prefix or len(prefix) > 200 or not description.startswith(prefix)
-                    or category.casefold() == "misc"):
-                raise ValueError("A rule needs a category and a prefix matching the start of the bank description.")
-            if prefix in rules and rules[prefix] != category:
-                raise ValueError("Choose one category for each remembered description prefix.")
-            rules[prefix] = category
+        categorize_row(transactions[index], index, values, rules, new_categories, allow_saving=upload.mode != "TEST")
     return transactions, rules, new_categories

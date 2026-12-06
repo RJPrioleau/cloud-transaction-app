@@ -5,6 +5,7 @@
 <p>File account: {{ view.file_account.name }}. Recognition: {{ item.kind }}. Outcome: <strong>{{ row.state | capitalize }}</strong>.</p>
 {% if row.state != 'pending' %}
 <p>Reviewed at {{ row.reviewed_at }} UTC. This outcome is saved; reopening it does not adjust balances again.</p>
+<p><a href="{{ url_for('imports.sheet_review', batch_id=row.batch_id, focus_row=row.id) }}">Review for Sheets and choose a Budget Name</a></p>
 {% if movement %}<p>{{ movement.kind | capitalize }} dated {{ movement.movement_date }} — {{ money(movement.amount_cents) }}{% if movement.source_id %}, From {{ names[movement.source_id] }} to {{ names[movement.destination_id] }}{% endif %}{% if movement.manual_transfer_id %}; linked to existing manual transfer #{{ movement.manual_transfer_id }} without another balance update{% endif %}.</p>{% endif %}
 {% if row.duplicate_of_id %}<p>Marked as duplicate of a previously reviewed row; no additional balance effects.</p>{% endif %}
 {% if income_candidate %}
@@ -56,6 +57,7 @@
 {% else %}
 {% if item.issues %}<ul>{% for issue in item.issues %}<li>{{ issue }}</li>{% endfor %}</ul>{% endif %}
 {% if not item.posted %}<p class="notice">This row is excluded because its bank status is not explicitly Posted. It cannot update balances. A later Posted export can be saved separately.</p>{% else %}
+<p>Confirm the movement below, then use <strong>Confirm and choose Budget Name</strong> to categorize it for Sheets.</p>
 <form method="post"><input type="hidden" name="token" value="{{ token }}">
 <label>Movement classification <select name="classification"><option value="auto" {% if values.get('classification','auto')=='auto' %}selected{% endif %}>Use recognized movement</option><option value="transaction" {% if values.get('classification')=='transaction' %}selected{% endif %}>External payment/deposit — only this file's account</option><option value="transfer" {% if values.get('classification')=='transfer' %}selected{% endif %}>Internal transfer between tracked accounts/vaults</option></select></label>
 <label><input type="checkbox" name="external_confirm" value="yes" {% if values.get('external_confirm')=='yes' %}checked{% endif %}> If overriding a transfer description as external, I confirm the other party is outside my tracked accounts. Update only this file's account.</label>
@@ -81,5 +83,6 @@
 </tbody></table></div>
 <label><input type="checkbox" name="protected_ack" value="yes"> I explicitly acknowledge any new outflow from protected funds. Preserve the protection policy.</label>
 <label><input type="checkbox" name="confirm_apply" value="yes" required> I confirm this review outcome and any eligible balance changes. This does not mark a bill paid or change expected income.</label>
-<button type="submit">Confirm review outcome</button></form>
+<button type="submit">Confirm review outcome</button>
+<button type="submit" name="next" value="sheets">Confirm and choose Budget Name</button></form>
 {% endif %}{% endif %}{% endblock %}

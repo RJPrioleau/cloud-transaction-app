@@ -56,14 +56,18 @@ def cleared_sheet_entry(db, payment_id):
     account_label = detect_account_from_filename(batch.filename)
     if account_label and not account_candidates(account_label, [account]):
         raise ValueError("The export filename and saved payment account imply different Sheets labels. Review the withdrawal before posting.")
-    description = evidence(row)["description"]
+    item = evidence(row)
+    if item.get("invalid_posted_date"):
+        raise ValueError("The posted date in the export is invalid. Review the withdrawal before posting.")
+    posted_date = item.get("posted_date") or movement.movement_date
+    description = item["description"]
     amount = abs(movement.amount_cents) / 100
     schedule = payment_schedule(db, payment)
     suggestion = (schedule.sheets_category if schedule else None) or suggest_sheet_category(
         payment.bill_name, description, amount
     )
-    transaction = dict(date=movement.movement_date, amount=amount, account=account_label or account.name,
+    transaction = dict(date=posted_date, amount=amount, account=account_label or account.name,
                        description=description, budget_name=suggestion)
     clearance = f"{movement.id}:{payment.cleared_at.isoformat()}"
     return dict(payment=payment, transaction=transaction, clearance=clearance, schedule=schedule,
-                worksheet=MONTH_CHOICES[movement.movement_date.month - 1])
+                worksheet=MONTH_CHOICES[posted_date.month - 1])

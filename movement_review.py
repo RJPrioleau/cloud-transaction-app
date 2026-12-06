@@ -98,6 +98,8 @@ def read_movement_csv(content):
                 raise ValueError('Choose an export with at most 10,000 transaction rows.')
             raw = {key: value.strip() if isinstance(value, str) else value for key, value in raw.items()}
             parsed_date = parse_transaction_date(raw.get('date'))
+            posted_value = next((raw.get(column) for column in ('posted date', 'posting date') if column in raw), None)
+            posted_date = parse_transaction_date(posted_value)
             amount = signed_cents(raw.get('amount'))
             balance = signed_cents(raw.get('current balance'))
             status = (raw.get('status') or '').casefold()
@@ -121,6 +123,8 @@ def read_movement_csv(content):
             if status != 'posted':
                 issues.append('Pending — excluded.' if status == 'pending' else 'Missing/unrecognized status — excluded.')
             rows.append(dict(row_number=index, date=parsed_date.date() if parsed_date else None,
+                             posted_date=posted_date.date() if posted_date else None,
+                             invalid_posted_date=bool(posted_value and not posted_date),
                              raw_date=raw.get('date') or '', description=raw.get('description') or '',
                              type=raw.get('type') or '', amount=amount, raw_amount=raw.get('amount') or '',
                              reported_balance=balance, status=raw.get('status') or 'Missing',

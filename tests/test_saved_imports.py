@@ -1,5 +1,6 @@
 from datetime import date
 import io
+import re
 import unittest
 from unittest.mock import patch
 
@@ -19,6 +20,7 @@ from import_routes import imports
 from income_models import IncomeDeposit
 from income_repository import create_income_source, create_official_pay_date, income_forecast
 from paycheck_preview import paycheck_preview
+from sandbox_workspace import SandboxWorkspace
 from transfer_repository import record_transfer
 
 
@@ -456,6 +458,60 @@ class SavedImportTests(unittest.TestCase):
         self.assertEqual(self.client.post(path,data=fields).status_code,400)
         self.assertIn(b'This outcome is saved',self.client.get(path).data)
         self.assertEqual(self.amounts()[self.account.id],9000)
+
+    def test_sheet_review_posts_selected_rows_and_resumes_pending_roundup(self):
+        batch, rows = self.save([bank_row("Local grocery", "-10.00"),
+                                 bank_row("Miscellaneous Debit", "-0.32", kind="ROUNDUP")])
+        workspace = SandboxWorkspace(self.root / "sheet-test")
+        self.client.application.config["SANDBOX_WORKSPACE"] = workspace
+        path = f"/imports/saved/{batch.id}/sheets"
+        movement_path = f"/imports/saved/{batch.id}/rows/{rows[0].id}"
+        movement_token = self.token(movement_path)
+        self.assertIn(b"Confirm and choose Budget Name", self.client.get(movement_path).data)
+        with session_scope(self.engine) as db:
+            versions = {f"balance_{key}": balance.id for key, balance in latest_balances(db).items()}
+        move = self.client.post(movement_path, data={
+            **versions, "token": movement_token, "confirm_apply": "yes", "next": "sheets",
+        })
+        self.assertEqual(move.status_code, 303)
+        self.assertEqual(move.location, f"{path}?focus_row={rows[0].id}")
+        self.assertIn(b"autofocus", self.client.get(move.location).data)
+        token = self.token(path)
+
+        def preview():
+            return self.client.get(path).get_data(as_text=True)
+
+        def confirm(html, row_id, category):
+            version = re.search(r'name="version" value="([^"]+)"', html)[1]
+            return self.client.post(path, data={
+                "token": token, "version": version, "confirm": "yes", "rows": str(row_id),
+                f"category_{row_id}": category,
+            })
+
+        html = preview()
+        self.assertIn("Local grocery", html)
+        self.assertNotIn("Miscellaneous Debit", html)
+        self.assertIn("1 posted bank row(s) still need movement review", html)
+        self.assertEqual(confirm(html, rows[1].id, "Round up Transfer").status_code, 400)
+        self.assertEqual(workspace.posted_rows(), [])
+        self.assertEqual(confirm(html, rows[0].id, "Groceries").status_code, 303)
+        self.assertEqual(confirm(html, rows[0].id, "Groceries").status_code, 400)
+        self.assertEqual(len(workspace.posted_rows()), 1)
+        with session_scope(self.engine) as db:
+            self.assertEqual(db.get(ImportRow, rows[1].id).state, "pending")
+            vault = create_account(db, "52-Week Plan", kind="vault", purpose="Savings")
+            record_balance(db, vault, 0, date(2026, 1, 10))
+        self.apply(rows[1], counterparty_id=vault.id)
+        next_html = preview()
+        self.assertIn('value="52-week Plan" selected', next_html)
+        self.assertNotIn("Local grocery", next_html)
+        version = re.search(r'name="version" value="([^"]+)"', next_html)[1]
+        self.assertEqual(self.client.post(path, data={
+            "token": token, "version": version, "confirm": "yes", "rows": str(rows[1].id),
+            f"existing_category_{rows[1].id}": "52-week Plan",
+        }).status_code, 303)
+        self.assertEqual([cells[8] for _, _, cells in workspace.posted_rows()], ["Groceries", "52-week Plan"])
+        self.assertIn("2 movement(s) checked in Sheets", preview())
 
     def test_batch_and_roundup_pages_render_and_validate_tokens(self):
         batch,rows=self.save([bank_row()])

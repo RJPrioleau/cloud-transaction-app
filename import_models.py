@@ -77,6 +77,17 @@ class ImportEffect(Base):
     after_balance_id: Mapped[int | None] = mapped_column(Integer, ForeignKey('account_balances.id', ondelete='RESTRICT'))
 
 
+class SavedImportSheetPost(Base):
+    """Pin each approved movement's destination before attempting a Sheets write."""
+    __tablename__ = 'saved_import_sheet_posts'
+    movement_id: Mapped[str] = mapped_column(ForeignKey('import_movements.id', ondelete='RESTRICT'), primary_key=True)
+    row_id: Mapped[int] = mapped_column(ForeignKey('import_rows.id', ondelete='RESTRICT'))
+    workbook_id: Mapped[str] = mapped_column(String(255))
+    worksheet: Mapped[str] = mapped_column(String(16))
+    category: Mapped[str] = mapped_column(String(200))
+    outcome: Mapped[str | None] = mapped_column(String(16))
+
+
 class RoundupRouting(Base):
     __tablename__ = 'roundup_routing'
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

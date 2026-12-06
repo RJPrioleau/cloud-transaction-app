@@ -22,6 +22,8 @@ def evidence(row):
     item = json.loads(row.evidence_json)
     if item['date']:
         item['date'] = date.fromisoformat(item['date'])
+    if item.get('posted_date'):
+        item['posted_date'] = date.fromisoformat(item['posted_date'])
     return item
 
 
@@ -41,6 +43,7 @@ def save_import(db, account, filename, content):
                      item['amount'] if item['amount'] is not None else item['raw_amount']]
         fingerprint = sha256(json.dumps(signature, ensure_ascii=False).encode()).hexdigest()
         item['date'] = item['date'].isoformat() if item['date'] else None
+        item['posted_date'] = item['posted_date'].isoformat() if item.get('posted_date') else None
         db.add(ImportRow(batch_id=batch.id, row_number=item['row_number'], fingerprint=fingerprint,
                          evidence_json=json.dumps(item, ensure_ascii=False),bank_posted=item['posted']))
     db.flush()

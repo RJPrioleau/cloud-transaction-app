@@ -43,18 +43,22 @@ def save_review_choices(database_url, rules, new_categories):
     engine = create_database_engine(database_url)
     try:
         with session_scope(engine) as db:
-            for prefix, category in sorted(rules.items()):
-                stored = db.get(LearnedCategoryRule, prefix)
-                if stored is None:
-                    db.add(LearnedCategoryRule(prefix=prefix, category=category))
-                elif stored.category != category:
-                    raise ValueError("That description prefix already has a different rule. Shorten or adjust the selection and retry.")
-            if new_categories:
-                existing = set(db.scalars(select(ExpenseCategory.match_name).where(
-                    ExpenseCategory.match_name.in_(new_categories))))
-                for key, name in new_categories.items():
-                    if key not in existing:
-                        db.add(ExpenseCategory(name=name, match_name=key, default_cents=0,
-                                               starts_month=date.today().replace(day=1)))
+            persist_review_choices(db, rules, new_categories)
     finally:
         engine.dispose()
+
+
+def persist_review_choices(db, rules, new_categories):
+    for prefix, category in sorted(rules.items()):
+        stored = db.get(LearnedCategoryRule, prefix)
+        if stored is None:
+            db.add(LearnedCategoryRule(prefix=prefix, category=category))
+        elif stored.category != category:
+            raise ValueError("That description prefix already has a different rule. Shorten or adjust the selection and retry.")
+    if new_categories:
+        existing = set(db.scalars(select(ExpenseCategory.match_name).where(
+            ExpenseCategory.match_name.in_(new_categories))))
+        for key, name in new_categories.items():
+            if key not in existing:
+                db.add(ExpenseCategory(name=name, match_name=key, default_cents=0,
+                                       starts_month=date.today().replace(day=1)))

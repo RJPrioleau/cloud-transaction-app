@@ -1,6 +1,7 @@
 {% extends 'import_base.html' %}{% block title %}Review {{ saved.filename }}{% endblock %}{% block body %}
 <h1>{{ saved.filename }}</h1><p>File account: <strong>{{ source.name }}</strong>. {{ total }} saved row(s); {{ pending }} not finalized, including excluded bank statuses. Review pages contain up to 50 rows.</p>
 <p><a href="{{ url_for('imports.statement_balance',batch_id=saved.id) }}">Review / confirm this export's Posted account balance</a></p>
+<p><a href="{{ url_for('imports.sheet_review',batch_id=saved.id) }}">Review for Sheets</a> · Post reviewed rows from this saved CSV.</p>
 <p>Earlier movements are retained as history when already covered by a manual or confirmed export balance. Same-date movements covered by that export are already included; others require your choice for each affected account. Transfers update both sides unless already included or matched to an existing move.</p>
 {% if results %}<div role="status"><h2>Selected-row results</h2><ul>{% for id,result in results %}<li><a href="{{ url_for('imports.row',batch_id=saved.id,row_id=id) }}">Movement review</a>: {{ result }}</li>{% endfor %}</ul></div>{% endif %}
 <form method="post"><input type="hidden" name="token" value="{{ token }}">

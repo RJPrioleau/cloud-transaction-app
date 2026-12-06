@@ -1,5 +1,6 @@
 """Saved CSV review with explicit confirmation before balance effects."""
 from datetime import date
+from hashlib import sha256
 from pathlib import Path
 import secrets
 
@@ -9,6 +10,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from account_models import PaymentAccount, AccountBalance
 from account_repository import list_accounts, latest_balances
+from category_rules import category_choices, load_rules
 from database import create_database_engine, session_scope
 from import_models import ImportBatch, ImportRow, ImportMovement, ImportEffect, RoundupRouting
 from import_repository import (save_import, evidence, review_row, manual_anchors, apply_row,
@@ -18,6 +20,9 @@ from income_deposits import assign_deposit, is_income_candidate, match_deposit_p
 from income_models import IncomeDeposit, IncomeSource
 from income_repository import list_income_sources, net_amount_text
 from statement_repository import balance_proposal, confirm_statement_balance
+from saved_import_sheets import destination_categories, saved_sheet_lock, sheet_entries, write_saved_entries
+from transaction_processor import CATEGORY_RULES
+from upload_category_review import categorize_row
 
 imports = Blueprint('imports', __name__, url_prefix='/imports')
 
@@ -144,6 +149,108 @@ def batch(batch_id):
         engine.dispose()
 
 
+@imports.route('/saved/<batch_id>/sheets', methods=['GET', 'POST'])
+def sheet_review(batch_id):
+    token = form_token()
+    if request.method == 'POST' and not valid_token(token):
+        abort(400)
+    page = request.args.get('page', 1, type=int)
+    focus_row = request.args.get('focus_row', type=int)
+    if page < 1:
+        abort(400)
+    config = current_app.config
+    database_url = config.get('DATABASE_URL')
+    engine = create_database_engine(database_url)
+    error, status = None, 200
+    try:
+        with saved_sheet_lock:
+            rules = load_rules(database_url)
+            try:
+                with session_scope(engine) as db:
+                    saved = db.get(ImportBatch, batch_id)
+                    if saved is None:
+                        abort(404)
+                    ready, complete, pending = sheet_entries(db, saved, config, rules)
+            except ValueError as invalid:
+                return render_template('saved_import_sheets.html', saved=saved, error=str(invalid)), 400
+            if focus_row is not None and request.method == 'GET':
+                page = next((i // 50 + 1 for i, entry in enumerate(ready) if entry['row'].id == focus_row), page)
+            start = (page - 1) * 50
+            entries = ready[start:start + 50]
+            version = sha256(repr([
+                (entry['row'].id, entry['destination'], entry['transaction'], entry['receipt'] is not None)
+                for entry in entries
+            ]).encode()).hexdigest()
+            if request.method == 'POST':
+                try:
+                    if request.form.get('confirm') != 'yes' or request.form.get('version') != version:
+                        raise ValueError('Confirm the current Sheets preview before posting.')
+                    selected = set(request.form.getlist('rows'))
+                    eligible = {str(entry['row'].id): entry for entry in entries if entry['destination']}
+                    if not selected:
+                        raise ValueError('Check the Post box beside each row you want to send to Sheets.')
+                    if not selected <= eligible.keys():
+                        raise ValueError('Select reviewed rows with a valid Sheets destination.')
+                    chosen = [entry for key, entry in eligible.items() if key in selected]
+                    learned, categories = {}, {}
+                    category_values = request.form.to_dict()
+                    for entry in chosen:
+                        if entry['receipt'] is None:
+                            row_id = entry['row'].id
+                            picked = category_values.get(f'existing_category_{row_id}')
+                            if picked:
+                                category_values[f'category_{row_id}'] = picked
+                            categorize_row(entry['transaction'], row_id, category_values, learned, categories)
+                    existing = {rule.prefix: rule.category for rule in rules}
+                    if any(prefix in existing and existing[prefix] != name for prefix, name in learned.items()):
+                        raise ValueError('A remembered prefix already has a different category. Adjust it or use a one-time choice.')
+                    added, duplicates = write_saved_entries(engine, config, chosen, learned, categories)
+                    session['saved_sheet_message'] = f'Posted {added}. Already in Sheets: {duplicates}.'
+                    return redirect(url_for('imports.sheet_review', batch_id=batch_id), code=303)
+                except ValueError as invalid:
+                    error, status = str(invalid), 400
+                except Exception as unavailable_error:
+                    current_app.logger.warning('Saved CSV Sheets post could not be confirmed (%s)', type(unavailable_error).__name__)
+                    error, status = 'The Sheets result could not be confirmed. Reopen this review and retry to check for existing rows.', 503
+        local_choices = sorted(category_choices(database_url), key=str.casefold)
+        choices = local_choices + sorted(
+            {name for _, name in CATEGORY_RULES} | {'Apple Music', 'iCloud +', 'MISC'} | {rule.category for rule in rules},
+            key=str.casefold)
+        sheet_choices = {}
+        categories_unavailable = False
+        for destination in dict.fromkeys(entry['destination'] for entry in entries if entry['destination']):
+            try:
+                sheet_choices[destination] = destination_categories(config, destination)
+            except Exception as category_error:
+                current_app.logger.warning('Could not read worksheet Budget Names (%s)', type(category_error).__name__)
+                categories_unavailable = True
+        for entry in entries:
+            row_id = entry['row'].id
+            names = {}
+            for label in sheet_choices.get(entry['destination'], []):
+                names.setdefault(label.strip().casefold(), label)
+            other = {}
+            for label in choices:
+                key = label.strip().casefold()
+                if key not in names:
+                    other.setdefault(key, label)
+            selected = request.form.get(f'existing_category_{row_id}', '') or request.form.get(
+                f'category_{row_id}', entry['transaction']['budget_name'])
+            key = selected.strip().casefold()
+            entry.update(sheet_choices=sorted(names.values(), key=str.casefold),
+                         app_choices=sorted(other.values(), key=str.casefold),
+                         category_pick=names.get(key, other.get(key, '')), category_text=selected)
+        return render_template('saved_import_sheets.html', saved=saved, entries=entries, complete=complete,
+            pending=pending, categories_unavailable=categories_unavailable, token=token, version=version, page=page,
+            focus_row=focus_row,
+            has_next=start + 50 < len(ready), error=error, values=request.form, money=net_amount_text,
+            message=session.pop('saved_sheet_message', None)), status
+    except SQLAlchemyError as error:
+        return unavailable(error)
+    finally:
+        engine.dispose()
+
+
 @imports.route('/saved/<batch_id>/balance', methods=['GET', 'POST'])
 def statement_balance(batch_id):
     token = form_token()
@@ -218,6 +325,8 @@ def row(batch_id,row_id):
                             classification=request.form.get('classification','auto'),external_confirm=request.form.get('external_confirm')=='yes')
                 if action != 'resolve':
                     session.pop('saved_import_token',None)
+                    if request.form.get('next') == 'sheets' and action in ('new', 'manual', 'movement', 'duplicate'):
+                        return redirect(url_for('imports.sheet_review', batch_id=batch_id, focus_row=row_id), code=303)
                     return redirect(url_for('imports.row',batch_id=batch_id,row_id=row_id),code=303)
             except ValueError as invalid:
                 error,status=str(invalid),400

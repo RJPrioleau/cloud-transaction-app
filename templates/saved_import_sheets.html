@@ -1,0 +1,67 @@
+{% extends 'import_base.html' %}
+{% block title %}Review saved CSV for Sheets{% endblock %}
+{% block body %}
+<p><a href="{{ url_for('imports.batch', batch_id=saved.id) }}">Back to this saved import</a></p>
+<h1>Review saved CSV for Sheets</h1>
+<p>{{ saved.filename }}</p>
+{% if message %}<p role="status">{{ message }}</p>{% endif %}
+{% if pending %}<p>{{ pending }} posted bank row(s) still need movement review. You can return to them from this import later.</p>{% endif %}
+{% if categories_unavailable %}<p role="status">Some worksheet Budget Names could not be loaded. You can still choose an app category or enter the exact name from Sheets.</p>{% endif %}
+{% if entries %}
+<p>Select the reviewed rows to post. An internal transfer uses its outgoing bank row so the same move counts once.</p>
+<form method="post">
+  <input type="hidden" name="token" value="{{ token }}">
+  <input type="hidden" name="version" value="{{ version }}">
+  <div class="table-wrap"><table>
+    <thead><tr><th>Post</th><th>Bank row</th><th>Sheets destination</th><th>Budget Name</th></tr></thead>
+    <tbody>{% for entry in entries %}
+    {% set id = entry.row.id|string %}
+    {% set transaction = entry.transaction %}
+    <tr>
+      <td>{% if entry.destination %}<input type="checkbox" name="rows" value="{{ id }}" aria-label="Post row {{ entry.row.row_number }}"{% if id in values.getlist('rows') %} checked{% endif %}>{% endif %}</td>
+      <td>{{ transaction.description }}<br>{{ transaction.date }} · ${{ '%.2f' | format(transaction.amount) }}</td>
+      <td>{% if entry.destination and entry.destination.workbook_id and entry.destination.workbook_id != 'sandbox' %}
+        <a href="https://docs.google.com/spreadsheets/d/{{ entry.destination.workbook_id }}/edit" target="_blank" rel="noopener">{{ entry.destination.label }}</a>
+        {% else %}{{ entry.destination.label if entry.destination else entry.error }}{% endif %}</td>
+      <td>{% if entry.receipt %}{{ entry.receipt.category }}<br>Retry pending
+          {% elif entry.destination %}
+        <label>Budget Name <select name="existing_category_{{ id }}" data-custom="custom-category-{{ id }}"
+          aria-label="Budget Name for row {{ entry.row.row_number }}"{% if entry.row.id == focus_row %} autofocus{% endif %}>
+          <option value="">Enter a different Budget Name</option>
+          {% if entry.sheet_choices %}<optgroup label="In the destination sheet">
+          {% for name in entry.sheet_choices %}<option value="{{ name }}"{% if name == entry.category_pick %} selected{% endif %}>{{ name }}</option>{% endfor %}
+          </optgroup>{% endif %}
+          {% if entry.app_choices %}<optgroup label="In the app">
+          {% for name in entry.app_choices %}<option value="{{ name }}"{% if name == entry.category_pick %} selected{% endif %}>{{ name }}</option>{% endfor %}
+          </optgroup>{% endif %}
+        </select></label>
+        <label id="custom-category-{{ id }}">Custom Budget Name <input name="category_{{ id }}" maxlength="200"
+          value="{{ entry.category_text if not entry.category_pick else '' }}"></label>
+        <details{% if values.get('remember_' ~ id) or values.get('add_category_' ~ id) %} open{% endif %}>
+          <summary>Category options</summary>
+          <label><input type="checkbox" name="add_category_{{ id }}" value="yes"{% if values.get('add_category_' ~ id) %} checked{% endif %}> Add new category to Expenses ($0 starting budget)</label>
+          <label><input type="checkbox" name="remember_{{ id }}" value="yes"{% if values.get('remember_' ~ id) %} checked{% endif %}> Remember this description prefix</label>
+          <label>Prefix <input name="prefix_{{ id }}" maxlength="200" value="{{ values.get('prefix_' ~ id, transaction.description[:200]) }}"></label>
+        </details>
+        {% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  <label><input type="checkbox" name="confirm" value="yes" required> Confirm the selected rows, destinations, and categories.</label>
+  <button>Post selected rows to Sheets</button>
+</form>
+{% elif not error %}<p>No reviewed rows ready to post.</p>{% endif %}
+{% if page and (page > 1 or has_next) %}
+<p>{% if page > 1 %}<a href="{{ url_for('imports.sheet_review', batch_id=saved.id, page=page-1) }}">Previous</a> · {% endif %}Page {{ page }}{% if has_next %} · <a href="{{ url_for('imports.sheet_review', batch_id=saved.id, page=page+1) }}">Next</a>{% endif %}</p>
+{% endif %}
+{% if complete %}<details><summary>{{ complete|length }} movement(s) checked in Sheets</summary>
+<ul>{% for row_number, receipt in complete %}<li>CSV row {{ row_number }} · {{ receipt.worksheet }} · {{ 'Posted' if receipt.outcome == 'added' else 'Already in Sheets' }}</li>{% endfor %}</ul>
+</details>{% endif %}
+<script>
+  document.querySelectorAll('select[data-custom]').forEach(select => {
+    const label = document.getElementById(select.dataset.custom);
+    const update = () => { label.hidden = Boolean(select.value); };
+    select.addEventListener('change', update);
+    update();
+  });
+</script>
+{% endblock %}
