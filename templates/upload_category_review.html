@@ -27,11 +27,13 @@
     {% set category = 'category_' ~ index %}
     {% set prefix = 'prefix_' ~ index %}
     {% set remember = 'remember_' ~ index %}
+    {% set add_category = 'add_category_' ~ index %}
     <article aria-labelledby="description_{{ index }}">
       <h2 id="description_{{ index }}">{{ row.description }}</h2>
       <p>{{ row.date.strftime('%Y-%m-%d') }} · {{ row.account }} · ${{ '%.2f' | format(row.amount) }}</p>
       <label>Budget Name <input type="text" name="{{ category }}" list="category-choices" value="{{ values.get(category, '') }}" maxlength="200" required></label>
       {% if staged.mode != 'TEST' %}
+      <label><input type="checkbox" name="{{ add_category }}" value="yes"{% if values.get(add_category) %} checked{% endif %}> Add this Budget Name to Expenses if it’s new ($0 starting budget)</label>
       <details{% if values.get(remember) %} open{% endif %}>
         <summary>Remember for future uploads</summary>
         <label><input type="checkbox" name="{{ remember }}" value="yes"{% if values.get(remember) %} checked{% endif %}> Save a rule for this category</label>

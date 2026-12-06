@@ -26,6 +26,14 @@ def category_key(name):
     return name.strip().casefold()
 
 
+def validate_expense_category(name):
+    key = category_key(name)
+    if (not name or len(name) > 200 or len(key) > 200 or any(c in name for c in "*?~\r\n")
+            or name[0] in "=<>"):
+        raise ValueError("Enter a category name of up to 200 characters without Sheets formula or wildcard symbols.")
+    return key
+
+
 def month_plan(db, month, current):
     saved = ExpenseTarget
     category = ExpenseCategory

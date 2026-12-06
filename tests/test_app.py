@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from app import app
 from alembic import command
 from alembic.config import Config
-from category_rules import load_rules
+from category_rules import category_choices, load_rules
 from database import PROJECT_ROOT
 
 
@@ -60,12 +60,14 @@ class UploadRouteTests(unittest.TestCase):
                     self.assertEqual(self.client.post("/upload/review", data=values).status_code, 400)
                     sheet.batch_update.assert_not_called()
                     values["category_2"] = "Household"
+                    values["add_category_2"] = "yes"
                     result = self.client.post("/upload/review", data=values)
                     self.assertIn(b"Processed 4 transactions", result.data)
                     self.assertIn({"range": "I70:I72", "values": [["Gas"], ["Groceries"], ["Household"]]},
                                   sheet.batch_update.call_args.args[0])
                     self.assertEqual([(row.prefix, row.category) for row in load_rules(db_url)],
                                      [("corner mart", "Groceries")])
+                    self.assertEqual(category_choices(db_url), {"Household"})
                     self.assertEqual(self.client.post("/upload/review", data=values).status_code, 400)
                     future = upload("01/05/2027,CORNER MART 999,-8.00\n")
                     self.assertIn(b"Processed 1 transactions", future.data)

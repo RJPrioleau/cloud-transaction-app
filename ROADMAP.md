@@ -3,6 +3,7 @@
 ## Debt And Expense Phase — Approved Slice 1
 
 - [x] Add reusable expense categories and monthly targets, three-month actual-spending suggestions, and confirmed Expenses Summary updates through the existing workbook routing.
+- [x] Create a new expense category from upload review with a $0 starting budget. Verified in the Google Sheets test workbook that the December summary had blank Planned and $17.35 Actual, and that re-uploading the same CSV left exactly one matching transaction and the same Actual total.
 
 - [x] Add Bill Pay Lab for current and next cycles, displayed balances, destination grouping, confirmed transfers, and saved and releasable bill set-asides.
 - [x] Plan monthly set-asides for yearly bills and subscriptions in main savings, with catch-up targets and one renewal payment.

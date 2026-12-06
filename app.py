@@ -22,7 +22,7 @@ from debt_routes import debts
 from funding_routes import funding
 from expense_routes import expenses
 from transaction_processor import CATEGORY_RULES, MONTH_CHOICES
-from category_rules import category_choices, load_rules, normalized_description, remember_rules
+from category_rules import category_choices, load_rules, normalized_description, save_review_choices
 from upload_category_review import (PendingUpload, ReviewRequired, apply_review, finish_review,
                                     get_review, queue_review, require_categories)
 from workbook_routing import WorkbookDestination, annual_destination
@@ -137,7 +137,7 @@ def upload():
             "upload_error.html", error_message=str(e)
         )
 
-def post_upload(all_transactions, mode, file_count, *, approved=(), rules=None):
+def post_upload(all_transactions, mode, file_count, *, approved=(), rules=None, new_categories=None):
     # ===== GOOGLE SHEETS =====
     if not os.path.isfile(CREDENTIALS_FILE):
         return render_template(
@@ -169,7 +169,7 @@ def post_upload(all_transactions, mode, file_count, *, approved=(), rules=None):
         destinations.append(dict(label=label, added=len(added), duplicates=len(duplicates)))
         new_transactions.extend(added)
         duplicate_transactions.extend(duplicates)
-    remember_rules(app.config.get("DATABASE_URL"), rules or {})
+    save_review_choices(app.config.get("DATABASE_URL"), rules or {}, new_categories or {})
     month = next(iter(groups)).month if len(groups) == 1 else "MULTI"
 
     total_added_amount = sum(float(item["amount"]) for item in new_transactions)
@@ -242,11 +242,12 @@ def confirm_upload_categories():
         if get_review(key) is not staged:
             return "This review is no longer available. Check the upload report or re-upload the files.", 409
         try:
-            transactions, rules = apply_review(staged, request.form)
+            transactions, rules, new_categories = apply_review(staged, request.form)
             existing = {rule.prefix: rule.category for rule in load_rules(app.config.get("DATABASE_URL"))} if rules else {}
             if any(prefix in existing and existing[prefix] != category for prefix, category in rules.items()):
                 raise ValueError("That prefix already has a different rule. Adjust the prefix or use a one-time category.")
-            result = post_upload(transactions, staged.mode, staged.file_count, approved=staged.indices, rules=rules)
+            result = post_upload(transactions, staged.mode, staged.file_count, approved=staged.indices,
+                                 rules=rules, new_categories=new_categories)
         except ReviewRequired:
             return render_category_review(staged, key, "The worksheet changed. Re-upload the files to review any newly unmatched rows.", 409)
         except ValueError as invalid:

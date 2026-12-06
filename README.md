@@ -20,6 +20,8 @@ Set `BUDGET_SPREADSHEET_ID_2026` and `BUDGET_SPREADSHEET_ID_2027` to the spreads
 
 The default upload splits mixed files by posted year and month and checks all required worksheets before it starts writing. If the export includes a status column, the budget upload uses only Posted rows. When a new transaction has no matching description rule, the whole upload pauses for category review. Choose a Budget Name once or save a reusable rule from the start of the bank description. Existing rules are checked first. For newly learned rules the longest matching prefix wins, ignoring case and repeated spaces. The review is held in the running app for up to 30 minutes. After an app restart, upload the file again.
 
+To create a missing category while reviewing an upload, enter the Budget Name and select **Add this Budget Name to Expenses if it’s new**. It starts at $0 and appears in Expenses after posting. Apply the monthly expense plan to add its row to the sheet's Expenses Summary.
+
 The browser report shows counts per workbook and month. **TEST worksheet** still sends the upload to the existing TEST tab, and category choices there apply only to that upload. In Bill Pay Lab, the withdrawal's posted date routes the Sheets post, while the bill's due date still controls funding.
 
 Open **Paycheck funding preview** in Bill Pay Lab to see suggested bill set-asides, expected dollars left per paycheck, and gaps for review. The default forecast covers 90 days. Previewing does not save transfers or set-asides.

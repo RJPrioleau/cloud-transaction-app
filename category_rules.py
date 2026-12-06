@@ -1,4 +1,6 @@
 """Local description rules added during upload review."""
+from datetime import date
+
 from sqlalchemy import String, select
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -35,8 +37,8 @@ def category_choices(database_url):
         engine.dispose()
 
 
-def remember_rules(database_url, rules):
-    if not rules:
+def save_review_choices(database_url, rules, new_categories):
+    if not rules and not new_categories:
         return
     engine = create_database_engine(database_url)
     try:
@@ -47,5 +49,12 @@ def remember_rules(database_url, rules):
                     db.add(LearnedCategoryRule(prefix=prefix, category=category))
                 elif stored.category != category:
                     raise ValueError("That description prefix already has a different rule. Shorten or adjust the selection and retry.")
+            if new_categories:
+                existing = set(db.scalars(select(ExpenseCategory.match_name).where(
+                    ExpenseCategory.match_name.in_(new_categories))))
+                for key, name in new_categories.items():
+                    if key not in existing:
+                        db.add(ExpenseCategory(name=name, match_name=key, default_cents=0,
+                                               starts_month=date.today().replace(day=1)))
     finally:
         engine.dispose()

@@ -12,7 +12,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from budget_sheet import open_budget_worksheet, worksheet_write_lock
 from database import create_database_engine, session_scope
-from expense_budget import category_key, expense_actuals, expense_sheet_preview, month_plan, next_month, prior_months, suggested_target
+from expense_budget import (expense_actuals, expense_sheet_preview, month_plan, next_month,
+                            prior_months, suggested_target, validate_expense_category)
 from expense_models import ExpenseCategory, ExpenseTarget
 from income_repository import net_amount_text, parse_net_cents
 from workbook_routing import annual_destination
@@ -40,10 +41,7 @@ def required_amount(field):
 def save_budget(db, action, month, current):
     if action == "add":
         name = request.form.get("name", "").strip()
-        key = category_key(name)
-        if (not name or len(name) > 200 or len(key) > 200 or any(c in name for c in "*?~")
-                or name[0] in "=<>"):
-            raise ValueError("Enter a category name of up to 200 characters without Sheets formula or wildcard symbols.")
+        key = validate_expense_category(name)
         if db.scalar(select(ExpenseCategory).where(ExpenseCategory.match_name == key)):
             raise ValueError("That category already exists. Use its starting budget controls.")
         db.add(ExpenseCategory(name=name, match_name=key, default_cents=required_amount("amount"),

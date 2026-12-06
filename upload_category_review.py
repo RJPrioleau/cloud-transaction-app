@@ -6,6 +6,7 @@ from threading import Lock
 from time import monotonic
 
 from category_rules import normalized_description
+from expense_budget import validate_expense_category
 
 
 class ReviewRequired(Exception):
@@ -69,12 +70,17 @@ def require_categories(transactions, approved):
 
 def apply_review(upload, values):
     transactions = [dict(item) for item in upload.transactions]
-    rules = {}
+    rules, new_categories = {}, {}
     for index in upload.indices:
         category = values.get(f"category_{index}", "").strip()
         if not category or len(category) > 200 or any(c in category for c in "\r\n"):
             raise ValueError("Choose a category for every row. Use MISC to leave a row uncategorized.")
         transactions[index]["budget_name"] = category
+        if values.get(f"add_category_{index}") == "yes" and upload.mode != "TEST":
+            if category.casefold() == "misc":
+                raise ValueError("Choose a name other than MISC for a new expense category.")
+            key = validate_expense_category(category)
+            new_categories.setdefault(key, category)
         if values.get(f"remember_{index}") == "yes" and upload.mode != "TEST":
             prefix = normalized_description(values.get(f"prefix_{index}", ""))
             description = normalized_description(transactions[index]["description"])
@@ -84,4 +90,4 @@ def apply_review(upload, values):
             if prefix in rules and rules[prefix] != category:
                 raise ValueError("Choose one category for each remembered description prefix.")
             rules[prefix] = category
-    return transactions, rules
+    return transactions, rules, new_categories
