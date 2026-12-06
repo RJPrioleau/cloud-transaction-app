@@ -16,6 +16,9 @@
   {% include 'workspace_nav.html' %}
   <h1>Paycheck funding preview</h1>
   <p>{{ preview.start }} through {{ preview.last_day }}. Dollars left means projected income after suggested bill set-asides.</p>
+  {% if preview.annual_reviews %}
+  <p>Annual bills include monthly targets through the end of each funding month. The renewal includes only what is still needed after those planned set-asides.</p>
+  {% endif %}
   <form method="get">
     <label>Forecast days <input type="number" name="days" min="1" max="365" required value="{{ preview.days }}"></label>
     <button>Update preview</button>

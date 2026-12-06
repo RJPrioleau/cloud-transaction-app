@@ -11,6 +11,7 @@
 </form>
 {% if funding_window %}
 <p>Projected income left after bill set-asides in {{ selected_month }}: <strong>${{ money(funding_window.left) }}</strong>.
+This includes monthly targets for annual bills.
 Any regular debt payments still missing from the bill forecast also come out of this amount.</p>
 {% if funding_window.extra_limit is defined %}<p>Projected maximum extra after regular debt payments: <strong>${{ money(funding_window.extra_limit) }}</strong>.</p>{% endif %}
 {% if funding_window.gaps %}<p class="notice">There are bill funding gaps through this month. Resolve the bill plan before using forecast income for an extra debt payment.</p>{% endif %}

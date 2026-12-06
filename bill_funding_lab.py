@@ -21,7 +21,13 @@ from import_repository import evidence
 from transfer_repository import record_transfer
 
 
-def annual_monthly_target(row, allocations, month, cutoff):
+def annual_savings_account_id(db):
+    setting = db.get(AnnualFundingSettings, 1)
+    account = db.get(PaymentAccount, setting.account_id) if setting else None
+    return account.id if account and account.kind == "account" else None
+
+
+def annual_monthly_target(row, allocations, month, cutoff, *, forecast_before=0):
     deadline = row["deadline"]
     months = (deadline.year - month.year) * 12 + deadline.month - month.month + 1
     if months > 12 and deadline > cutoff:
@@ -29,7 +35,7 @@ def annual_monthly_target(row, allocations, month, cutoff):
     if deadline <= cutoff:
         return dict(month=month, target=row["renewal_remaining"], contributed=0, due_now=True,
                     remaining=row["renewal_remaining"])
-    contributed_before = contributed_now = 0
+    contributed_before, contributed_now = forecast_before, 0
     for item in allocations:
         funding_month = item.funding_month or item.created_at.date().replace(day=1)
         if funding_month < month:
@@ -50,9 +56,7 @@ def funding_plan(db, cycle, default_id, today=None):
     else:
         payday = db.scalar(select(pay_date).where(pay_date <= today).order_by(pay_date.desc()).limit(1))
         cutoff = upcoming[0] if upcoming else None
-    setting = db.get(AnnualFundingSettings, 1)
-    annual_account = db.get(PaymentAccount, setting.account_id) if setting else None
-    annual_account_id = annual_account.id if annual_account and annual_account.kind == "account" else None
+    annual_account_id = annual_savings_account_id(db)
     plan_month = (payday if cycle == "next" and payday else today).replace(day=1)
     active = list(db.scalars(select(BillSetAside).where(BillSetAside.released_at.is_(None)).order_by(BillSetAside.id)))
     preview = checklist(db, today, window=(payday, cutoff if payday else None),
