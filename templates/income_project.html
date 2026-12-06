@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project income forecast</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; margin: 2rem auto; max-width: 55rem; padding: 0 1rem; }
+    fieldset { margin-bottom: 1rem; }
+    label { display: block; margin: .6rem 0; }
+    input, button { font: inherit; padding: .3rem; }
+    [role="alert"] { color: #a00; }
+  </style>
+</head>
+<body>
+  {% include 'workspace_nav.html' %}
+  <p><a href="{{ url_for('income.calendar', source_id=source.id) }}">Back to {{ source.name }} paydays</a></p>
+  <h1>Project income forecast</h1>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if estimate %}
+  <p>Biweekly wage estimate: ${{ money(estimate.gross) }} gross, ${{ money(estimate.taxes) }} estimated taxes,
+    ${{ money(estimate.deductions) }} deductions, and <strong>${{ money(estimate.net) }} take-home</strong>.</p>
+  {% if estimate.federal is not none %}
+  <p>Projected federal taxable wages: ${{ money(estimate.federal_wages) }}.
+    Estimated federal withholding: ${{ money(estimate.federal) }}.
+    Estimated other taxes: ${{ money(estimate.other_taxes) }}.
+    Estimated traditional 401(k) contribution: ${{ money(estimate.retirement) }}.</p>
+  {% endif %}
+  <p><strong>${{ money(weekly_per_diem) }} weekly per diem</strong>{% if weekly_per_diem and not values.per_diem_first_date %} · Deposit date unconfirmed{% endif %}</p>
+  {% endif %}
+  {% if plans %}
+  <p>Saved start dates:
+    {% for plan in plans %}<a href="{{ url_for('income.project', source_id=source.id, effective=plan.effective_from) }}">{{ plan.effective_from }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+  </p>
+  {% endif %}
+  <p>Enter a new start date to save another set of assumptions. Saving the same date updates it. Wage estimates use your saved paydays and cover two weeks at the entered hours.</p>
+  {% macro amount(field, required=true) %}
+  <label>{{ fields[field] }} <input name="{{ field }}" inputmode="decimal" value="{{ values.get(field, '') }}" {% if required %}required{% endif %}></label>
+  {% endmacro %}
+  <form method="post">
+    <input type="hidden" name="token" value="{{ token }}">
+    <label>Use these rates starting <input type="date" name="effective_from" value="{{ values.effective_from }}" required></label>
+    <fieldset><legend>Biweekly wages</legend>
+      {{ amount('hourly_cents') }}
+      {{ amount('weekly_hour_hundredths') }}
+      {{ amount('check_benefits') }}
+      {{ amount('check_other') }}
+    </fieldset>
+    <fieldset><legend>Past pay stub</legend>
+      <p>Enter the same pay period for all figures. Include the stub’s 401(k) deduction in its deduction totals. Enter zero for any item that doesn’t apply.</p>
+      {% for field in ('stub_gross', 'stub_taxes', 'stub_benefits', 'stub_other', 'stub_net') %}{{ amount(field) }}{% endfor %}
+    </fieldset>
+    <fieldset><legend>Federal withholding and traditional 401(k) (optional)</legend>
+      <p>Enter all four fields to estimate federal withholding separately. The federal-exempt amount is the part of your expected fixed deductions marked excluded from federal taxable wages, such as eligible medical and dental premiums.</p>
+      <p>When entering a 401(k) percentage here, take the 401(k) out of the expected benefits and other deductions above. The forecast calculates that contribution from projected wages. Other taxes, including any state withholding, use the past stub’s combined effective rate.</p>
+      {% for field in federal_fields %}{{ amount(field, false) }}{% endfor %}
+    </fieldset>
+    <fieldset><legend>Separate weekly per diem</legend>
+      {{ amount('per_diem_daily') }}
+      <label>Eligible days per week <input name="per_diem_days" type="number" min="0" max="7" value="{{ values.per_diem_days }}" required></label>
+      <label>First confirmed weekly deposit date <input name="per_diem_first_date" type="date" value="{{ values.per_diem_first_date }}"></label>
+      <p>Leave the first date blank while timing is unconfirmed. Enter the first expected deposit date once verified.</p>
+    </fieldset>
+    <button>Save project forecast</button>
+  </form>
+</body>
+</html>

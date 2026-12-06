@@ -14,7 +14,7 @@ from import_models import ImportBatch, ImportRow, ImportMovement, ImportEffect, 
 from import_repository import (save_import, evidence, review_row, manual_anchors, apply_row,
                                apply_selected, add_roundup_routing)
 from movement_review import MAX_BYTES, identify_file_account
-from income_deposits import assign_deposit, is_income_candidate, update_deposit_tags
+from income_deposits import assign_deposit, is_income_candidate, match_deposit_payday, payday_choices, update_deposit_tags
 from income_models import IncomeDeposit, IncomeSource
 from income_repository import list_income_sources, net_amount_text
 from statement_repository import balance_proposal, confirm_statement_balance
@@ -204,6 +204,11 @@ def row(batch_id,row_id):
                     elif action == 'update_income_tags':
                         update_deposit_tags(db, saved_row, reimbursement=request.form.get('reimbursement') == 'yes',
                             one_time=request.form.get('one_time') == 'yes')
+                    elif action == 'match_payday':
+                        if request.form.get('confirm_payday') != 'yes':
+                            raise ValueError('Confirm the selected paycheck match.')
+                        match_deposit_payday(db, saved_row, request.form.get('payday_id'),
+                                           request.form.get('previous_payday', ''))
                     elif action != 'resolve':
                         target=request.form.get({'manual':'manual_id','movement':'movement_id','duplicate':'duplicate_id'}.get(action,''))
                         choices={key.removeprefix('same_day_'):value for key,value in request.form.items() if key.startswith('same_day_')}
@@ -217,7 +222,7 @@ def row(batch_id,row_id):
             except ValueError as invalid:
                 error,status=str(invalid),400
             except IntegrityError:
-                if action != 'assign_income':
+                if action not in ('assign_income', 'match_payday'):
                     raise
                 error,status='The income assignment conflicted with a saved change. Review the deposit.',409
         with session_scope(engine) as db:
@@ -236,6 +241,8 @@ def row(batch_id,row_id):
             assignment = db.get(IncomeDeposit, movement.id) if income_candidate else None
             income_source = db.get(IncomeSource, assignment.income_source_id) if assignment else None
             income_sources = list_income_sources(db) if income_candidate and assignment is None else []
+            paydays, suggested = (payday_choices(db, assignment, movement)
+                                  if assignment and not (assignment.reimbursement or assignment.one_time) else ([], None))
         values=request.form.to_dict()
         values.pop('confirm_apply',None)
         values.pop('protected_ack',None)
@@ -245,7 +252,8 @@ def row(batch_id,row_id):
             movement=movement,names={a.id:a.name for a in view['accounts']},
             duplicate_labels={r.id:evidence(r)['description'] for r in view['duplicates']},
             token=token,values=values,error=error,money=money,income_candidate=income_candidate,
-            income_source=income_source,income_sources=income_sources,assignment=assignment),status
+            income_source=income_source,income_sources=income_sources,assignment=assignment,
+            paydays=paydays,suggested=suggested),status
     except SQLAlchemyError as error:
         return unavailable(error)
     finally:

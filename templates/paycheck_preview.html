@@ -15,7 +15,7 @@
 <body>
   {% include 'workspace_nav.html' %}
   <h1>Paycheck funding preview</h1>
-  <p>{{ preview.start }} through {{ preview.last_day }}. Dollars left means expected take-home pay after suggested bill set-asides.</p>
+  <p>{{ preview.start }} through {{ preview.last_day }}. Dollars left means projected income after suggested bill set-asides.</p>
   <form method="get">
     <label>Forecast days <input type="number" name="days" min="1" max="365" required value="{{ preview.days }}"></label>
     <button>Update preview</button>
@@ -23,11 +23,14 @@
   {% if preview.unknown %}
   <p>{{ preview.unknown }} paycheck(s) have an unknown amount and are excluded from the funding calculation.</p>
   {% endif %}
+  {% if preview.undated_per_diem %}
+  <p>Per diem needs a confirmed weekly deposit date for {{ preview.undated_per_diem | join(', ') }} before it can fund bills.</p>
+  {% endif %}
   {% if preview.paychecks %}
-  <h2>Paychecks</h2>
+  <h2>Expected income and funding</h2>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>Payday</th><th>Income source</th><th>Expected pay</th><th>Suggested set-asides</th><th>Left after bills</th></tr></thead>
+      <thead><tr><th>Scheduled date</th><th>Income source</th><th>Expected amount</th><th>Suggested set-asides</th><th>Left after bills</th></tr></thead>
       <tbody>
       {% for pay in preview.paychecks %}
       <tr>
@@ -38,7 +41,7 @@
           <ul>{% for name, deadline, amount in pay.allocations %}<li>${{ money(amount) }} for {{ name }} (fund by {{ deadline }})</li>{% endfor %}</ul>
           {% else %}None{% endif %}
         </td>
-        <td>{{ 'Unknown' if pay.left is none else '$' ~ money(pay.left) }}</td>
+        <td>{% if pay.received is not none %}Already received ${{ money(pay.received) }} on {{ pay.posted_date }}{% else %}{{ 'Unknown' if pay.left is none else '$' ~ money(pay.left) }}{% endif %}</td>
       </tr>
       {% endfor %}
       </tbody>
@@ -62,5 +65,6 @@
   <p>Eligible recorded balances after existing set-asides, for bills that need funding before the next payday.</p>
   <ul>{% for name, amount, as_of in preview.cash %}<li>{{ name }} · ${{ money(amount) }} as of {{ as_of }}</li>{% endfor %}</ul>
   {% endif %}
+  <p><a href="/debts/compare?funding_month={{ preview.start.strftime('%Y-%m') }}">Choose extra debt payments after bills</a></p>
 </body>
 </html>

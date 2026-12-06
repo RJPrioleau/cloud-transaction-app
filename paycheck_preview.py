@@ -1,6 +1,6 @@
 """Read-only funding recommendations in integer cents."""
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 
 from sqlalchemy import select
 
@@ -44,7 +44,8 @@ def paycheck_preview(db, today=None, days=90):
     today = today or date.today()
     forecast = income_forecast(db, today, days)
     bills = checklist(db, today, window=(today, forecast["last_day"]), include_past_due=True)
-    paychecks = [dict(row, left=row["amount"], allocations=[]) for row in forecast["rows"]]
+    paychecks = [dict(row, left=row["amount"] if row["received"] is None else None, allocations=[])
+                 for row in forecast["rows"]]
 
     settled = set()
     for payment in db.scalars(select(SentBillPayment).where(SentBillPayment.voided_at.is_(None))):
@@ -88,7 +89,7 @@ def paycheck_preview(db, today=None, days=90):
             gaps.append(dict(bill, gap=remaining))
 
     cash = []
-    first_payday = paychecks[0]["date"] if paychecks else None
+    first_payday = next((pay["date"] for pay in paychecks if pay["received"] is None), None)
     if any(row["gap"] and (first_payday is None or row["deadline"] < first_payday) for row in gaps):
         balances = latest_balances(db)
         for account in bills["accounts"]:
@@ -98,3 +99,32 @@ def paycheck_preview(db, today=None, days=90):
                 if available > 0:
                     cash.append((account.name, available, balance.balance_date))
     return dict(forecast, paychecks=paychecks, gaps=gaps, cash=cash)
+
+
+def debt_funding_window(db, month, today=None):
+    today = today or date.today()
+    if month < today.replace(day=1) or month > today + timedelta(days=270):
+        raise ValueError("Choose a month within the upcoming forecast.")
+    end = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
+    preview = paycheck_preview(db, today, max(90, (end - today).days))
+    planned_bills = checklist(db, today, window=(month, end - timedelta(days=1)))["rows"]
+    regular_coverage = defaultdict(int)
+    for bill in planned_bills:
+        if bill["debt_link_id"] and bill["due_date"] < end:
+            amount = bill["confirmed_amount"] if bill["confirmed_amount"] is not None else bill["amount_cents"]
+            regular_coverage[bill["debt_link_id"]] += max(0, amount - bill["fee_cents"])
+    return dict(month=month, left=sum(pay["left"] or 0 for pay in preview["paychecks"]
+                                     if month <= pay["date"] < end),
+                gaps=any(bill["deadline"] < end for bill in preview["gaps"]),
+                regular_coverage=regular_coverage)
+
+
+def forecast_extra_limit(window, payments, links):
+    if window["gaps"]:
+        return 0
+    reserved = 0
+    for debt_id, amount in payments:
+        link = links.get(debt_id)
+        funded = window["regular_coverage"].get(link.id, 0) if link else 0
+        reserved += max(0, amount - funded)
+    return max(0, window["left"] - reserved)

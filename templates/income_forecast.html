@@ -23,20 +23,22 @@
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 {% if projection %}
 <p>{{ projection.start }} through {{ projection.last_day }}, inclusive. Uses this computer's current date.</p>
-<p>These are Draft estimates from saved pay dates, not confirmed deposits or money available to spend. Missing calendar dates and overdue deposits are not detected by this view.</p>
+<p>Forecast amounts come from saved paydays and confirmed per diem schedules. Linked deposits show what actually arrived.</p>
 <h2>Known expected net total: ${{ net_amount_text(projection.total) }}</h2>
-<p>{{ projection.rows | length }} saved pay date(s) in this period.</p>
+<p>{{ projection.rows | length }} income event(s) in this period.</p>
+{% if projection.undated_per_diem %}<p class="notice">Per diem is excluded until the weekly deposit date is confirmed for {{ projection.undated_per_diem | join(', ') }}.</p>{% endif %}
 {% if projection.unknown %}
 <p class="notice" role="status">Incomplete estimate: {{ projection.unknown }} pay date(s) have no expected amount and are excluded from the total. Set an amount on the income source page.</p>
 {% endif %}
 <table>
-<thead><tr><th scope="col">Official payday</th><th scope="col">Income source</th><th scope="col">Expected net pay</th><th scope="col">Amount basis</th></tr></thead>
+<thead><tr><th scope="col">Scheduled date</th><th scope="col">Income source</th><th scope="col">Expected amount</th><th scope="col">Amount basis</th><th scope="col">Received</th></tr></thead>
 <tbody>
 {% for row in projection.rows %}
 <tr><td>{{ row.date }}</td><td><a href="{{ url_for('income.calendar', source_id=row.source_id) }}">{{ row.source_name }}</a></td>
 <td>{{ '$' + net_amount_text(row.amount) if row.amount is not none else 'Amount not set' }}</td>
-<td>{{ 'Payday override' if row.override else 'Source default' }}</td></tr>
-{% else %}<tr><td colspan="4">No saved pay dates in this period. Add dates from an income source's yearly calendar.</td></tr>{% endfor %}
+<td>{{ 'Payday override' if row.override else 'Weekly per diem' if row.kind == 'per_diem' else 'Estimated take-home wages' if row.kind == 'project_wages' else 'Source default' }}</td>
+<td>{% if row.received is not none %}${{ net_amount_text(row.received) }} · {{ row.posted_date }}{% else %}—{% endif %}</td></tr>
+{% else %}<tr><td colspan="5">No saved pay dates or scheduled per diem in this period. Add dates from an income source's yearly calendar.</td></tr>{% endfor %}
 </tbody></table>
 <h2>Expected outgoing charges: ${{ net_amount_text(outgoing.total) }}</h2>
 <p>Planning amounts due within this same window, not confirmed payments. Linked debts use their regular payment baseline for future dates; a lower or zero confirmed charge does not reduce it. These are planned contributions, not remaining lender amounts due. Recurring monthly bills and active subscriptions create distinct saved charge records as needed. Earlier unpaid charges outside this window remain on Bill planning and are not included in this total. Reference-only charges need no separate funding.</p>

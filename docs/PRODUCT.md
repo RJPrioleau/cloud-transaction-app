@@ -8,6 +8,18 @@ The posted date picks the annual budget workbook and its month tab. A December 2
 
 Annual workbook IDs are supplied by year through `BUDGET_SPREADSHEET_ID_YYYY`. The configured 2026 workbook name is a fallback for 2026. Other years require an explicit ID. Legacy TEST imports and both sandbox modes use their existing worksheet destinations. A cleared payment retains its resolved workbook ID across retries; its posting receipt still records the workbook, month, and category.
 
+### Project wages, per diem, and actual paychecks
+
+From the income source, enter dated project assumptions for two weeks of wages at a flat hourly rate and expected weekly hours. The app reconciles one pay stub's gross wages, taxes, benefits, other deductions, and net pay before using its effective tax-withholding rate for an estimate. The estimated taxes and entered per-check deductions are subtracted from gross. A saved payday override takes precedence. Dated assumptions take effect on the applicable saved payday, without prorating a transition check.
+
+The optional federal calculation uses federal taxable wages and federal tax withheld from the same stub. Projected federal taxable wages subtract the federal-exempt portion of fixed deductions and an editable traditional 401(k) contribution calculated as a percentage of gross. Leave that contribution out of expected fixed deductions when using the percentage. The remaining taxes use their combined effective rate from the stub, including any state withholding. This method estimates withholding and does not model state-specific rules or payroll tax limits.
+
+Per diem is a separate weekly income line, with its own daily rate, days per week, and first scheduled deposit. When the deposit date is unknown, the amount is visible in project settings and excluded from dated funding. The full weekly amount enters the paycheck funding preview once the schedule is entered.
+
+An assigned regular posted deposit can be matched to one unused payday for its source. Wednesday suggests Friday when that date exists. The operator confirms or chooses another known date. The match saves the expected amount at confirmation alongside the actual deposit, while preserving the official payday and future assumptions. A matched check is no longer projected as new money in the paycheck funding preview.
+
+The paycheck preview feeds an optional, unsaved debt comparison for a selected month. Bill funding comes first, and uncovered regular debt payments reduce the estimate available for extra debt. A bill funding gap blocks a positive forecast-based extra payment. The operator chooses the amount, which the comparison uses once in its first month. No debt payment or set-aside is saved.
+
 ### Local Bill Pay Lab Sandbox
 
 The sandbox launcher serves the same local planning and saved-import routes on port 5001, with its own browser session and SQLite database under ignored `instance/sandbox/`. It has a local simulated worksheet and blocks the legacy upload and TEST reset routes that connect to the real workbook. The production and regular local app do not register the sandbox controls. The confirmed sandbox reset clears all sandbox business records and simulated worksheet rows without touching the regular database. Reloading the demo after reset creates a new scenario dated for the current day.

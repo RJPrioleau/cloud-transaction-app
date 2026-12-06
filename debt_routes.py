@@ -20,6 +20,7 @@ from debt_repository import (DEBT_TYPES, apr_text, create_debt, debt_history,
 from debt_calculations import fixed_payment_projection
 from debt_strategy import compare_strategies
 from debt_snowball_sheet import open_snowball_sheet, set_snowball_link, snowball_preview
+from paycheck_preview import debt_funding_window, forecast_extra_limit
 from income_repository import parse_net_cents, net_amount_text
 
 debts = Blueprint('debts', __name__)
@@ -84,12 +85,20 @@ def snowball_sheet():
 
 @debts.route('/debts/compare', methods=['GET', 'POST'])
 def compare():
+    selected_month = request.values.get('funding_month', '')
+    funding_window, error, status = None, None, 200
     engine = create_database_engine(current_app.config.get('DATABASE_URL'))
     try:
         with session_scope(engine) as db:
             records = list(db.scalars(select(DebtAccount).order_by(DebtAccount.name, DebtAccount.id)))
             balances = latest_debt_balances(db)
             links = {link.debt_id: link for link in db.scalars(select(DebtBillLink))}
+            if selected_month:
+                try:
+                    selected_date = date.fromisoformat(selected_month + '-01')
+                    funding_window = debt_funding_window(db, selected_date)
+                except ValueError as invalid:
+                    error, status = str(invalid), 400
     except SQLAlchemyError as unavailable:
         current_app.logger.error('Debt comparison facts unavailable (%s)', type(unavailable).__name__)
         return 'Debt facts unavailable. Check migration and connection status.', 503
@@ -103,8 +112,8 @@ def compare():
             values['balance_' + debt.id] = net_amount_text(balance.amount_cents) if balance else ''
             values['apr_' + debt.id] = apr_text(debt.apr_units).removesuffix('%') if debt.apr_units is not None else ''
             values['payment_' + debt.id] = net_amount_text(link.baseline_cents if link else debt.minimum_payment_cents)
-    result, error, status = None, None, 200
-    if request.method == 'POST':
+    result = None
+    if request.method == 'POST' and not error:
         try:
             if request.form.get('assumptions') != 'yes':
                 raise ValueError('Confirm the approximate monthly calculation and scenario-only payments.')
@@ -112,12 +121,32 @@ def compare():
                 balance_cents=parse_net_cents(values.get('balance_' + debt.id, '')),
                 apr_units=parse_apr(values.get('apr_' + debt.id, '')),
                 payment_cents=parse_net_cents(values.get('payment_' + debt.id, ''))) for debt in active]
-            result = compare_strategies(scenarios, parse_net_cents(values.get('extra', '')))
+            if funding_window:
+                extra = parse_net_cents(values.get('forecast_extra', ''))
+                if extra is None:
+                    raise ValueError('Enter how much to put toward extra debt payments, including zero.')
+                payments = [(item['id'], item['payment_cents']) for item in scenarios
+                            if item['balance_cents'] and item['payment_cents'] is not None]
+                available = forecast_extra_limit(funding_window, payments, links)
+                funding_window['extra_limit'] = available
+                if extra and (funding_window['gaps'] or extra > available):
+                    raise ValueError(
+                        'Review the bill funding gaps before choosing extra debt money.' if funding_window['gaps'] else
+                        f'Choose up to ${net_amount_text(available)} after bill and regular debt payments.')
+                result = compare_strategies(scenarios, first_month_extra_cents=extra)
+            else:
+                result = compare_strategies(scenarios, parse_net_cents(values.get('extra', '')))
         except ValueError as invalid:
             error, status = str(invalid), 400
+    if funding_window and request.method == 'GET':
+        payments = [(debt.id, links[debt.id].baseline_cents if debt.id in links else debt.minimum_payment_cents)
+                    for debt in active if not balances.get(debt.id) or balances[debt.id].amount_cents]
+        if all(amount is not None for _, amount in payments):
+            funding_window['extra_limit'] = forecast_extra_limit(funding_window, payments, links)
     return render_template('debt_comparison.html', debts=active, excluded=[d for d in records if d.status != 'active'],
         balances=balances, links=links, values=values, result=result, error=error,
-        money=net_amount_text, apr_text=apr_text), status
+        money=net_amount_text, apr_text=apr_text, selected_month=selected_month,
+        funding_window=funding_window), status
 
 
 @debts.route('/debts/<debt_id>/bill', methods=['GET', 'POST'])

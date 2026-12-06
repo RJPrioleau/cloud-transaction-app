@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database import create_database_engine, session_scope
 from income_deposits import received_deposits
 from income_models import IncomeSource, OfficialPayDate
+from project_income import FEDERAL_FIELDS, MONEY_FIELDS, active_project, project_plans, save_project, wage_estimate
 from subscription_repository import outgoing_forecast
 from monthly_bill_repository import amount_basis_text
 from income_repository import (
@@ -20,6 +21,56 @@ from income_repository import (
 
 income = Blueprint("income", __name__)
 
+
+@income.route("/income/<source_id>/project", methods=["GET", "POST"])
+def project(source_id):
+    token = session.setdefault("income_form_token", secrets.token_urlsafe(32))
+    engine = create_database_engine(current_app.config.get("DATABASE_URL"))
+    error = None
+    fields = MONEY_FIELDS | FEDERAL_FIELDS
+    try:
+        if request.method == "POST":
+            if not secrets.compare_digest(token, request.form.get("token", "")):
+                abort(400)
+            try:
+                effective = calendar_date("effective_from", required=True)
+                first = calendar_date("per_diem_first_date")
+                values = {field: parse_net_cents(request.form.get(field, "")) for field in fields}
+                try:
+                    days = int(request.form.get("per_diem_days", ""))
+                except ValueError:
+                    raise ValueError("Enter zero to seven eligible per diem days per week.") from None
+                with session_scope(engine) as db:
+                    if db.get(IncomeSource, source_id) is None:
+                        abort(404)
+                    save_project(db, source_id, effective, values, days, first)
+                session.pop("income_form_token", None)
+                return redirect(url_for("income.project", source_id=source_id, effective=effective), code=303)
+            except ValueError as invalid:
+                error = str(invalid)
+        with session_scope(engine) as db:
+            source = db.get(IncomeSource, source_id)
+            if source is None:
+                abort(404)
+            plans = project_plans(db, source_id)
+        selected = next((plan for plan in plans if str(plan.effective_from) == request.args.get("effective")),
+                        plans[0] if plans else None)
+        values = request.form if error else {
+            field: net_amount_text(getattr(selected, field)) if selected else "" for field in fields}
+        if not error:
+            values.update(effective_from=selected.effective_from if selected else date.today(),
+                          per_diem_days=selected.per_diem_days if selected else 0,
+                          per_diem_first_date=(selected.per_diem_first_date or "") if selected else "")
+        return render_template("income_project.html", source=source, plans=plans, values=values,
+                               fields=fields, federal_fields=FEDERAL_FIELDS,
+                               estimate=wage_estimate(selected) if selected else None,
+                               weekly_per_diem=selected.per_diem_daily * selected.per_diem_days if selected else None,
+                               token=token, error=error, money=net_amount_text), 400 if error else 200
+    except SQLAlchemyError as unavailable:
+        current_app.logger.error("Project income unavailable (%s)", type(unavailable).__name__)
+        return "Project income is unavailable. Check the database connection and migration status.", 503
+    finally:
+        engine.dispose()
 
 @income.route("/income/forecast", methods=["GET", "POST"])
 def forecast():
@@ -162,6 +213,7 @@ def calendar(source_id=None):
                     sources = list_income_sources(db)
                     dates = list_official_pay_dates(db, source_id) if source else []
                     deposits = received_deposits(db, source_id) if source else []
+                    plans = project_plans(db, source_id) if source else []
             if request.method == "POST":
                 return redirect(url_for("income.calendar", source_id=destination), code=303)
         except ValueError as invalid:
@@ -171,10 +223,12 @@ def calendar(source_id=None):
                 sources = list_income_sources(db)
                 dates = list_official_pay_dates(db, source_id) if source else []
                 deposits = received_deposits(db, source_id) if source else []
+                plans = project_plans(db, source_id) if source else []
         return render_template(
             "income_calendar.html", sources=sources, source=source, dates=dates, deposits=deposits,
             token=token, error=error, values=request.form,
-            net_amount_text=net_amount_text, expected_net_cents=expected_net_cents,
+            net_amount_text=net_amount_text, expected_net_cents=expected_net_cents, plans=plans,
+            paydays={day.id: day for day in dates}, active_project=active_project,
         ), status
     except SQLAlchemyError:
         current_app.logger.exception("Income calendar database unavailable")

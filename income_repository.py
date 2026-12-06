@@ -1,11 +1,14 @@
 """Create/read operations; the caller owns the transaction via session_scope."""
+from collections import defaultdict
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 import re
 
 from sqlalchemy import select
 
-from income_models import IncomeSource, OfficialPayDate
+from income_models import IncomeDeposit, IncomeSource, OfficialPayDate
+from import_models import ImportMovement
+from project_income import active_project, per_diem_rows, project_plans, wage_estimate
 
 
 def parse_net_cents(value):
@@ -25,9 +28,11 @@ def net_amount_text(cents):
     return "" if cents is None else f"{cents // 100}.{cents % 100:02d}"
 
 
-def expected_net_cents(source, payday):
-    return (payday.expected_net_override_cents if payday.expected_net_override_cents is not None
-            else source.expected_net_cents)
+def expected_net_cents(source, payday, plans=()):
+    if payday.expected_net_override_cents is not None:
+        return payday.expected_net_override_cents
+    plan = active_project(plans, payday.official_pay_date) if plans else None
+    return wage_estimate(plan)["net"] if plan else source.expected_net_cents
 
 
 def income_forecast(session, start, days=90):
@@ -36,25 +41,37 @@ def income_forecast(session, start, days=90):
         raise ValueError("Choose a whole number of days from 1 to 365.")
     end = start + timedelta(days=days)
     query = (
-        select(IncomeSource, OfficialPayDate)
+        select(IncomeSource, OfficialPayDate, IncomeDeposit, ImportMovement)
         .join(OfficialPayDate, OfficialPayDate.income_source_id == IncomeSource.id)
+        .outerjoin(IncomeDeposit, IncomeDeposit.payday_id == OfficialPayDate.id)
+        .outerjoin(ImportMovement, ImportMovement.id == IncomeDeposit.movement_id)
         .where(OfficialPayDate.official_pay_date >= start, OfficialPayDate.official_pay_date < end)
         .order_by(OfficialPayDate.official_pay_date, IncomeSource.name, OfficialPayDate.id)
     )
     rows = []
-    total = 0
-    unknown = 0
-    for source, payday in session.execute(query):
-        amount = expected_net_cents(source, payday)
+    plans = defaultdict(list)
+    for plan in project_plans(session):
+        plans[plan.source_id].append(plan)
+    for source, payday, assignment, deposit in session.execute(query):
+        current = plans.get(source.id, ())
+        amount = assignment.matched_expected_cents if assignment else expected_net_cents(source, payday, current)
         rows.append({"source_id": source.id, "source_name": source.name,
                      "date": payday.official_pay_date, "amount": amount,
+                     "received": deposit.amount_cents if deposit else None,
+                     "posted_date": deposit.movement_date if deposit else None,
+                     "kind": "project_wages" if active_project(current, payday.official_pay_date) else "paycheck",
                      "override": payday.expected_net_override_cents is not None})
-        if amount is None:
-            unknown += 1
-        else:
-            total += amount
+    undated = []
+    for source in session.scalars(select(IncomeSource).where(IncomeSource.id.in_(plans))):
+        weekly, missing_date = per_diem_rows(source, plans[source.id], start, end)
+        rows.extend(weekly)
+        if missing_date:
+            undated.append(source.name)
+    rows.sort(key=lambda row: (row["date"], row["source_name"], row["source_id"]))
     return {"start": start, "last_day": end - timedelta(days=1), "rows": rows,
-            "total": total, "unknown": unknown, "days": days}
+            "total": sum(row["amount"] or 0 for row in rows),
+            "unknown": sum(row["amount"] is None for row in rows), "days": days,
+            "undated_per_diem": sorted(undated)}
 
 
 def create_income_source(session, name):

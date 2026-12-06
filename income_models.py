@@ -2,7 +2,7 @@
 from datetime import date, datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Index, String, false
+from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Index, String, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import Base
@@ -57,6 +57,7 @@ class OfficialPayDate(Base):
 
 class IncomeDeposit(Base):
     __tablename__ = "income_deposits"
+    __table_args__ = (UniqueConstraint("payday_id", name="uq_income_deposit_payday"),)
 
     movement_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("import_movements.id", ondelete="RESTRICT"), primary_key=True
@@ -67,3 +68,31 @@ class IncomeDeposit(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_timestamp)
     reimbursement: Mapped[bool] = mapped_column(default=False, server_default=false())
     one_time: Mapped[bool] = mapped_column(default=False, server_default=false())
+    payday_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("official_pay_dates.id", name="fk_income_deposit_payday", ondelete="RESTRICT"))
+    matched_expected_cents: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class ProjectIncomePlan(Base):
+    """One set of project assumptions from an explicitly chosen date."""
+    __tablename__ = "project_income_plans"
+
+    source_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("income_sources.id", ondelete="RESTRICT"), primary_key=True)
+    effective_from: Mapped[date] = mapped_column(Date, primary_key=True)
+    hourly_cents: Mapped[int] = mapped_column(BigInteger)
+    weekly_hour_hundredths: Mapped[int] = mapped_column(BigInteger)
+    stub_gross: Mapped[int] = mapped_column(BigInteger)
+    stub_taxes: Mapped[int] = mapped_column(BigInteger)
+    stub_benefits: Mapped[int] = mapped_column(BigInteger)
+    stub_other: Mapped[int] = mapped_column(BigInteger)
+    stub_net: Mapped[int] = mapped_column(BigInteger)
+    check_benefits: Mapped[int] = mapped_column(BigInteger)
+    check_other: Mapped[int] = mapped_column(BigInteger)
+    per_diem_daily: Mapped[int] = mapped_column(BigInteger)
+    per_diem_days: Mapped[int] = mapped_column(BigInteger)
+    per_diem_first_date: Mapped[date | None] = mapped_column(Date)
+    stub_federal_taxable: Mapped[int | None] = mapped_column(BigInteger)
+    stub_federal_tax: Mapped[int | None] = mapped_column(BigInteger)
+    check_federal_exempt: Mapped[int | None] = mapped_column(BigInteger)
+    retirement_basis_points: Mapped[int | None] = mapped_column(BigInteger)

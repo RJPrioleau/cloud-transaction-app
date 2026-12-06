@@ -31,6 +31,23 @@
 </fieldset>
 <button type="submit">{{ 'Save tags' if income_source else 'Assign income source' }}</button>
 </form>
+{% if paydays %}
+<h3>Scheduled paycheck</h3>
+<form method="post">
+<input type="hidden" name="token" value="{{ token }}">
+<input type="hidden" name="action" value="match_payday">
+<input type="hidden" name="previous_payday" value="{{ assignment.payday_id or '' }}">
+<label>Scheduled payday <select name="payday_id">
+<option value="">Leave unmatched</option>
+{% for payday in paydays %}
+<option value="{{ payday.id }}" {% if payday.id == (assignment.payday_id or suggested) %}selected{% endif %}>{{ payday.official_pay_date }}{% if payday.id == suggested and not assignment.payday_id %} · suggested{% endif %}</option>
+{% endfor %}
+</select></label>
+{% if assignment.payday_id %}<p>Expected at matching: {{ money(assignment.matched_expected_cents) if assignment.matched_expected_cents is not none else 'Unknown' }}. Received: {{ money(movement.amount_cents) }}.</p>{% endif %}
+<label><input type="checkbox" name="confirm_payday" value="yes" required> Confirm this paycheck selection</label>
+<button>Save paycheck match</button>
+</form>
+{% endif %}
 {% else %}
 <p><a href="{{ url_for('income.calendar') }}">Add an income source</a> before assigning this deposit.</p>
 {% endif %}

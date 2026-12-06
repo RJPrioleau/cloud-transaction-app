@@ -251,6 +251,60 @@ class IncomeRouteTests(unittest.TestCase):
         self.assertIn(b"Payday override", response.data)
         self.assertEqual(len(self.saved_dates(location)), 4)
 
+    def test_project_forecast_keeps_biweekly_wages_and_weekly_per_diem_separate(self):
+        start = date(2027, 1, 1)
+        location = self.source("Example wages")
+        self.post(location, official_pay_date="2027-01-08")
+        self.post(location, official_pay_date="2027-01-22")
+        project = location + "/project"
+        fields = dict(effective_from=str(start), hourly_cents="51.11", weekly_hour_hundredths="72",
+                      stub_gross="4000", stub_taxes="800", stub_benefits="150", stub_other="50",
+                      stub_net="3000", check_benefits="150", check_other="50",
+                      per_diem_daily="160", per_diem_days="7")
+        self.assertEqual(self.post(project, **dict(fields, stub_net="3001")).status_code, 400)
+        saved = self.post(project, **fields)
+        self.assertEqual(saved.status_code, 303)
+        page = self.client.get(saved.location)
+        self.assertIn(b"$7359.84", page.data)
+        self.assertIn(b"$5687.87", page.data)
+        self.assertIn(b"Deposit date unconfirmed", page.data)
+        with self.client.session_transaction() as cookie:
+            self.token = cookie["income_form_token"]
+        engine = create_database_engine(self.url)
+        self.addCleanup(engine.dispose)
+        with session_scope(engine) as db:
+            self.assertEqual(income_forecast(db, start, 23)["undated_per_diem"], ["Example wages"])
+        self.assertEqual(self.post(project, **fields, per_diem_first_date="2027-01-06").status_code, 303)
+        with session_scope(engine) as db:
+            result = income_forecast(db, start, 23)
+        self.assertEqual([(row["date"].day, row["amount"]) for row in result["rows"] if row["kind"] == "per_diem"],
+                         [(6, 112000), (13, 112000), (20, 112000)])
+        self.assertEqual([row["amount"] for row in result["rows"] if row["kind"] == "project_wages"],
+                         [568787, 568787])
+
+    def test_project_estimates_federal_tax_and_editable_traditional_contribution(self):
+        location = self.source("Example wages")
+        project = location + "/project"
+        values = dict(effective_from="2027-01-01", hourly_cents="50", weekly_hour_hundredths="72",
+                      stub_gross="4000", stub_taxes="500", stub_benefits="100", stub_other="240",
+                      stub_net="3160", check_benefits="100", check_other="25",
+                      per_diem_daily="0", per_diem_days="0", stub_federal_taxable="3400",
+                      stub_federal_tax="340", check_federal_exempt="80", retirement_basis_points="6")
+        self.assertEqual(self.post(project, **dict(values, stub_federal_tax="")).status_code, 400)
+        self.assertEqual(self.post(project, **dict(values, check_federal_exempt="126")).status_code, 400)
+        response = self.post(project, **values)
+        self.assertEqual(response.status_code, 303)
+        page = self.client.get(response.location).data
+        for expected in (b"$6688.00", b"$668.80", b"$288.00", b"$432.00", b"$5686.20"):
+            self.assertIn(expected, page)
+        with self.client.session_transaction() as cookie:
+            self.token = cookie["income_form_token"]
+        response = self.post(project, **dict(values, retirement_basis_points="5"))
+        self.assertEqual(response.status_code, 303)
+        page = self.client.get(response.location).data
+        self.assertIn(b"$360.00", page)
+        self.assertIn(b"$5751.00", page)
+
     def test_empty_forecast_and_unknown_only_forecast(self):
         response = self.client.get("/income/forecast")
         self.assertEqual(response.status_code, 200)

@@ -5,13 +5,30 @@
 <p>Review each dated balance and payment below. Linked debts start with their regular monthly baseline. Unlinked debts start with the recorded minimum as a temporary scenario payment; this does not link a bill or set a baseline. No account/vault money is assumed available. Edited values, extra amounts, and results are not saved and never change bills, debt balances, payments, or Sheets.</p>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 {% if excluded %}<p>Excluded because marked paid off: {% for debt in excluded %}{{ debt.name }}{% if not loop.last %}, {% endif %}{% endfor %}. Review inventory status if this is incorrect.</p>{% endif %}
+<form method="get">
+<label>Month to use income left after bills <input type="month" name="funding_month" value="{{ selected_month }}"></label>
+<button>Show leftover income</button>
+</form>
+{% if funding_window %}
+<p>Projected income left after bill set-asides in {{ selected_month }}: <strong>${{ money(funding_window.left) }}</strong>.
+Any regular debt payments still missing from the bill forecast also come out of this amount.</p>
+{% if funding_window.extra_limit is defined %}<p>Projected maximum extra after regular debt payments: <strong>${{ money(funding_window.extra_limit) }}</strong>.</p>{% endif %}
+{% if funding_window.gaps %}<p class="notice">There are bill funding gaps through this month. Resolve the bill plan before using forecast income for an extra debt payment.</p>{% endif %}
+{% endif %}
 <form method="post"><div class="table-wrap"><table><thead><tr><th>Debt</th><th>Recorded balance date</th><th>Starting balance ($)</th><th>Unchanged APR (%)</th><th>Regular monthly scenario payment ($)</th></tr></thead><tbody>
 {% for debt in debts %}{% set balance=balances.get(debt.id) %}<tr><td>{{ debt.name }}<br>{{ 'Linked regular baseline' if debt.id in links else 'Temporary scenario payment — no saved baseline' }}{% if debt.promotional_apr_units is not none or debt.promotional_expiration %}<br><strong>Promotional terms recorded; not modeled here.</strong>{% endif %}{% if debt.new_purchases_expected %}<br><strong>Saved card expects purchases; this scenario assumes none.</strong>{% endif %}</td><td>{{ balance.balance_date if balance else 'Unknown — enter scenario balance explicitly' }}</td><td><input name="balance_{{ debt.id }}" value="{{ values.get('balance_'+debt.id,'') }}" inputmode="decimal" aria-label="Starting balance for {{ debt.name }}" required></td><td><input name="apr_{{ debt.id }}" value="{{ values.get('apr_'+debt.id,'') }}" inputmode="decimal" aria-label="APR for {{ debt.name }}" required></td><td><input name="payment_{{ debt.id }}" value="{{ values.get('payment_'+debt.id,'') }}" inputmode="decimal" aria-label="Monthly payment for {{ debt.name }}" required></td></tr>{% else %}<tr><td colspan="5">No active debts. Add or review debt inventory before comparing.</td></tr>{% endfor %}</tbody></table></div>
+{% if funding_window %}
+<input type="hidden" name="funding_month" value="{{ selected_month }}">
+<label>Extra debt payment from this month’s forecast ($) <input name="forecast_extra" value="{{ values.get('forecast_extra','0.00') }}" inputmode="decimal" required></label>
+<p>This amount is used once in the first month of the comparison. Choose zero if you want to keep all the remaining money.</p>
+{% else %}
 <label>Extra monthly scenario amount ($) <input name="extra" value="{{ values.get('extra','0.00') }}" inputmode="decimal" required></label>
-<p>$0 is a starting scenario, not a recommendation. Any extra amount you enter is hypothetical; this page cannot establish whether you can afford it.</p>
+<p>$0 is the starting scenario. The amounts you enter here are hypothetical.</p>
+{% endif %}
 <label><input type="checkbox" name="assumptions" value="yes" required> Use these reviewed inputs and simplified assumptions for this comparison only.</label><button type="submit">Compare strategies</button></form>
 {% if result %}<h2>Same monthly envelope for both strategies: ${{ money(result.budget_cents) }}</h2>
 <p>Regular scenario payments ${{ money(result.regular_cents) }} + hypothetical extra ${{ money(result.extra_cents) }}. Payments freed by payoff remain in this envelope and roll into remaining debts; they are not added again or treated as spending money.</p>
+{% if result.first_month_extra_cents %}<p>Extra in the first month only: ${{ money(result.first_month_extra_cents) }}.</p>{% endif %}
 {% if result.zero_balance_names %}<p>Zero-balance debts contribute no payment to the envelope: {{ result.zero_balance_names | join(', ') }}.</p>{% endif %}
 <table><thead><tr><th>Strategy</th><th>Estimated time to payoff</th><th>Estimated interest</th><th>Estimated payments</th></tr></thead><tbody>{% for key,r in result.results.items() %}<tr><td>{{ key | capitalize }}</td><td>{{ (r.months|string)+' months' if r.paid_off else 'Not established: '+r.reason }}</td><td>${{ money(r.interest_cents) }}{{ '' if r.paid_off else ' within computed window only' }}</td><td>${{ money(r.paid_cents) }}{{ '' if r.paid_off else ' within computed window only' }}</td></tr>{% endfor %}</tbody></table>
 {% if result.interest_difference_cents is not none %}<p>{% if result.interest_difference_cents > 0 %}Avalanche's estimated interest is ${{ money(result.interest_difference_cents) }} lower.{% elif result.interest_difference_cents < 0 %}Snowball's estimated interest is ${{ money(-result.interest_difference_cents) }} lower.{% else %}Both scenarios have the same estimated total interest.{% endif %}</p>{% else %}<p>No lifetime interest-savings comparison is shown because at least one scenario did not establish payoff.</p>{% endif %}

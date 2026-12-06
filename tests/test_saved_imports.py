@@ -17,7 +17,8 @@ from import_repository import (save_import, apply_row, apply_selected, manual_an
                                evidence, add_roundup_routing)
 from import_routes import imports
 from income_models import IncomeDeposit
-from income_repository import create_income_source
+from income_repository import create_income_source, create_official_pay_date, income_forecast
+from paycheck_preview import paycheck_preview
 from transfer_repository import record_transfer
 
 
@@ -148,6 +149,32 @@ class SavedImportTests(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
         with session_scope(self.engine) as db:
             self.assertEqual(list(db.scalars(select(IncomeDeposit))), [])
+
+    def test_wednesday_deposit_suggests_friday_and_keeps_expected_pay_distinct(self):
+        batch, rows = self.save([bank_row("Example payroll", "125.00", day="2026-01-14")])
+        reviewed = self.apply(rows[0])
+        with session_scope(self.engine) as db:
+            source = create_income_source(db, "Example wages")
+            source.expected_net_cents = 10000
+            friday = create_official_pay_date(db, source.id, date(2026, 1, 16))
+            another = create_official_pay_date(db, source.id, date(2026, 1, 23))
+        path = f"/imports/saved/{batch.id}/rows/{reviewed.id}"
+        self.assertEqual(self.client.post(path, data=dict(token=self.token(path), action="assign_income",
+                                                        income_source_id=source.id)).status_code, 303)
+        self.assertIn("2026-01-16 · suggested".encode(), self.client.get(path).data)
+        before = self.amounts()
+        choice = dict(token=self.token(path), action="match_payday", payday_id=friday.id, previous_payday="")
+        self.assertEqual(self.client.post(path, data=choice).status_code, 400)
+        self.assertEqual(self.client.post(path, data=dict(choice, confirm_payday="yes")).status_code, 303)
+        with session_scope(self.engine) as db:
+            projection = income_forecast(db, date(2026, 1, 15), 10)
+            self.assertEqual([(r["amount"], r["received"]) for r in projection["rows"]],
+                             [(10000, 12500), (10000, None)])
+            self.assertIsNone(paycheck_preview(db, date(2026, 1, 15), 10)["paychecks"][0]["left"])
+        response = self.client.post(path, data=dict(choice, token=self.token(path), previous_payday=friday.id,
+                                                   payday_id=another.id, confirm_payday="yes"))
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(self.amounts(), before)
 
     def test_before_manual_balance_is_history_only_even_if_expense_exceeds_current_funds(self):
         _,rows=self.save([bank_row(amount='-1000.00',day='2026-01-09')])

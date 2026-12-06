@@ -2,9 +2,11 @@
 from debt_calculations import MAX_CENTS, MAX_MONTHS, MONTHLY_RATE_DENOMINATOR
 
 
-def compare_strategies(debts, extra_cents=0):
+def compare_strategies(debts, extra_cents=0, *, first_month_extra_cents=0):
     if type(extra_cents) is not int or not 0 <= extra_cents <= MAX_CENTS:
         raise ValueError('Enter a known nonnegative extra monthly scenario amount.')
+    if type(first_month_extra_cents) is not int or not 0 <= first_month_extra_cents <= MAX_CENTS:
+        raise ValueError('Enter a known nonnegative first-month extra amount.')
     if not debts or len(debts) > 50:
         raise ValueError('Provide between 1 and 50 debt scenarios.')
     ids = set()
@@ -19,19 +21,21 @@ def compare_strategies(debts, extra_cents=0):
     regular = sum(d['payment_cents'] for d in active)
     budget = regular + extra_cents
     principal = sum(d['balance_cents'] for d in active)
-    if budget > MAX_CENTS or principal > MAX_CENTS:
+    if budget + first_month_extra_cents > MAX_CENTS or principal > MAX_CENTS:
         raise ValueError('Combined scenario amounts exceed the supported monetary range.')
-    if active and budget == 0:
+    if active and budget + first_month_extra_cents == 0:
         raise ValueError('A positive total monthly payment is needed for outstanding debts.')
-    results = {strategy: _simulate(active, budget, strategy) for strategy in ('snowball', 'avalanche')}
+    results = {strategy: _simulate(active, budget, strategy, first_month_extra_cents)
+               for strategy in ('snowball', 'avalanche')}
     complete = all(result['paid_off'] for result in results.values())
     return dict(results=results, regular_cents=regular, extra_cents=extra_cents,
+        first_month_extra_cents=first_month_extra_cents,
         budget_cents=budget, principal_cents=principal,
         interest_difference_cents=(results['snowball']['interest_cents']-results['avalanche']['interest_cents']) if complete else None,
         zero_balance_names=[d['name'] for d in debts if d['balance_cents'] == 0])
 
 
-def _simulate(debts, budget, strategy):
+def _simulate(debts, budget, strategy, first_month_extra):
     if strategy == 'snowball':
         ordered = sorted(debts, key=lambda d: (d['balance_cents'], -d['apr_units'], d['id']))
     else:
@@ -60,7 +64,7 @@ def _simulate(debts, budget, strategy):
                 payment_cents=regular, closing_cents=owed-regular))
         if reason:
             break
-        surplus = budget - sum(row['regular_cents'] for row in rows)
+        surplus = budget + (first_month_extra if month == 1 else 0) - sum(row['regular_cents'] for row in rows)
         for row in rows:
             extra = min(surplus, row['closing_cents'])
             row['extra_cents'] = extra

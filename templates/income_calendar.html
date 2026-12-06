@@ -27,13 +27,16 @@
 {% else %}<li>No income sources yet.</li>{% endfor %}
 </ul>
 {% if source %}
+<p><a href="{{ url_for('income.project', source_id=source.id) }}">Project wage and per diem forecast</a></p>
 <h2>{{ source.name }} — Received deposits</h2>
 {% if deposits %}
 <table>
-<thead><tr><th>Posted date</th><th>Received amount</th><th>Tags</th></tr></thead>
+<thead><tr><th>Posted date</th><th>Received amount</th><th>Scheduled payday</th><th>Expected at match</th><th>Tags</th></tr></thead>
 <tbody>
 {% for deposit, assignment in deposits %}
 <tr><td>{{ deposit.movement_date }}</td><td>${{ net_amount_text(deposit.amount_cents) }}</td>
+<td>{{ paydays[assignment.payday_id].official_pay_date if assignment.payday_id else 'Unmatched' }}</td>
+<td>{{ '$' + net_amount_text(assignment.matched_expected_cents) if assignment.matched_expected_cents is not none else '—' }}</td>
 <td>{% if assignment.reimbursement %}Reimbursement{% endif %}{% if assignment.reimbursement and assignment.one_time %}, {% endif %}{% if assignment.one_time %}One-time{% endif %}</td></tr>
 {% endfor %}
 </tbody>
@@ -45,7 +48,7 @@
 <input type="hidden" name="action" value="set_default">
 <label>Default expected take-home pay ($)
 <input name="expected_net" inputmode="decimal" value="{{ values.get('expected_net', '') if values.get('action') == 'set_default' else net_amount_text(source.expected_net_cents) }}" placeholder="Not set"></label>
-<p>Applies to all draft paydays without an override, including past dates. Blank means unknown. Use dollars without commas.</p>
+<p>Applies to draft paydays without an override or a project wage estimate. Blank means unknown. Use dollars without commas.</p>
 <button type="submit">Save expected pay</button>
 </form>
 <p><a href="{{ url_for('income.select_paydates', source_id=source.id) }}">Select pay dates for {{ source.name }} for the year</a></p>
@@ -54,7 +57,7 @@
 <tbody>
 {% for item in dates %}
 <tr><td>{{ item.official_pay_date }}</td><td>{{ item.pay_period_start or '' }}</td><td>{{ item.pay_period_end or '' }}</td><td>{{ item.source_reference or '' }}</td><td>Draft</td>
-<td>{% set amount = expected_net_cents(source, item) %}{{ '$' + net_amount_text(amount) if amount is not none else 'Not set' }} ({{ 'override' if item.expected_net_override_cents is not none else 'default' }})</td>
+<td>{% set amount = expected_net_cents(source, item, plans) %}{{ '$' + net_amount_text(amount) if amount is not none else 'Not set' }} ({{ 'override' if item.expected_net_override_cents is not none else 'project estimate' if active_project(plans, item.official_pay_date) else 'default' }})</td>
 <td><form method="post">
 <input type="hidden" name="token" value="{{ token }}">
 <input type="hidden" name="action" value="set_override">
@@ -64,7 +67,7 @@
 </form></td></tr>
 {% else %}<tr><td colspan="7">No draft dates yet.</td></tr>{% endfor %}
 </tbody></table>
-<p>A blank payday override uses the source default; 0.00 is an explicit zero estimate.</p>
+<p>A blank payday override uses the project estimate or source default. Enter 0.00 to forecast zero.</p>
 <h2>Add draft official pay date</h2>
 {% else %}<h2>Add income source</h2>{% endif %}
 <form method="post">

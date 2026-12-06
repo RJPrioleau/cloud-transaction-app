@@ -1,5 +1,5 @@
 from copy import deepcopy
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 import unittest
 
@@ -12,6 +12,7 @@ from debt_models import DebtBillLink
 from bill_repository import create_bill
 from monthly_bill_repository import enable_monthly_bill
 from debt_bill_repository import save_debt_bill_link
+from income_repository import create_income_source, create_official_pay_date
 import tests.test_debts as debt_tests
 
 
@@ -155,6 +156,31 @@ class StrategyRouteTests(unittest.TestCase):
         self.assertIn(('name="payment_'+unlinked.id+'" value="25.00"').encode(),response.data)
         self.assertIn(b'Temporary scenario payment',response.data)
         self.assertIn(b'name="extra" value="0.00"',response.data)
+
+    def test_forecast_extra_funds_bills_and_regular_debt_first_and_is_used_once(self):
+        debt = self.create(minimum_payment="20")
+        self.balance(debt)
+        month = (date.today().replace(day=28) + timedelta(days=4)).replace(day=1)
+        with session_scope(self.engine) as db:
+            payroll = create_income_source(db, "Example wages")
+            payroll.expected_net_cents = 20000
+            create_official_pay_date(db, payroll.id, month.replace(day=5))
+            create_bill(db, "Required bill", 10000, month.replace(day=16), 0)
+        chosen = month.strftime("%Y-%m")
+        response = self.client.get("/debts/compare", query_string=dict(funding_month=chosen))
+        self.assertIn(b"$100.00", response.data)
+        too_much = self.client.post("/debts/compare", data=self.fields(
+            debt, funding_month=chosen, forecast_extra="81"))
+        self.assertEqual(too_much.status_code, 400)
+        self.assertIn(b"$80.00", too_much.data)
+        response = self.client.post("/debts/compare", data=self.fields(
+            debt, funding_month=chosen, forecast_extra="50"))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Extra in the first month only: $50.00.", response.data)
+        scenario = compare_strategies([dict(id=debt.id, name="Example debt", balance_cents=10000,
+            apr_units=0, payment_cents=2000)], first_month_extra_cents=5000)
+        self.assertEqual([m["payment_cents"] for m in scenario["results"]["snowball"]["schedule"]],
+                         [7000, 2000, 1000])
 
     def test_post_changes_no_saved_tables_and_escapes_names(self):
         d=self.create()
