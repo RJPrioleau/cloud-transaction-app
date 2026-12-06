@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Confirm bill amounts</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; max-width: 58rem; margin: 2rem auto; padding: 0 1rem; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: .5rem; text-align: left; border-bottom: 1px solid #cbdad6; }
+    input, button { font: inherit; padding: .35rem; }
+    input[inputmode] { width: 8rem; }
+    [role="alert"] { color: #a00; }
+    .table-wrap { overflow-x: auto; }
+    .confirm { display: block; margin: 1rem 0; }
+  </style>
+</head>
+<body>
+  {% include 'workspace_nav.html' %}
+  <p><a href="{{ url_for('funding.lab', cycle=cycle, default=default_id) }}">Back to Bill Pay Lab</a></p>
+  <h1>Confirm bill amounts</h1>
+  {% if plan.cutoff %}
+  <p>{{ cycle | capitalize }} pay cycle · {{ plan.payday }} · funding deadlines through {{ plan.cutoff }}</p>
+  {% endif %}
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if rows %}
+  <p>Enter the bill amount from the statement. Leave it blank if the statement hasn’t arrived.</p>
+  <form method="post">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="version" value="{{ plan.version }}">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Bill</th><th scope="col">Due date</th><th scope="col">Estimate</th><th scope="col">Statement amount ($)</th></tr></thead>
+        <tbody>
+        {% for row in rows %}
+        {% set field = 'amount_' + row.key %}
+        <tr><th scope="row">{{ row.name }}</th><td>{{ row.due_date }}</td><td>${{ money(row.statement_estimate) }}</td>
+          <td><input name="{{ field }}" inputmode="decimal" maxlength="22" value="{{ values.get(field, '') }}"
+                     aria-label="Statement amount for {{ row.name }} due {{ row.due_date }}"></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <label class="confirm"><input type="checkbox" name="confirm" value="yes" required> I checked the amounts I entered against my statements.</label>
+    <button>Save confirmed amounts</button>
+  </form>
+  {% elif plan.cutoff %}
+  <p>No unconfirmed recurring bill amounts in this pay cycle.</p>
+  {% else %}
+  <p>Save a payday and a following payday to review this cycle.</p>
+  {% endif %}
+</body>
+</html>

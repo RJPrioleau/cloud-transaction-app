@@ -20,7 +20,7 @@ from funding_routes import funding
 from import_models import ImportMovement, ImportRow
 from import_repository import apply_row, save_import
 from income_repository import create_income_source, create_official_pay_date
-from monthly_bill_repository import enable_monthly_bill
+from monthly_bill_repository import confirm_month_amount, enable_monthly_bill
 from subscription_repository import configure_schedule
 import tests.test_account_balances as account_tests
 from tests.test_movement_review import csv_bytes
@@ -60,6 +60,45 @@ class BillFundingLabTests(unittest.TestCase):
     def token(self):
         with self.client.session_transaction() as cookie:
             return cookie["bill_lab_token"]
+
+    def test_cycle_review_confirms_only_entered_amounts(self):
+        keys = {}
+        with session_scope(self.engine) as db:
+            for name, days, confirmed in (
+                ("Statement arrived", 2, False), ("Nothing due", 3, False),
+                ("Still waiting", 4, False), ("Reviewed early", 5, True),
+                ("Next statement", 15, False),
+            ):
+                bill = create_bill(db, name, 5000, self.today + timedelta(days=days), 0)
+                schedule = enable_monthly_bill(db, bill, 5000, confirmed=True, today=self.today)
+                if confirmed:
+                    confirm_month_amount(db, schedule, bill.bill_month, 5000, confirmed=True, today=self.today)
+                keys[name] = f"monthly:{schedule.id}:{bill.bill_month}"
+
+        url = f"{self.path}/confirm-amounts"
+        page = self.client.get(url)
+        self.assertEqual(page.status_code, 200)
+        for name in ("Statement arrived", "Nothing due", "Still waiting"):
+            self.assertIn(name, page.get_data(as_text=True))
+        for name in ("Reviewed early", "Next statement", "Adobe"):
+            self.assertNotIn(name, page.get_data(as_text=True))
+        self.assertIn("Next statement", self.client.get(f"{url}?cycle=next").get_data(as_text=True))
+        with self.client.session_transaction() as cookie:
+            token = cookie["bill_lab_amount_token"]
+        form = {"token": token, "version": self.plan()["version"], "confirm": "yes"}
+        form.update({f"amount_{keys[name]}": amount for name, amount in (
+            ("Statement arrived", "62.50"), ("Nothing due", "invalid"), ("Still waiting", ""),
+        )})
+        self.assertEqual(self.client.post(url, data=form).status_code, 400)
+        self.assertIn("Statement arrived", self.client.get(url).get_data(as_text=True))
+        form[f"amount_{keys['Nothing due']}"] = "0.00"
+        self.assertEqual(self.client.post(url, data=form).status_code, 303)
+        remaining = self.client.get(url).get_data(as_text=True)
+        self.assertIn("Still waiting", remaining)
+        self.assertNotIn("Statement arrived", remaining)
+        self.assertNotIn("Nothing due", remaining)
+        with session_scope(self.engine) as db:
+            self.assertIsNone(db.scalar(select(BillSetAside)))
 
     def test_annual_bills_use_savings_and_carry_partial_monthly_targets_to_renewal(self):
         jan, feb, apr = date(2027, 1, 4), date(2027, 2, 6), date(2027, 4, 25)

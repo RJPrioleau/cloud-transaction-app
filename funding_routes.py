@@ -12,7 +12,8 @@ from database import create_database_engine, session_scope
 from budget_sheet import WorksheetConflict, open_budget_worksheet, post_cleared_payment
 from bill_funding_models import BillPaymentSheetReceipt, SentBillPayment
 from bill_funding_lab import (
-    clear_sent_payment, confirm_funding, debt_extra_options, funding_plan, mark_payment_sent, release_funding,
+    bill_amount_review_rows, clear_sent_payment, confirm_cycle_bill_amounts, confirm_funding,
+    debt_extra_options, funding_plan, mark_payment_sent, release_funding,
     release_debt_excess, save_annual_savings_account, save_debt_cycle_plan, save_payment_fee_override,
     undo_clearance, undo_payment_sent,
     withdrawal_suggestions,
@@ -26,6 +27,45 @@ from workbook_routing import WorkbookDestination, annual_destination
 
 funding = Blueprint('funding', __name__)
 posting_lock = Lock()
+
+
+@funding.route('/bills/lab/confirm-amounts', methods=['GET', 'POST'])
+def confirm_amounts():
+    cycle = request.args.get('cycle', 'current')
+    if cycle not in ('current', 'next'):
+        return 'Choose the current or next pay cycle.', 400
+    default_id = request.args.get('default', '')
+    token = session.setdefault('bill_lab_amount_token', secrets.token_urlsafe(32))
+    if request.method == 'POST' and not secrets.compare_digest(token, request.form.get('token', '')):
+        return 'Form expired. Reopen the bill amount review.', 400
+    engine = create_database_engine(current_app.config.get('DATABASE_URL'))
+    error = None
+    try:
+        if request.method == 'POST':
+            try:
+                amounts = {field.removeprefix('amount_'): parse_net_cents(value)
+                           for field, value in request.form.items() if field.startswith('amount_') and value.strip()}
+                if amounts:
+                    with session_scope(engine) as db:
+                        count = confirm_cycle_bill_amounts(
+                            db, cycle=cycle, default_id=default_id, version=request.form.get('version'),
+                            amounts=amounts, confirmed=request.form.get('confirm') == 'yes')
+                    session.pop('bill_lab_amount_token', None)
+                    session['bill_lab_message'] = f'Confirmed amounts for {count} bill(s).'
+                    return redirect(url_for('funding.lab', cycle=cycle, default=default_id), code=303)
+                error = 'Enter an amount for each bill you want to confirm.'
+            except ValueError as invalid:
+                error = str(invalid)
+        with session_scope(engine) as db:
+            plan = funding_plan(db, cycle, default_id)
+            rows = bill_amount_review_rows(plan)
+        return render_template('bill_amount_review.html', plan=plan, rows=rows, token=token, error=error,
+                               cycle=cycle, default_id=default_id, values=request.form, money=net_amount_text), 400 if error else 200
+    except SQLAlchemyError as unavailable:
+        current_app.logger.error('Bill amount review unavailable (%s)', type(unavailable).__name__)
+        return 'Bill amount review is unavailable. Check the database connection and migration status.', 503
+    finally:
+        engine.dispose()
 
 
 @funding.get('/bills/lab/paycheck-preview')

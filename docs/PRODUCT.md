@@ -246,6 +246,8 @@ The preview shows each linked slot's existing values alongside the debt name, la
 
 ## Monthly Bills With Historical Estimates
 
+**Confirm bill amounts** in Bill Pay Lab opens a batch review for the selected pay cycle. It includes unconfirmed monthly and yearly regular bill occurrences with funding deadlines in the displayed window, including projected occurrences. Blank inputs are skipped and zero can be confirmed. After review, the entered amounts save together using the individual bill confirmation rules, and funding totals refresh. Early confirmations and corrections to confirmed amounts remain available in the individual bill history.
+
 In Monthly or Annual history, **Stop future funding** saves the last billing month still owed, inclusive. For an annual bill, select its renewal month. Later occurrences are excluded from the Lab, funding checklist, paycheck preview, and outgoing forecast. Saved charges retain their original amounts and appear in history with their funding status. Payment history remains visible there, including Sent payments. Existing set-asides stay reserved and can be released from the Lab under its normal release rules.
 
 Product baseline, implementation approach, and implementation commit approved on 2026-10-29. Automated tests and live-response checks passed; explicit user visual acceptance is not yet recorded. This supersedes the earlier deferral of recurring regular Bills.

@@ -30,7 +30,8 @@
 <body>
   {% include 'workspace_nav.html' %}
   <h1>Bill Pay Lab</h1>
-  <p><a href="{{ url_for('funding.paycheck_preview_page') }}">Paycheck funding preview</a></p>
+  <p><a href="{{ url_for('funding.paycheck_preview_page') }}">Paycheck funding preview</a> ·
+    <a href="{{ url_for('funding.confirm_amounts', cycle=cycle, default=default_id) }}">Confirm bill amounts</a></p>
   <nav aria-label="Pay cycle">
     <a href="{{ url_for('funding.lab', cycle='current', default=default_id) }}" {% if cycle == 'current' %}aria-current="page"{% endif %}>Current cycle</a>
     <a href="{{ url_for('funding.lab', cycle='next', default=default_id) }}" {% if cycle == 'next' %}aria-current="page"{% endif %}>Next cycle</a>

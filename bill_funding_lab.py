@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 
 from account_models import PaymentAccount
 from account_repository import latest_balances
+from bill_models import BillSchedule
 from bill_funding_models import (
     AnnualFundingSettings, BillClearanceUndo, BillPaymentFeeOverride, BillPaymentSheetReceipt,
     BillSetAside, SentBillPayment,
@@ -18,6 +19,7 @@ from income_models import OfficialPayDate
 from income_repository import net_amount_text
 from import_models import ImportMovement, ImportRow
 from import_repository import evidence
+from monthly_bill_repository import confirm_month_amount
 from transfer_repository import record_transfer
 
 
@@ -208,6 +210,27 @@ def locked_plan(db, cycle, default_id, version, today=None):
     if version != plan["version"]:
         raise ValueError("This plan was out of date. The latest bills, balances, and payment activity are shown below. Review them before trying again.")
     return plan
+
+
+def bill_amount_review_rows(plan):
+    rows = plan["unassigned"] + [row for group in plan["groups"].values() for row in group]
+    return sorted((row for row in rows if row["bill_schedule_id"] and not row["statement_confirmed"]
+                   and not row["sent"] and row["deadline"] <= plan["cutoff"]),
+                  key=lambda row: (row["deadline"], row["due_date"], row["name"], row["key"]))
+
+
+def confirm_cycle_bill_amounts(db, *, cycle, default_id, version, amounts, confirmed):
+    if not confirmed:
+        raise ValueError("Confirm that you checked the entered amounts against your statements.")
+    plan = locked_plan(db, cycle, default_id, version)
+    eligible = {row["key"]: row for row in bill_amount_review_rows(plan)}
+    if not amounts.keys() <= eligible.keys():
+        raise ValueError("Choose only unconfirmed bill amounts from the current review.")
+    for key, amount in amounts.items():
+        row = eligible[key]
+        schedule = db.get(BillSchedule, row["bill_schedule_id"])
+        confirm_month_amount(db, schedule, row["bill_month"], amount, confirmed=True, today=plan["today"])
+    return len(amounts)
 
 
 def release_funding(db, *, cycle, default_id, version, allocation_id):
