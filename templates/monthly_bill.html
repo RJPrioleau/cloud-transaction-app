@@ -1,7 +1,9 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en" class="theme-fire"><head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Recurring bill history</title>
-<style>body{font-family:Arial,sans-serif;max-width:1000px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input:not([type=checkbox]),select{display:block;padding:.5rem}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.7rem;border-bottom:1px solid #ccc}[role=alert]{color:#a00}</style>
+<style>body{font-family:Arial,sans-serif;max-width:1000px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input:not([type=checkbox]),select{display:block;padding:.5rem}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.7rem;border-bottom:1px solid var(--border)}[role=alert]{color:var(--error-text)}</style>
 </head><body>
 <nav><a href="{{ url_for('bills.index') }}">Bills and subscriptions</a> | <a href="{{ url_for('income.forecast') }}">Incoming and outgoing forecast</a></nav>
 <h1>{{ ('Annual history: ' if saved.frequency == 'yearly' else 'Monthly history: ') + saved.name if saved else 'Set recurrence: ' + record.name }}</h1>

@@ -1,14 +1,16 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="theme-fire">
 <head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
     <meta charset="utf-8">
     <title>Draft Income Calendar</title>
     <style>
         body { font-family: Arial, sans-serif; max-width: 960px; margin: 2rem auto; padding: 1rem; }
         label { display: block; margin: 1rem 0; }
         input { display: block; padding: .5rem; max-width: 100%; }
-        th, td { text-align: left; padding: .6rem; border-bottom: 1px solid #ccc; }
-        .error { color: #a00; }
+        th, td { text-align: left; padding: .6rem; border-bottom: 1px solid var(--border); }
+        .error { color: var(--error-text); }
     </style>
 </head>
 <body>

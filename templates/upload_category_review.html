@@ -1,17 +1,18 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="theme-fire">
 <head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Review unmatched transactions</title>
   <style>
     body { font: 16px system-ui, sans-serif; max-width: 66rem; margin: 2rem auto; padding: 0 1rem; }
-    article { border-bottom: 1px solid #cbdad6; padding: 1rem 0; }
+    article { border-bottom: 1px solid var(--border); padding: 1rem 0; }
     h2 { font-size: 1rem; overflow-wrap: anywhere; }
     input, button { font: inherit; }
     label { display: block; margin: .5rem 0; }
     input[type="text"] { width: min(100%, 35rem); }
-    [role="alert"] { color: #a00; }
+    [role="alert"] { color: var(--error-text); }
   </style>
 </head>
 <body>

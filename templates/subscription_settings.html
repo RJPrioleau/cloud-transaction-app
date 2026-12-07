@@ -1,7 +1,9 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en" class="theme-fire"><head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Subscription Settings</title>
-<style>body {font-family:Arial,sans-serif;max-width:850px;margin:2rem auto;padding:1rem} label {display:block;margin:1rem 0} input:not([type=checkbox]),select {display:block;padding:.5rem} button {padding:.6rem} [role=alert] {color:#a00}</style>
+<style>body {font-family:Arial,sans-serif;max-width:850px;margin:2rem auto;padding:1rem} label {display:block;margin:1rem 0} input:not([type=checkbox]),select {display:block;padding:.5rem} button {padding:.6rem} [role=alert] {color:var(--error-text)}</style>
 </head><body>
 <a href="{{ url_for('bills.index') }}">Back to bills and subscriptions</a>
 <h1>Subscription settings: {{ record.name }}</h1>

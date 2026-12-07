@@ -1,13 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="theme-fire">
 <head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Paycheck funding preview</title>
   <style>
-    body { margin: 1.5rem auto; padding: 0 1rem; max-width: 65rem; font: 16px system-ui, sans-serif; color: #182729; background: #f3f6f5; }
-    table { width: 100%; border-collapse: collapse; background: white; }
-    th, td { padding: .6rem; text-align: left; vertical-align: top; border-bottom: 1px solid #ccdbd7; }
+    body { margin: 1.5rem auto; padding: 0 1rem; max-width: 65rem; font: 16px system-ui, sans-serif; color: inherit; background: transparent; }
+    table { width: 100%; border-collapse: collapse; background: var(--surface); }
+    th, td { padding: .6rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
     .table-wrap { overflow-x: auto; }
     ul { margin: 0; padding-left: 1.2rem; }
   </style>

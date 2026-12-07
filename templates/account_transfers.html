@@ -1,7 +1,9 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en" class="theme-fire"><head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Record a completed transfer</title>
-<style>body{font-family:Arial,sans-serif;max-width:1050px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input:not([type=checkbox]),select{display:block;padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.7rem;border-bottom:1px solid #ccc}[role=alert]{color:#a00}</style>
+<style>body{font-family:Arial,sans-serif;max-width:1050px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input:not([type=checkbox]),select{display:block;padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.7rem;border-bottom:1px solid var(--border)}[role=alert]{color:var(--error-text)}</style>
 </head><body>
 {% include 'workspace_nav.html' %}
 <a href="{{ url_for('accounts.index') }}">Back to accounts and vaults</a>

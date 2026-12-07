@@ -14,9 +14,12 @@
     --warning-text: #ffd18b;
     --success-bg: #172a23;
     --success-text: #a8debf;
+    --error-bg: #391c17;
+    --error-text: #ffc0b5;
+    --muted-text: #d0c6c3;
 }
 
-.theme-fire a { color: var(--accent); }
+:where(.theme-fire) a { color: var(--accent); }
 .theme-fire a:focus-visible, .theme-fire button:focus-visible,
 .theme-fire input:focus-visible, .theme-fire select:focus-visible,
 .theme-fire summary:focus-visible, .theme-fire textarea:focus-visible {
@@ -51,4 +54,4 @@
     cursor: pointer;
 }
 .theme-fire button:hover:not(:disabled) { background: var(--primary-hover); }
-.theme-fire [role="alert"] { color: #ffc0b5; background: #391c17; }
+.theme-fire [role="alert"] { color: var(--error-text); background: var(--error-bg); }

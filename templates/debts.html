@@ -1,5 +1,7 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Debt inventory</title><style>body{font-family:Arial,sans-serif;max-width:1100px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,select,textarea,button{padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.6rem;border-bottom:1px solid #ccc}.table-wrap{overflow-x:auto}[role=alert]{color:#a00}dt{font-weight:bold;margin-top:.75rem}dd{white-space:pre-wrap}</style></head><body>
+<!doctype html><html lang="en" class="theme-fire"><head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Debt inventory</title><style>body{font-family:Arial,sans-serif;max-width:1100px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,select,textarea,button{padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.6rem;border-bottom:1px solid var(--border)}.table-wrap{overflow-x:auto}[role=alert]{color:var(--error-text)}dt{font-weight:bold;margin-top:.75rem}dd{white-space:pre-wrap}</style></head><body>
 {% include 'workspace_nav.html' %}
 <h1>{{ debt.name if debt else 'Debt inventory' }}</h1>
 <p><a href="{{ url_for('debts.compare') }}">Compare snowball and avalanche scenarios</a></p>

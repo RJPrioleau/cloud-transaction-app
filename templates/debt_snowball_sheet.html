@@ -1,17 +1,18 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="theme-fire">
 <head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Debt Snowball worksheet preview</title>
   <style>
-    body { font: 16px system-ui, sans-serif; margin: 2rem auto; max-width: 65rem; padding: 0 1rem; color: #182729; }
+    body { font: 16px system-ui, sans-serif; margin: 2rem auto; max-width: 65rem; padding: 0 1rem; color: inherit; }
     .table-wrap { overflow-x: auto; }
     table { border-collapse: collapse; width: 100%; }
-    th, td { border-bottom: 1px solid #ccdbd7; padding: .5rem; text-align: left; }
+    th, td { border-bottom: 1px solid var(--border); padding: .5rem; text-align: left; }
     label { display: block; margin-bottom: .65rem; }
     button, select { font: inherit; padding: .35rem; }
-    [role="alert"] { color: #a00; }
+    [role="alert"] { color: var(--error-text); }
     section, article { margin: 1.25rem 0; }
   </style>
 </head>

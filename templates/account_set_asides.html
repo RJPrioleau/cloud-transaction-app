@@ -1,13 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="theme-fire">
 <head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bill set-asides</title>
   <style>
     body { font: 16px system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; max-width: 55rem; }
     table { width: 100%; border-collapse: collapse; }
-    th, td { text-align: left; padding: .6rem; border-bottom: 1px solid #ccdbd7; }
+    th, td { text-align: left; padding: .6rem; border-bottom: 1px solid var(--border); }
   </style>
 </head>
 <body>

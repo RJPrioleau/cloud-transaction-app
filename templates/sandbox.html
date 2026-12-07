@@ -1,17 +1,18 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="theme-fire">
 <head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ 'Bill Pay Lab Sheets Test' if test_workbook else 'Bill Pay Lab Sandbox' }}</title>
   <style>
-    body { background:#f3f6f5;color:#182729;font:16px system-ui,sans-serif;margin:1.5rem auto;max-width:60rem;padding:0 1rem; }
-    section { background:white;border:1px solid #ccdbd7;border-radius:.65rem;margin:1rem 0;padding:1rem 1.25rem; }
+    body { background:transparent;color:inherit;font:16px system-ui,sans-serif;margin:1.5rem auto;max-width:60rem;padding:0 1rem; }
+    section { background:var(--surface);border:1px solid var(--border);border-radius:.65rem;margin:1rem 0;padding:1rem 1.25rem; }
     h2 { margin-top:0; }
     li { margin:.55rem 0; }
-    a { color:#18594d; }
+    a { color:var(--accent); }
     button { font:inherit;padding:.4rem .7rem; }
-    td, th { text-align:left;padding:.5rem;border-bottom:1px solid #ccdbd7; }
+    td, th { text-align:left;padding:.5rem;border-bottom:1px solid var(--border); }
     .table-wrap { overflow-x:auto; }
   </style>
 </head>

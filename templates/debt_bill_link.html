@@ -1,5 +1,7 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Debt / bill link</title>
-<style>body{font-family:Arial,sans-serif;max-width:1000px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,select,textarea,button{padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.6rem;border-bottom:1px solid #ccc}[role=alert]{color:#a00}</style></head><body>
+<!doctype html><html lang="en" class="theme-fire"><head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Debt / bill link</title>
+<style>body{font-family:Arial,sans-serif;max-width:1000px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,select,textarea,button{padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.6rem;border-bottom:1px solid var(--border)}[role=alert]{color:var(--error-text)}</style></head><body>
 <nav><a href="{{ url_for('debts.inventory',debt_id=debt.id) }}">Debt details</a> | <a href="{{ url_for('bills.index') }}">Bills</a></nav>
 <h1>Regular monthly payment: {{ debt.name }}</h1>
 <p>Link this debt to one existing recurring monthly Bill. This identifies the same obligation; it does not add another bill or record a payment.</p>

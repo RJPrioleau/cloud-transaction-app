@@ -1,17 +1,19 @@
 {# Preserve the legacy report rendering during this extraction. #}
 {% autoescape false %}
-<html>
+<html lang="en" class="theme-fire">
 <head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Transaction Report</title>
     <style>
         body {
             font-family: Arial, sans-serif;
             margin: 0;
-            background-color: #f4f6f8;
+            background-color: transparent;
         }
 
         .header {
-            background-color: #1f2937;
+            background-color: var(--primary);
             color: white;
             padding: 20px;
             text-align: center;
@@ -26,7 +28,7 @@
         }
 
         .card {
-            background: white;
+            background: var(--surface);
             padding: 25px;
             border-radius: 10px;
             box-shadow: 0 4px 10px rgba(0,0,0,0.08);
@@ -34,7 +36,7 @@
 
         h3 {
             margin-top: 30px;
-            color: #333;
+            color: inherit;
         }
 
         table {
@@ -44,7 +46,7 @@
         }
 
         th {
-            background-color: #111827;
+            background-color: var(--surface-raised);
             color: white;
             padding: 10px;
             text-align: left;
@@ -52,17 +54,17 @@
 
         td {
             padding: 10px;
-            border-bottom: 1px solid #eee;
+            border-bottom: 1px solid var(--border);
         }
 
         tr:hover {
-            background-color: #f9fafb;
+            background-color: var(--surface-raised);
         }
 
         .summary {
             margin-bottom: 20px;
             font-size: 15px;
-            color: #444;
+            color: var(--muted-text);
         }
 
         .buttons {
@@ -71,7 +73,7 @@
 
         .button {
             display: inline-block;
-            background-color: #2563eb;
+            background-color: var(--primary);
             color: white;
             padding: 10px 16px;
             text-decoration: none;
@@ -81,17 +83,17 @@
         }
 
         .button.secondary {
-            background-color: #6b7280;
+            background-color: var(--field);
         }
 
         .button:hover {
             opacity: 0.9;
         }
         .added-row {
-            background-color: #ecfdf5
+            background-color: var(--success-bg)
         }
         .duplicate-row {
-            background-color: #fff1f2
+            background-color: var(--error-bg)
         }
     </style>
 </head>

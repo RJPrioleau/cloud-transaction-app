@@ -1,6 +1,7 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="theme-fire">
 <head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Review extra debt payment</title>
@@ -8,7 +9,7 @@
     body { font: 16px system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; max-width: 55rem; }
     label { display: block; margin: .75rem 0; }
     input, select, button { font: inherit; padding: .4rem; }
-    [role="alert"] { color: #a00; }
+    [role="alert"] { color: var(--error-text); }
   </style>
 </head>
 <body>

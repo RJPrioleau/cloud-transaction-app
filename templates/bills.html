@@ -1,28 +1,29 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="theme-fire">
 <head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Bills and Subscriptions</title>
     <style>
         body { font-family: Arial, sans-serif; max-width: 1000px; margin: 2rem auto; padding: 1rem; }
         table { width: 100%; border-collapse: collapse; }
-        th, td { text-align: left; padding: .7rem; border-bottom: 1px solid #ccc; }
+        th, td { text-align: left; padding: .7rem; border-bottom: 1px solid var(--border); }
         .table-wrap { overflow-x: auto; }
         .bill-links { display: flex; flex-wrap: wrap; gap: .4rem; align-items: flex-start; min-width: 12rem; }
         .bill-link { display: inline-flex; align-items: center; min-height: 2rem; box-sizing: border-box;
-                     padding: .35rem .6rem; border: 1px solid #c8d6d1; border-radius: .4rem;
-                     background: #f8faf9; color: #204c42; font-size: .9rem; line-height: 1.15;
+                     padding: .35rem .6rem; border: 1px solid var(--border); border-radius: .4rem;
+                     background: var(--surface); color: var(--accent); font-size: .9rem; line-height: 1.15;
                      text-decoration: none; white-space: nowrap; }
-        .bill-link:hover { background: #e6f1ed; text-decoration: underline; }
-        .bill-link:focus-visible { outline: 2px solid #18594d; outline-offset: 2px; }
-        .bill-link.primary, .bill-link.primary:hover { background: #18594d; border-color: #18594d; color: white; }
-        .bill-link.debt { background: #edf1fa; border-color: #c3cfe8; color: #244478; }
-        .bill-link.debt:hover { background: #dfe8fa; }
+        .bill-link:hover { background: var(--surface-raised); text-decoration: underline; }
+        .bill-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .bill-link.primary, .bill-link.primary:hover { background: var(--primary); border-color: var(--primary); color: white; }
+        .bill-link.debt { background: var(--error-bg); border-color: var(--field-border); color: var(--error-text); }
+        .bill-link.debt:hover { background: var(--surface-raised); }
         label { display: block; margin: 1rem 0; }
         input, select { display: block; padding: .5rem; max-width: 100%; }
         button { padding: .6rem 1rem; cursor: pointer; }
-        [role="alert"] { color: #a00; }
+        [role="alert"] { color: var(--error-text); }
     </style>
 </head>
 <body>

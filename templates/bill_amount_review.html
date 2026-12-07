@@ -1,16 +1,17 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="theme-fire">
 <head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Confirm bill amounts</title>
   <style>
     body { font: 16px system-ui, sans-serif; max-width: 58rem; margin: 2rem auto; padding: 0 1rem; }
     table { width: 100%; border-collapse: collapse; }
-    th, td { padding: .5rem; text-align: left; border-bottom: 1px solid #cbdad6; }
+    th, td { padding: .5rem; text-align: left; border-bottom: 1px solid var(--border); }
     input, button { font: inherit; padding: .35rem; }
     input[inputmode] { width: 8rem; }
-    [role="alert"] { color: #a00; }
+    [role="alert"] { color: var(--error-text); }
     .table-wrap { overflow-x: auto; }
     .confirm { display: block; margin: 1rem 0; }
   </style>

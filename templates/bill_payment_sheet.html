@@ -1,19 +1,20 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="theme-fire">
 <head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Review cleared payment for Sheets</title>
   <style>
-    body { margin: 2rem auto; max-width: 42rem; padding: 0 1rem; color: #182729; background: #f3f6f5; font: 16px system-ui, sans-serif; }
-    main { padding: 1.25rem; background: white; border: 1px solid #ccdbd7; border-radius: .75rem; }
-    a { color: #18594d; }
+    body { margin: 2rem auto; max-width: 42rem; padding: 0 1rem; color: inherit; background: transparent; font: 16px system-ui, sans-serif; }
+    main { padding: 1.25rem; background: var(--surface); border: 1px solid var(--border); border-radius: .75rem; }
+    a { color: var(--accent); }
     label { display: block; margin: 1rem 0; }
     dt { font-weight: 700; }
     dd { margin: 0 0 .6rem; overflow-wrap: anywhere; }
     input, button { font: inherit; }
     input:not([type=checkbox]), button { padding: .4rem; }
-    [role=alert] { padding: .7rem; background: #fff4dc; }
+    [role=alert] { padding: .7rem; background: var(--error-bg); }
   </style>
 </head>
 <body>

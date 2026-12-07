@@ -1,7 +1,9 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en" class="theme-fire"><head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CSV movement preview</title>
-<style>body{font-family:Arial,sans-serif;max-width:1450px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,select,button{padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;padding:.6rem;border-bottom:1px solid #ccc}li{margin:.3rem 0}[role=alert]{color:#a00}.table-wrap{overflow-x:auto}</style>
+<style>body{font-family:Arial,sans-serif;max-width:1450px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,select,button{padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;padding:.6rem;border-bottom:1px solid var(--border)}li{margin:.3rem 0}[role=alert]{color:var(--error-text)}.table-wrap{overflow-x:auto}</style>
 </head><body>
 <nav><a href="{{ url_for('accounts.index') }}">Accounts and vaults</a> | <a href="{{ url_for('home') }}">Sheets upload</a></nav>
 <h1>CSV movement preview</h1>

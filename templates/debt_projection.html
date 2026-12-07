@@ -1,5 +1,7 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Credit-card payoff estimate</title><style>body{font-family:Arial,sans-serif;max-width:1100px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,button{padding:.5rem}table{width:100%;border-collapse:collapse}td,th{text-align:right;padding:.5rem;border-bottom:1px solid #ccc}.table-wrap{overflow-x:auto}[role=alert]{color:#a00}.notice{background:#fff3cd;padding:1rem}</style></head><body>
+<!doctype html><html lang="en" class="theme-fire"><head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Credit-card payoff estimate</title><style>body{font-family:Arial,sans-serif;max-width:1100px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,button{padding:.5rem}table{width:100%;border-collapse:collapse}td,th{text-align:right;padding:.5rem;border-bottom:1px solid var(--border)}.table-wrap{overflow-x:auto}[role=alert]{color:var(--error-text)}.notice{background:var(--warning-bg);padding:1rem}</style></head><body>
 <nav><a href="{{ url_for('debts.inventory') }}">Debt inventory</a>{% if debt %} | <a href="{{ url_for('debts.inventory',debt_id=debt.id) }}">{{ debt.name }} / history</a>{% endif %}</nav>
 <h1>Credit-card payoff estimate{% if debt %}: {{ debt.name }}{% endif %}</h1>
 <p class="notice">Approximation: interest is starting monthly balance × APR ÷ 12, rounded to the nearest cent (half up), then the payment is applied. Your issuer's daily accrual, posting dates, and rounding can differ. The monthly payment stays fixed; this is not the issuer's future minimum-payment formula.</p>

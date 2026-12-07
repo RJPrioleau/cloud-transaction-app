@@ -1,6 +1,7 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="theme-fire">
 <head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Expense budgets</title>
@@ -8,9 +9,9 @@
     body { font: 16px system-ui, sans-serif; margin: 2rem auto; max-width: 70rem; padding: 0 1rem; }
     form { margin: .75rem 0; } input, button { font: inherit; }
     table { width: 100%; border-collapse: collapse; }
-    th, td { border-bottom: 1px solid #cbdad6; padding: .5rem; text-align: left; }
+    th, td { border-bottom: 1px solid var(--border); padding: .5rem; text-align: left; }
     input[inputmode="decimal"] { width: 7rem; } .table-wrap { overflow-x: auto; }
-    [role="alert"], .over { color: #a00; }
+    [role="alert"], .over { color: var(--error-text); }
   </style>
 </head>
 <body>

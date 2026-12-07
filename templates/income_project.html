@@ -1,6 +1,7 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="theme-fire">
 <head>
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Project income forecast</title>
@@ -9,7 +10,7 @@
     fieldset { margin-bottom: 1rem; }
     label { display: block; margin: .6rem 0; }
     input, button { font: inherit; padding: .3rem; }
-    [role="alert"] { color: #a00; }
+    [role="alert"] { color: var(--error-text); }
   </style>
 </head>
 <body>
