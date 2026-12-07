@@ -7,8 +7,9 @@
 {% if message %}<p role="status">{{ message }}</p>{% endif %}
 {% if pending %}<p>{{ pending }} posted bank row(s) still need movement review. You can return to them from this import later.</p>{% endif %}
 {% if categories_unavailable %}<p role="status">Some worksheet Budget Names could not be loaded. You can still choose an app category or enter the exact name from Sheets.</p>{% endif %}
+<p>Transfers between your accounts stay in the saved import history. Contributions to the 52-Week Plan can post to Sheets using the outgoing bank row.</p>
 {% if entries %}
-<p>Select the reviewed rows to post. An internal transfer uses its outgoing bank row so the same move counts once.</p>
+<p>Select the reviewed rows to post.</p>
 <form method="post">
   <input type="hidden" name="token" value="{{ token }}">
   <input type="hidden" name="version" value="{{ version }}">

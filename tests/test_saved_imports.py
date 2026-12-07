@@ -461,7 +461,8 @@ class SavedImportTests(unittest.TestCase):
 
     def test_sheet_review_posts_selected_rows_and_resumes_pending_roundup(self):
         batch, rows = self.save([bank_row("Local grocery", "-10.00"),
-                                 bank_row("Miscellaneous Debit", "-0.32", kind="ROUNDUP")])
+                                 bank_row("Miscellaneous Debit", "-0.32", kind="ROUNDUP"),
+                                 bank_row("To Savings", "-1.00")])
         workspace = SandboxWorkspace(self.root / "sheet-test")
         self.client.application.config["SANDBOX_WORKSPACE"] = workspace
         path = f"/imports/saved/{batch.id}/sheets"
@@ -476,6 +477,7 @@ class SavedImportTests(unittest.TestCase):
         self.assertEqual(move.status_code, 303)
         self.assertEqual(move.location, f"{path}?focus_row={rows[0].id}")
         self.assertIn(b"autofocus", self.client.get(move.location).data)
+        self.apply(rows[2], counterparty_id=self.savings.id)
         token = self.token(path)
 
         def preview():
@@ -491,6 +493,8 @@ class SavedImportTests(unittest.TestCase):
         html = preview()
         self.assertIn("Local grocery", html)
         self.assertNotIn("Miscellaneous Debit", html)
+        self.assertNotIn("To Savings", html)
+        self.assertEqual(confirm(html, rows[2].id, "MISC").status_code, 400)
         self.assertIn("1 posted bank row(s) still need movement review", html)
         self.assertEqual(confirm(html, rows[1].id, "Round up Transfer").status_code, 400)
         self.assertEqual(workspace.posted_rows(), [])

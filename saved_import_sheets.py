@@ -1,7 +1,6 @@
 """Post reviewed saved movements through the shared Sheets duplicate checks."""
 from collections import defaultdict
 from pathlib import Path
-import re
 from threading import Lock
 
 from sqlalchemy import select
@@ -63,15 +62,15 @@ def sheet_entries(db, batch, config, rules):
             continue
         if receipt and receipt.row_id != row.id:
             continue
+        is_plan_transfer = (movement.kind == "transfer" and
+                            db.get(PaymentAccount, movement.destination_id).name.casefold() == "52-week plan")
+        if movement.kind == "transfer" and not is_plan_transfer and receipt is None:
+            continue
         posted = item.get("posted_date") or item["date"]
         amount = abs(item["amount"]) / 100
         category = detect_budget_name(item["description"], amount)
-        if movement.kind == "transfer" and db.get(PaymentAccount, movement.destination_id).name.casefold() == "52-week plan":
+        if is_plan_transfer:
             category = "52-week Plan"
-        elif movement.kind == "transfer" and (
-            item["type"].strip().casefold() == "roundup" or re.match(r"^Roundup\b", item["description"], re.IGNORECASE)
-        ):
-            category = "Round up Transfer"
         elif category == "MISC":
             description = normalized_description(item["description"])
             category = next((rule.category for rule in rules if description.startswith(rule.prefix)), "")
