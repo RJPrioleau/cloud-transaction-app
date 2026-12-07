@@ -99,6 +99,12 @@ Add durable rules unique to this repository here as they are discovered. Keep re
 
 This is the authoritative continuing handoff record for AI agents working on this repository from different computers. At every session end or computer switch, add a new entry directly below this explanation, with the newest entry first. Older entries preserve useful decision history. Keep entries concise but preserve decisions and context that cannot be recovered from the code alone. Do not use this section as a general development diary or duplicate information already clear from Git history.
 
+### 2026-12-06 21:37 -06:00 - Saved CSV navigation and app-wide theme checkpoint
+
+- Completed since eba18b0: Saved CSV Imports shows Needs review, Ready for Sheets, and Posted / already in Sheets counts. Individual reviews link back to the original page and highlight the row (8c10e3c). The Dashboard prioritizes Resume a saved CSV, Bill Pay Lab, and Set up month. Direct Sheets upload is collapsed under Other tools (b872776). The user accepted the shared black and fire-engine-red palette across the app (0d0b2b4, 05f4b4f).
+- Exact next task: Pause feature work. Closer to January, verify the latest account balances dated before January 1, then open Monthly Summaries > Set up month for January 2027. Review or enter opening balances and confirm the summary inputs once they are current. January setup was rehearsed in an isolated sandbox and the live January tab remains untouched. There is no new feature approved for the next session.
+- Verification: All 353 tests passed with no migration drift after the theme rollout. The shared stylesheet was verified in all 37 page templates and the main local routes returned HTTP 200 after restart. At handoff the main app was ready on port 5000. Untracked demo CSVs and the workbook template remain local. Follow the preceding checkpoint for the local database, credentials, and December routing.
+
 ### 2026-12-06 20:28 -06:00 - Monthly setup and December posting checkpoint
 
 - Completed monthly setup in 9068bd0. The preview covers Accounts, Income, Bills, Subscriptions, Expenses, Debt, and Savings. Opening amounts use the latest app balance strictly before the month. Preview edits are worksheet-only. WSP Planned uses one row across saved paydays. Active debts appear with blank Planned when there is no required payment.
