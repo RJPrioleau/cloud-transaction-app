@@ -2,7 +2,8 @@ from datetime import date
 import io
 import re
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from alembic import command
 from sqlalchemy import select, text
@@ -21,6 +22,7 @@ from income_models import IncomeDeposit
 from income_repository import create_income_source, create_official_pay_date, income_forecast
 from paycheck_preview import paycheck_preview
 from sandbox_workspace import SandboxWorkspace
+from saved_import_sheets import prepare_tracker_write
 from transfer_repository import record_transfer
 
 
@@ -458,6 +460,31 @@ class SavedImportTests(unittest.TestCase):
         self.assertEqual(self.client.post(path,data=fields).status_code,400)
         self.assertIn(b'This outcome is saved',self.client.get(path).data)
         self.assertEqual(self.amounts()[self.account.id],9000)
+
+    def test_transfer_tracker_uses_account_labels_and_recognizes_its_prior_write(self):
+        sheet = Mock(id=42, title="DEC 26")
+        sheet.get.side_effect = [
+            [["DATE", "WITHDRAW", "DEPOSIT", "AMOUNT"]],
+            [["SoFi Checking (2695)"], ["SoFi Savings (3475)"], ["SoFi Vault (Savings/Emergency)"]],
+        ] * 2
+        grid = {"sheets": [{"data": [{"rowData": [
+            {"values": [{"userEnteredValue": {"numberValue": 46357}}]},
+        ]}]}]}
+        sheet.spreadsheet.fetch_sheet_metadata.return_value = grid
+        accounts = (SimpleNamespace(name="SoFi Savings (Bill Pay)", kind="account"),
+                    SimpleNamespace(name="SoFi Checking (Every Day)", kind="account"))
+        entry = dict(row=SimpleNamespace(movement_id="example"), transfer_accounts=accounts,
+                     transaction=dict(date=date(2026, 12, 1), amount=1.0))
+        write = prepare_tracker_write(sheet, [entry])[0]["updateCells"]
+        self.assertEqual(write["start"], {"sheetId": 42, "rowIndex": 105, "columnIndex": 1})
+        cells = write["rows"][0]["values"]
+        self.assertEqual([cell["userEnteredValue"] for cell in cells[1:]], [
+            {"stringValue": "SoFi Savings (3475)"}, {"stringValue": "SoFi Checking (2695)"},
+            {"numberValue": 1.0},
+        ])
+        grid["sheets"][0]["data"][0]["rowData"].append({"values": cells})
+        self.assertEqual(prepare_tracker_write(sheet, [entry]), [])
+        self.assertEqual(entry["tracker_outcome"], "existing")
 
     def test_sheet_review_posts_selected_rows_and_resumes_pending_roundup(self):
         batch, rows = self.save([bank_row("Local grocery", "-10.00"),

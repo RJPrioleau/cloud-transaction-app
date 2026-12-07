@@ -20,7 +20,7 @@ from income_deposits import assign_deposit, is_income_candidate, match_deposit_p
 from income_models import IncomeDeposit, IncomeSource
 from income_repository import list_income_sources, net_amount_text
 from statement_repository import balance_proposal, confirm_statement_balance
-from saved_import_sheets import destination_categories, saved_sheet_lock, sheet_entries, write_saved_entries
+from saved_import_sheets import TRANSFER_TRACKER, destination_categories, saved_sheet_lock, sheet_entries, write_saved_entries
 from transaction_processor import CATEGORY_RULES
 from upload_category_review import categorize_row
 
@@ -178,7 +178,8 @@ def sheet_review(batch_id):
             start = (page - 1) * 50
             entries = ready[start:start + 50]
             version = sha256(repr([
-                (entry['row'].id, entry['destination'], entry['transaction'], entry['receipt'] is not None)
+                (entry['row'].id, entry['destination'], entry['transaction'], entry['receipt'] is not None,
+                 tuple(account.name for account in entry['transfer_accounts'] or ()))
                 for entry in entries
             ]).encode()).hexdigest()
             if request.method == 'POST':
@@ -195,7 +196,9 @@ def sheet_review(batch_id):
                     learned, categories = {}, {}
                     category_values = request.form.to_dict()
                     for entry in chosen:
-                        if entry['receipt'] is None:
+                        if entry['transfer_accounts']:
+                            entry['transaction']['budget_name'] = TRANSFER_TRACKER
+                        elif entry['receipt'] is None:
                             row_id = entry['row'].id
                             picked = category_values.get(f'existing_category_{row_id}')
                             if picked:
@@ -218,7 +221,8 @@ def sheet_review(batch_id):
             key=str.casefold)
         sheet_choices = {}
         categories_unavailable = False
-        for destination in dict.fromkeys(entry['destination'] for entry in entries if entry['destination']):
+        for destination in dict.fromkeys(entry['destination'] for entry in entries
+                                         if entry['destination'] and not entry['transfer_accounts']):
             try:
                 sheet_choices[destination] = destination_categories(config, destination)
             except Exception as category_error:
