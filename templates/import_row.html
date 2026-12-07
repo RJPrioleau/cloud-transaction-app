@@ -1,5 +1,5 @@
 {% extends 'import_base.html' %}{% block body %}{% set row=view.row %}{% set item=view.item %}
-<p><a href="{{ url_for('imports.batch',batch_id=row.batch_id) }}">Back to this saved import</a></p>
+<p><a href="{{ url_for('imports.batch',batch_id=row.batch_id,focus_row=row.id,_anchor='csv-row-' ~ row.id) }}">Back to CSV row {{ row.row_number }}</a></p>
 <h1>CSV row {{ row.row_number }} — {{ item.description }}</h1>
 <p>{{ item.date or item.raw_date }} | {{ item.type }} | {{ item.status }} | Signed amount {{ money(item.amount) }} | Reported balance {{ money(item.reported_balance) }}</p>
 <p>File account: {{ view.file_account.name }}. Recognition: {{ item.kind }}. Outcome: <strong>{{ row.state | capitalize }}</strong>.</p>

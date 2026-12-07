@@ -1,0 +1,11 @@
+<nav class="import-progress" aria-label="Saved import progress">
+  <a class="import-step review" href="{{ url_for('imports.batch', batch_id=saved.id, focus_row=focus_row, _anchor=('csv-row-' ~ focus_row) if focus_row else 'movements') }}">
+    <strong>{{ pending }}</strong><span>Needs review</span>
+  </a>
+  <a class="import-step ready" href="{{ url_for('imports.sheet_review', batch_id=saved.id, focus_row=focus_row, _anchor='sheets-rows') }}">
+    <strong>{{ ready_count }}</strong><span>Ready for Sheets</span>
+  </a>
+  <a class="import-step posted" href="{{ url_for('imports.sheet_review', batch_id=saved.id, _anchor='posted-rows') }}">
+    <strong>{{ posted_count }}</strong><span>Posted / already in Sheets</span>
+  </a>
+</nav>

@@ -1,14 +1,29 @@
 {% extends 'import_base.html' %}{% block title %}Review {{ saved.filename }}{% endblock %}{% block body %}
-<h1>{{ saved.filename }}</h1><p>File account: <strong>{{ source.name }}</strong>. {{ total }} saved row(s); {{ pending }} not finalized, including excluded bank statuses. Review pages contain up to 50 rows.</p>
+<h1>{{ saved.filename }}</h1><p><strong>{{ source.name }}</strong> · {{ total }} saved rows</p>
+{% if sheet_status_error %}<p role="alert">{{ sheet_status_error }}</p>{% else %}{% include 'import_progress.html' %}{% endif %}
 <p><a href="{{ url_for('imports.statement_balance',batch_id=saved.id) }}">Review / confirm this export's Posted account balance</a></p>
 <p><a href="{{ url_for('imports.sheet_review',batch_id=saved.id) }}">Review for Sheets</a> · Post reviewed rows from this saved CSV.</p>
 <p>Earlier movements are retained as history when already covered by a manual or confirmed export balance. Same-date movements covered by that export are already included; others require your choice for each affected account. Transfers update both sides unless already included or matched to an existing move.</p>
 {% if results %}<div role="status"><h2>Selected-row results</h2><ul>{% for id,result in results %}<li><a href="{{ url_for('imports.row',batch_id=saved.id,row_id=id) }}">Movement review</a>: {{ result }}</li>{% endfor %}</ul></div>{% endif %}
-<form method="post"><input type="hidden" name="token" value="{{ token }}">
+<form id="movements" method="post" action="{{ url_for('imports.batch', batch_id=saved.id, page=page, _anchor='movements') }}"><input type="hidden" name="token" value="{{ token }}">
 <p><button type="button" onclick="this.form.querySelectorAll('input[name=row_ids]').forEach(function(input){input.checked=true})">Select Posted rows on this page</button> <button type="button" onclick="this.form.querySelectorAll('input[name=row_ids]').forEach(function(input){input.checked=false})">Clear selection</button></p>
 {% for id,balance in balances.items() %}<input type="hidden" name="balance_{{ id }}" value="{{ balance.id }}">{% endfor %}
 <div class="table-wrap"><table><thead><tr><th>Select</th><th>CSV row / date</th><th>Description</th><th>Signed amount / reported balance</th><th>Bank status / review outcome</th><th>Action</th></tr></thead><tbody>
-{% for entry in entries %}{% set row=entry.row %}{% set item=entry.item %}<tr><td>{% if row.state=='pending' and item.posted %}<input type="checkbox" name="row_ids" value="{{ row.id }}" aria-label="Select CSV row {{ row.row_number }}">{% endif %}</td><td>{{ row.row_number }}<br>{{ item.date or item.raw_date }}</td><td>{{ item.description }}</td><td>{{ money(item.amount) }}<br>Reported: {{ money(item.reported_balance) }}</td><td>{{ item.status }}<br>{{ row.state | capitalize }}{% if not item.posted %}<br>Excluded from application{% endif %}</td><td><a href="{{ url_for('imports.row',batch_id=saved.id,row_id=row.id) }}">{{ 'Review movement' if row.state=='pending' else 'View saved outcome' }}</a></td></tr>{% else %}<tr><td colspan="6">No rows on this page.</td></tr>{% endfor %}</tbody></table></div>
+{% for entry in entries %}{% set row=entry.row %}{% set item=entry.item %}
+<tr id="csv-row-{{ row.id }}" tabindex="-1">
+  <td>{% if row.state=='pending' and item.posted %}<input type="checkbox" name="row_ids" value="{{ row.id }}" aria-label="Select CSV row {{ row.row_number }}">{% endif %}</td>
+  <td>{{ row.row_number }}<br>{{ item.date or item.raw_date }}</td>
+  <td>{{ item.description }}</td><td>{{ money(item.amount) }}<br>Reported: {{ money(item.reported_balance) }}</td>
+  <td>
+    {% if not item.posted %}<span class="import-status">{{ item.status }} · Excluded</span>
+    {% elif row.state == 'pending' %}<span class="import-status review">Needs review</span>
+    {% elif row.id in ready_ids %}<span class="import-status ready">Ready for Sheets</span>
+    {% elif row.row_number in complete_numbers %}<span class="import-status posted">In Sheets</span>
+    {% else %}<span class="import-status">{{ row.state | capitalize }}</span>{% endif %}
+  </td>
+  <td><a href="{{ url_for('imports.row',batch_id=saved.id,row_id=row.id) }}">{{ 'Review movement' if row.state=='pending' else 'View saved outcome' }}</a></td>
+</tr>
+{% else %}<tr><td colspan="6">No rows on this page.</td></tr>{% endfor %}</tbody></table></div>
 <p>Confirm selected clear rows together. Rows needing a same-date choice, identity resolution, duplicate decision, or balance correction stay pending with an explanation. Matching decisions are made in individual movement reviews. Reported CSV balances replace the file account balance only through the separate balance confirmation above.</p>
 <label><input type="checkbox" name="protected_ack" value="yes"> I explicitly acknowledge any selected Posted outflows from protected funds. Keep each account's protection policy.</label>
 <label><input type="checkbox" name="confirm_apply" value="yes" required> Confirm selected clear Posted movements and their balance effects. Leave unresolved rows pending.</label>

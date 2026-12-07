@@ -519,6 +519,7 @@ class SavedImportTests(unittest.TestCase):
 
         html = preview()
         self.assertIn("Local grocery", html)
+        self.assertIn("<strong>1</strong><span>Ready for Sheets</span>", html)
         self.assertIn('<button type="submit" name="confirm" value="yes">Post selected rows to Sheets</button>', html)
         self.assertNotIn('type="checkbox" name="confirm"', html)
         self.assertNotIn("Miscellaneous Debit", html)
@@ -545,6 +546,7 @@ class SavedImportTests(unittest.TestCase):
         }).status_code, 303)
         self.assertEqual([cells[8] for _, _, cells in workspace.posted_rows()], ["Groceries", "52-week Plan"])
         self.assertIn("2 movement(s) checked in Sheets", preview())
+        self.assertIn("<strong>2</strong><span>Posted / already in Sheets</span>", preview())
 
     def test_batch_and_roundup_pages_render_and_validate_tokens(self):
         batch,rows=self.save([bank_row()])
@@ -561,6 +563,18 @@ class SavedImportTests(unittest.TestCase):
         self.assertEqual(self.client.get(path+'?page=bad').status_code,400)
         self.assertEqual(self.client.get('/imports/roundups').status_code,200)
         self.assertEqual(self.client.post('/imports/roundups',data={}).status_code,400)
+
+    def test_back_from_movement_restores_original_page_and_row(self):
+        batch, rows = self.save([bank_row(f"Sample purchase {i}") for i in range(51)])
+        path = f"/imports/saved/{batch.id}"
+        last = rows[-1]
+        view = self.client.get(f"{path}/rows/{last.id}")
+        self.assertIn(f'{path}?focus_row={last.id}#csv-row-{last.id}'.encode(), view.data)
+        focused = self.client.get(f"{path}?focus_row={last.id}")
+        self.assertIn(b"Page 2", focused.data)
+        self.assertIn(f'id="csv-row-{last.id}"'.encode(), focused.data)
+        self.assertNotIn(f'id="csv-row-{rows[0].id}"'.encode(), focused.data)
+        self.assertIn(b"<strong>51</strong><span>Needs review</span>", focused.data)
 
     def test_counterparty_refresh_is_read_only_and_all_evidence_is_escaped(self):
         batch,rows=self.save([bank_row('To <Unknown>')])

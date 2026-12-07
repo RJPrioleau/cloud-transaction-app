@@ -1,16 +1,17 @@
 {% extends 'import_base.html' %}
 {% block title %}Review saved CSV for Sheets{% endblock %}
 {% block body %}
-<p><a href="{{ url_for('imports.batch', batch_id=saved.id) }}">Back to this saved import</a></p>
+<p><a href="{{ url_for('imports.batch', batch_id=saved.id, focus_row=focus_row, _anchor=('csv-row-' ~ focus_row) if focus_row else 'movements') }}">Back to this saved import</a></p>
 <h1>Review saved CSV for Sheets</h1>
 <p>{{ saved.filename }}</p>
+{% if ready_count is defined %}{% include 'import_progress.html' %}{% endif %}
 {% if message %}<p role="status">{{ message }}</p>{% endif %}
 {% if pending %}<p>{{ pending }} posted bank row(s) still need movement review. You can return to them from this import later.</p>{% endif %}
 {% if categories_unavailable %}<p role="status">Some worksheet Budget Names could not be loaded. You can still choose an app category or enter the exact name from Sheets.</p>{% endif %}
 <p>Regular transfers go to the Account Transfers Tracker. Contributions to the 52-Week Plan use the budget transaction tracker.</p>
 {% if entries %}
 <p>Select the reviewed rows to post.</p>
-<form method="post">
+<form method="post" id="sheets-rows">
   <input type="hidden" name="token" value="{{ token }}">
   <input type="hidden" name="version" value="{{ version }}">
   <div class="table-wrap"><table>
@@ -50,14 +51,16 @@
   </table></div>
   <button type="submit" name="confirm" value="yes">Post selected rows to Sheets</button>
 </form>
-{% elif not error %}<p>No reviewed rows ready to post.</p>{% endif %}
+{% elif not error %}<p id="sheets-rows">No reviewed rows ready to post.</p>{% endif %}
 {% if page and (page > 1 or has_next) %}
 <p>{% if page > 1 %}<a href="{{ url_for('imports.sheet_review', batch_id=saved.id, page=page-1) }}">Previous</a> · {% endif %}Page {{ page }}{% if has_next %} · <a href="{{ url_for('imports.sheet_review', batch_id=saved.id, page=page+1) }}">Next</a>{% endif %}</p>
 {% endif %}
-{% if complete %}<details><summary>{{ complete|length }} movement(s) checked in Sheets</summary>
+{% if complete %}<details id="posted-rows"><summary>{{ complete|length }} movement(s) checked in Sheets</summary>
 <ul>{% for row_number, receipt in complete %}<li>CSV row {{ row_number }} · {{ receipt.worksheet }} · {{ 'Posted' if receipt.outcome == 'added' else 'Already in Sheets' }}</li>{% endfor %}</ul>
 </details>{% endif %}
 <script>
+  const posted = document.getElementById('posted-rows');
+  if (posted && location.hash === '#posted-rows') posted.open = true;
   document.querySelectorAll('select[data-custom]').forEach(select => {
     const label = document.getElementById(select.dataset.custom);
     const update = () => { label.hidden = Boolean(select.value); };

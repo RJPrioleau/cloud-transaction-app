@@ -133,15 +133,33 @@ def batch(batch_id):
             saved = db.get(ImportBatch,batch_id)
             if saved is None:
                 abort(404)
+            focus_row = request.args.get('focus_row', type=int)
+            focused = db.get(ImportRow, focus_row) if focus_row is not None else None
+            if focused and focused.batch_id == batch_id:
+                earlier = db.scalar(select(func.count()).select_from(ImportRow).where(
+                    ImportRow.batch_id == batch_id, ImportRow.row_number < focused.row_number))
+                page = earlier // 50 + 1
             accounts=list_accounts(db)
             source=db.get(PaymentAccount,saved.account_id)
             rows=list(db.scalars(select(ImportRow).where(ImportRow.batch_id==batch_id)
                       .order_by(ImportRow.row_number).offset((page-1)*50).limit(50)))
             entries=[dict(row=row,item=evidence(row)) for row in rows]
             total=db.scalar(select(func.count()).select_from(ImportRow).where(ImportRow.batch_id==batch_id))
-            pending=db.scalar(select(func.count()).select_from(ImportRow).where(ImportRow.batch_id==batch_id,ImportRow.state=='pending'))
+            pending=db.scalar(select(func.count()).select_from(ImportRow).where(
+                ImportRow.batch_id==batch_id, ImportRow.state=='pending', ImportRow.bank_posted.is_(True)))
+            try:
+                ready, complete, _ = sheet_entries(db, saved, current_app.config, ())
+            except ValueError as invalid:
+                sheet_status_error = str(invalid)
+                ready, complete = [], []
+            else:
+                sheet_status_error = None
+            ready_ids = {entry['row'].id for entry in ready if entry['destination']}
+            complete_numbers = {number for number, _ in complete}
             balances=latest_balances(db)
         return render_template('import_batch.html',saved=saved,source=source,entries=entries,total=total,pending=pending,
+            ready_count=len(ready_ids), posted_count=len(complete), ready_ids=ready_ids,
+            complete_numbers=complete_numbers, sheet_status_error=sheet_status_error, focus_row=focus_row,
             page=page,balances=balances,accounts=accounts,token=token,error=error,results=results,money=money),status
     except SQLAlchemyError as error:
         return unavailable(error)
@@ -209,7 +227,7 @@ def sheet_review(batch_id):
                         raise ValueError('A remembered prefix already has a different category. Adjust it or use a one-time choice.')
                     added, duplicates = write_saved_entries(engine, config, chosen, learned, categories)
                     session['saved_sheet_message'] = f'Posted {added}. Already in Sheets: {duplicates}.'
-                    return redirect(url_for('imports.sheet_review', batch_id=batch_id), code=303)
+                    return redirect(url_for('imports.sheet_review', batch_id=batch_id, focus_row=focus_row), code=303)
                 except ValueError as invalid:
                     error, status = str(invalid), 400
                 except Exception as unavailable_error:
@@ -246,6 +264,7 @@ def sheet_review(batch_id):
                          category_pick=names.get(key, other.get(key, '')), category_text=selected)
         return render_template('saved_import_sheets.html', saved=saved, entries=entries, complete=complete,
             pending=pending, categories_unavailable=categories_unavailable, token=token, version=version, page=page,
+            ready_count=sum(entry['destination'] is not None for entry in ready), posted_count=len(complete),
             focus_row=focus_row,
             has_next=start + 50 < len(ready), error=error, values=request.form, money=net_amount_text,
             message=session.pop('saved_sheet_message', None)), status
