@@ -1,8 +1,9 @@
 from pathlib import Path
 from datetime import date, timedelta
+import re
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from alembic import command
 from alembic.config import Config
@@ -48,6 +49,91 @@ class IncomeRouteTests(unittest.TestCase):
         response = self.post("/income", name=name)
         self.assertEqual(response.status_code, 303)
         return response.headers["Location"]
+
+    def test_project_format_error_identifies_the_field_and_preserves_entries(self):
+        location = self.source() + "/project"
+        response = self.post(location, effective_from="2026-12-06", hourly_cents="52.9",
+                             retirement_basis_points="6%")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(b"Traditional 401(k) contribution (%) needs a nonnegative number", response.data)
+        self.assertIn(b'aria-invalid="true" aria-describedby="project-error" autofocus', response.data)
+        self.assertIn(b'value="52.9"', response.data)
+
+    def test_income_summary_preview_preserves_existing_rows_and_actual_column(self):
+        location = self.source()
+        self.assertEqual(self.post(location, official_pay_date="2027-01-08").status_code, 303)
+        self.assertEqual(self.post(location, action="set_default", expected_net="1250.50").status_code, 303)
+        self.app.config["BUDGET_WORKBOOK_IDS"] = {"2027": "demo-workbook"}
+        serial = (date(2027, 1, 8) - date(1899, 12, 30)).days
+        saved = [["Manual entry", "", serial, 25]]
+        sheet = Mock()
+        sheet.get.side_effect = lambda cells, **kwargs: (
+            [["DESCRIPTION", "", "DATE", "PLANNED"]] if cells == "B18:E18" else saved
+        )
+        url = "/income/forecast/sheets?year=2027&month=JAN"
+        with patch("income_routes.open_budget_worksheet", return_value=sheet):
+            page = self.client.get(url)
+            self.assertEqual(page.status_code, 200)
+            self.assertIn(b"$1250.50", page.data)
+            sheet.batch_update.assert_not_called()
+            fields = dict(re.findall(r'name="(token|version)" value="([^"]+)"', page.get_data(as_text=True)))
+            fields["confirm"] = "yes"
+            saved[0][-1] = 26
+            self.assertEqual(self.client.post(url, data=fields).status_code, 400)
+            sheet.batch_update.assert_not_called()
+            page = self.client.get(url)
+            fields["version"] = re.search(r'name="version" value="([^"]+)"', page.get_data(as_text=True))[1]
+            self.assertEqual(self.client.post(url, data=fields).status_code, 200)
+            sheet.batch_update.assert_called_once_with([
+                {"range": "B20", "values": [["WSP"]]},
+                {"range": "D20:E20", "values": [[serial, 1250.50]]},
+            ], raw=True)
+            saved.append(["WSP", "", serial, 1250.50])
+            self.assertIn(b"No new forecast entries", self.client.get(url).data)
+
+    def test_wsp_monthly_summary_updates_existing_row_with_three_paydays(self):
+        location = self.source()
+        for day in ("2027-01-01", "2027-01-15", "2027-01-29"):
+            self.assertEqual(self.post(location, official_pay_date=day).status_code, 303)
+        self.assertEqual(self.post(location, action="set_default", expected_net="1250.50").status_code, 303)
+        self.app.config["BUDGET_WORKBOOK_IDS"] = {"2027": "demo-workbook"}
+        sheet = Mock()
+        sheet.get.side_effect = lambda cells, **kwargs: (
+            [["DESCRIPTION", "", "DATE", "PLANNED"]] if cells == "B18:E18" else
+            [["WSP", "", "2027-01-01", 1250.50]]
+        )
+        url = "/income/forecast/sheets?year=2027&month=JAN"
+        with patch("income_routes.open_budget_worksheet", return_value=sheet):
+            page = self.client.get(url)
+            self.assertEqual(page.status_code, 200)
+            self.assertIn(b"$3751.50", page.data)
+            self.assertEqual(page.data.count(b"<td>WSP</td>"), 1)
+            fields = dict(re.findall(r'name="(token|version)" value="([^"]+)"', page.get_data(as_text=True)))
+            self.assertEqual(self.client.post(url, data={**fields, "confirm": "yes"}).status_code, 200)
+        sheet.batch_update.assert_called_once_with([{"range": "E19", "values": [[3751.50]]}], raw=True)
+
+    def test_december_2026_summary_uses_full_month_in_2027_workbook(self):
+        class DecemberDate(date):
+            @classmethod
+            def today(cls):
+                return cls(2026, 12, 5)
+
+        self.post(self.source("Earlier deposit"), official_pay_date="2026-12-04")
+        self.post(self.source("Today's deposit"), official_pay_date="2026-12-05")
+        self.post(self.source("January deposit"), official_pay_date="2027-01-01")
+        self.app.config.update(BUDGET_WORKBOOK_IDS={"2027": "demo-workbook"},
+                               BUDGET_CREDENTIALS_FILE="demo-credentials")
+        sheet = Mock()
+        sheet.get.side_effect = [[["DESCRIPTION", "", "DATE", "PLANNED"]], []]
+        with patch("income_routes.date", DecemberDate), patch(
+                "income_routes.open_budget_worksheet", return_value=sheet) as open_sheet:
+            page = self.client.get("/income/forecast/sheets?year=2027&month=DEC+26")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Today&#39;s deposit", page.data)
+        self.assertIn(b"Earlier deposit", page.data)
+        self.assertNotIn(b"January deposit", page.data)
+        open_sheet.assert_called_once_with("demo-credentials", None, "DEC 26", spreadsheet_id="demo-workbook")
+        sheet.batch_update.assert_not_called()
 
     def test_source_persists_in_new_application_and_refresh_does_not_repeat_post(self):
         location = self.source("<WSP>")

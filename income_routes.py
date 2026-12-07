@@ -4,14 +4,19 @@ import calendar as year_calendar
 import secrets
 
 from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
+from gspread.exceptions import GSpreadException
+from google.auth.exceptions import GoogleAuthError
 from sqlalchemy.exc import SQLAlchemyError
 
+from budget_sheet import open_budget_worksheet, worksheet_write_lock
 from database import create_database_engine, session_scope
 from income_deposits import received_deposits
+from income_summary_sheet import income_summary_preview
 from income_models import IncomeSource, OfficialPayDate
 from project_income import FEDERAL_FIELDS, MONEY_FIELDS, active_project, project_plans, save_project, wage_estimate
 from subscription_repository import outgoing_forecast
 from monthly_bill_repository import amount_basis_text
+from transaction_processor import MONTH_CHOICES
 from income_repository import (
     create_income_source, create_official_pay_date,
     list_income_sources, list_official_pay_dates,
@@ -22,11 +27,76 @@ from income_repository import (
 income = Blueprint("income", __name__)
 
 
+@income.route("/income/forecast/sheets", methods=["GET", "POST"])
+def forecast_sheets():
+    months = MONTH_CHOICES
+    year_text = request.args.get("year", str(date.today().year))
+    month = request.args.get("month", months[date.today().month - 1])
+    if not year_text.isascii() or not year_text.isdecimal() or len(year_text) != 4:
+        abort(400)
+    year = int(year_text)
+    months = ["DEC 26", *months] if year == 2027 else months
+    if not 1900 <= year < 9999 or month not in months:
+        abort(400)
+    token = session.setdefault("income_summary_token", secrets.token_urlsafe(32))
+    if request.method == "POST" and (not secrets.compare_digest(token, request.form.get("token", ""))
+                                     or request.form.get("confirm") != "yes"):
+        abort(400)
+    entries, version, error, status, written = [], "", None, 200, 0
+    duplicate_descriptions = False
+    if request.args.get("month"):
+        workbook_id = current_app.config.get("BUDGET_WORKBOOK_IDS", {}).get(year_text)
+        test_workbook = current_app.config.get("SHEETS_TEST_WORKBOOK")
+        try:
+            if current_app.config.get("SANDBOX_WORKSPACE"):
+                if test_workbook is None:
+                    raise ValueError("Use the Sheets test app to preview a test workbook.")
+                if month == "DEC 26":
+                    raise ValueError("DEC 26 is available in the configured 2027 workbook.")
+                workbook_id = test_workbook.spreadsheet_id
+            if not workbook_id:
+                raise ValueError(f"Configure BUDGET_SPREADSHEET_ID_{year} to use this workbook.")
+            if month == "DEC 26":
+                start = date(2026, 12, 1)
+                days = (date(2027, 1, 1) - start).days
+            else:
+                number = MONTH_CHOICES.index(month) + 1
+                start = date(year, number, 1)
+                days = year_calendar.monthrange(year, number)[1]
+            engine = create_database_engine(current_app.config.get("DATABASE_URL"))
+            try:
+                with session_scope(engine) as db:
+                    forecast_rows = income_forecast(db, start, days)["rows"] if days > 0 else []
+            finally:
+                engine.dispose()
+            with worksheet_write_lock:
+                sheet = (test_workbook.worksheet(month) if test_workbook else open_budget_worksheet(
+                    current_app.config.get("BUDGET_CREDENTIALS_FILE"), None, month, spreadsheet_id=workbook_id))
+                entries, changes, version, duplicate_descriptions = income_summary_preview(
+                    sheet, forecast_rows, workbook_id, month)
+                if request.method == "POST":
+                    if version != request.form.get("version") or not changes:
+                        raise ValueError("The preview changed. Review the current entries before saving.")
+                    sheet.batch_update(changes, raw=True)
+                    written, entries = len(entries), []
+                    session.pop("income_summary_token", None)
+        except ValueError as invalid:
+            error, status = str(invalid), 400
+        except (GSpreadException, GoogleAuthError, OSError, SQLAlchemyError) as unavailable:
+            current_app.logger.warning("Income Summary unavailable (%s)", type(unavailable).__name__)
+            error, status = "Check the workbook access, month tab, and local configuration, then reload the preview.", 503
+    return render_template("income_summary_sheet.html", months=months, month=month, year=year,
+                           entries=entries, version=version, token=token, error=error, written=written,
+                           duplicate_descriptions=duplicate_descriptions,
+                           reviewed=bool(request.args.get("month")), money=net_amount_text), status
+
+
 @income.route("/income/<source_id>/project", methods=["GET", "POST"])
 def project(source_id):
     token = session.setdefault("income_form_token", secrets.token_urlsafe(32))
     engine = create_database_engine(current_app.config.get("DATABASE_URL"))
     error = None
+    invalid_field = None
     fields = MONEY_FIELDS | FEDERAL_FIELDS
     try:
         if request.method == "POST":
@@ -35,7 +105,16 @@ def project(source_id):
             try:
                 effective = calendar_date("effective_from", required=True)
                 first = calendar_date("per_diem_first_date")
-                values = {field: parse_net_cents(request.form.get(field, "")) for field in fields}
+                values = {}
+                for field, label in fields.items():
+                    try:
+                        values[field] = parse_net_cents(request.form.get(field, ""))
+                    except ValueError:
+                        invalid_field = field
+                        raise ValueError(
+                            f"{label} needs a nonnegative number with up to two decimal places. "
+                            "Enter digits and a decimal point only."
+                        ) from None
                 try:
                     days = int(request.form.get("per_diem_days", ""))
                 except ValueError:
@@ -65,7 +144,8 @@ def project(source_id):
                                fields=fields, federal_fields=FEDERAL_FIELDS,
                                estimate=wage_estimate(selected) if selected else None,
                                weekly_per_diem=selected.per_diem_daily * selected.per_diem_days if selected else None,
-                               token=token, error=error, money=net_amount_text), 400 if error else 200
+                               token=token, error=error, invalid_field=invalid_field,
+                               money=net_amount_text), 400 if error else 200
     except SQLAlchemyError as unavailable:
         current_app.logger.error("Project income unavailable (%s)", type(unavailable).__name__)
         return "Project income is unavailable. Check the database connection and migration status.", 503

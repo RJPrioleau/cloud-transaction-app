@@ -16,7 +16,7 @@
   {% include 'workspace_nav.html' %}
   <p><a href="{{ url_for('income.calendar', source_id=source.id) }}">Back to {{ source.name }} paydays</a></p>
   <h1>Project income forecast</h1>
-  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if error %}<p id="project-error" role="alert">{{ error }}</p>{% endif %}
   {% if estimate %}
   <p>Biweekly wage estimate: ${{ money(estimate.gross) }} gross, ${{ money(estimate.taxes) }} estimated taxes,
     ${{ money(estimate.deductions) }} deductions, and <strong>${{ money(estimate.net) }} take-home</strong>.</p>
@@ -35,7 +35,8 @@
   {% endif %}
   <p>Enter a new start date to save another set of assumptions. Saving the same date updates it. Wage estimates use your saved paydays and cover two weeks at the entered hours.</p>
   {% macro amount(field, required=true) %}
-  <label>{{ fields[field] }} <input name="{{ field }}" inputmode="decimal" value="{{ values.get(field, '') }}" {% if required %}required{% endif %}></label>
+  <label>{{ fields[field] }} <input name="{{ field }}" inputmode="decimal" value="{{ values.get(field, '') }}"
+    {% if required %}required{% endif %}{% if invalid_field == field %} aria-invalid="true" aria-describedby="project-error" autofocus{% endif %}></label>
   {% endmacro %}
   <form method="post">
     <input type="hidden" name="token" value="{{ token }}">

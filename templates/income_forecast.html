@@ -16,6 +16,7 @@
 <p><a href="{{ url_for('bills.index') }}">Bill planning</a></p>
 <h1>Incoming and Outgoing Forecast{% if projection %} — Next {{ projection.days }} Days{% endif %}</h1>
 <h2>Projected Income</h2>
+<p><a href="{{ url_for('income.forecast_sheets', year=2027, month='DEC 26') }}">Prefill a monthly Income Summary</a></p>
 <form method="get" action="{{ url_for('income.forecast') }}">
 <label>Planning horizon (days) <input type="number" name="days" min="1" max="365" step="1" value="{{ days }}" required></label>
 <button type="submit">Update forecast</button>
