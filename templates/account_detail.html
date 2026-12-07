@@ -44,4 +44,14 @@
 <table><thead><tr><th>As of</th><th>Balance</th><th>Note</th><th>Recorded at (UTC)</th></tr></thead><tbody>
 {% for balance in history %}<tr><td>{{ balance.balance_date }}</td><td>${{ net_amount_text(balance.amount_cents) }}</td><td>{{ balance.note or '—' }}</td><td>{{ balance.created_at }}</td></tr>{% else %}<tr><td colspan="4">No recorded balances.</td></tr>{% endfor %}
 </tbody></table>
+<details>
+  <summary>Delete this {{ account.kind }}</summary>
+  <p>This permanently removes the entry, its recorded balances, and its funding policy history. Linked records block deletion.</p>
+  <form method="post">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="action" value="delete">
+    <label><input type="checkbox" name="confirm_delete" value="yes" required> Delete {{ account.name }} and its recorded balances.</label>
+    <button type="submit">Delete {{ account.kind }}</button>
+  </form>
+</details>
 </body></html>

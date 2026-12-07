@@ -8,7 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from account_models import PaymentAccount, AccountFundingChange, AccountTransfer
 from sqlalchemy import select, or_, func
 from sqlalchemy.orm import Session
-from account_repository import (create_account, rename_account, list_accounts, update_account,
+from account_repository import (create_account, delete_account, rename_account, list_accounts, update_account,
                                 record_balance, balance_history, latest_balances,
                                 change_funding_policy, funding_overview, set_aside_totals, active_bill_commitments)
 from database import create_database_engine, session_scope
@@ -232,10 +232,14 @@ def detail(account_id):
                     elif action == "funding":
                         change_funding_policy(db, account, request.form.get("funding_policy"),
                                               confirmed=request.form.get("confirm_funding") == "yes")
+                    elif action == "delete":
+                        delete_account(db, account, confirmed=request.form.get("confirm_delete") == "yes")
                     else:
                         raise ValueError("Choose Save details or Record balance.")
             if request.method == "POST":
                 session.pop(token_key, None)
+                if action == "delete":
+                    return redirect(url_for("accounts.index"), code=303)
                 if action == "balance" and lab_url:
                     session["bill_lab_message"] = "Balance recorded."
                     return redirect(lab_url, code=303)

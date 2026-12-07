@@ -59,6 +59,26 @@ class AccountBalanceTests(unittest.TestCase):
         self.assertIn(b'$0.00', self.client.get('/accounts').data)
         self.assertIn(b'Recorded balance: $0.00', self.client.get(self.path).data)
 
+    def test_delete_account_requires_confirmation_and_preserves_linked_history(self):
+        account_id = self.account.id
+        with session_scope(self.engine) as db:
+            record_balance(db, self.account, 1234, date.today())
+        self.assertEqual(self.detail_post(action="delete").status_code, 400)
+        with session_scope(self.engine) as db:
+            bill = create_bill(db, "Linked bill", 1234, date.today(), 0, payment_account_id=account_id)
+            bill_id = bill.id
+        rejected = self.detail_post(action="delete", confirm_delete="yes")
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIn(b"linked to other records", rejected.data)
+        with session_scope(self.engine) as db:
+            self.assertEqual(balance_history(db, account_id)[0].amount_cents, 1234)
+            db.get(BillOccurrence, bill_id).payment_account_id = None
+        self.assertEqual(self.detail_post(action="delete", confirm_delete="yes").status_code, 303)
+        self.assertEqual(self.client.get(self.path).status_code, 404)
+        with session_scope(self.engine) as db:
+            self.assertEqual(balance_history(db, account_id), [])
+            self.assertIsNotNone(db.get(BillOccurrence, bill_id))
+
     def test_overview_shows_active_set_aside_totals_with_clickable_breakdown(self):
         with session_scope(self.engine) as db:
             checking = db.get(PaymentAccount, self.account.id)

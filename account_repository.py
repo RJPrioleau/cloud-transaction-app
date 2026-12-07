@@ -1,5 +1,6 @@
 from datetime import date, datetime
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from account_models import PaymentAccount, AccountBalance, AccountFundingChange
 from bill_funding_models import BillSetAside
 
@@ -35,6 +36,19 @@ def create_account(db, name, kind="account", purpose=None):
 def rename_account(db, record, name):
     record.name = account_name(name)
     db.flush()
+
+
+def delete_account(db, account, *, confirmed=False):
+    if not confirmed:
+        raise ValueError("Confirm that you want to delete this account and its balance history.")
+    try:
+        # Restrictive foreign keys block deletion if another workflow uses this account.
+        db.execute(delete(AccountBalance).where(AccountBalance.account_id == account.id))
+        db.execute(delete(AccountFundingChange).where(AccountFundingChange.account_id == account.id))
+        db.delete(account)
+        db.flush()
+    except IntegrityError as linked:
+        raise ValueError("This account is linked to other records and cannot be deleted.") from linked
 
 
 def list_accounts(db):
