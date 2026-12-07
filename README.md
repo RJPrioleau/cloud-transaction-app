@@ -20,6 +20,8 @@ Set `BUDGET_SPREADSHEET_ID_2026` and `BUDGET_SPREADSHEET_ID_2027` to the spreads
 
 From **Bills**, open **Prefill monthly summaries in Google Sheets**. Choose the month and confirm the preview. It adds descriptions, due dates where applicable, and planned amounts to open rows in Bills, Subscriptions, Debt, and the 52-week Plan row in Savings. Existing rows and Actual formulas are preserved. Debt Planned uses the lender's required amount recorded for the cycle, or the recorded regular amount or minimum when that is the only requirement on file. Extra payments and fees are excluded. The 52-week Plan has blank Planned.
 
+From **Monthly Summaries**, choose **Set up month** to preview Accounts, Income, Bills, Subscriptions, Expenses, Debt, and Savings together. On the Accounts Summary, blank opening balances default to the latest app balance dated before the month starts. You can enter or correct the amount for this worksheet in the preview. Existing amounts are shown for review and formulas are preserved. Expenses use saved monthly targets or current category defaults when applicable. Confirm to update the summary inputs on the selected tab.
+
 The monthly preview links to **Debt Snowball** in the same configured workbook. Link each app debt to its Debt Snowball slot, then preview and confirm updates to lender balances, minimum payments, and APRs. The monthly Debt Summary's Actual column continues to use the Transactions tracker.
 
 On **Compare debt strategies**, run a comparison and choose **Download comparison (.xlsx)** to export the inputs, results, payoff order, monthly allocations, and rollover totals. The workbook freezes the allocation headers and the month and debt columns for scrolling.

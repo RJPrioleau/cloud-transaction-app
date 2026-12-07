@@ -1,6 +1,8 @@
 """Manual entry of individual bill obligations; no payments or reservations."""
 from calendar import monthrange
 from datetime import date, timedelta
+from hashlib import sha256
+import json
 import secrets
 
 from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
@@ -15,10 +17,13 @@ from bill_models import BillOccurrence, BillSchedule, SubscriptionSchedule
 from subscription_repository import configure_schedule, outgoing_forecast
 from monthly_bill_repository import enable_monthly_bill, confirm_month_amount, amount_basis_text, stop_bill_schedule
 from sqlalchemy import select, update
-from account_repository import list_accounts
+from account_repository import latest_balances, list_accounts
+from account_summary_sheet import opening_balance_changes, opening_balance_rows
 from account_models import PaymentAccount
 from database import create_database_engine, session_scope
-from income_repository import parse_net_cents, net_amount_text
+from expense_budget import expense_sheet_preview, month_plan
+from income_repository import income_forecast, parse_net_cents, net_amount_text
+from income_summary_sheet import income_summary_preview
 
 from transaction_processor import MONTH_CHOICES
 from workbook_routing import WorkbookDestination, annual_destination, december_cutover
@@ -29,6 +34,7 @@ bills = Blueprint("bills", __name__)
 @bills.route("/bills/sheets", methods=["GET", "POST"])
 def summary_sheets():
     month_text = request.args.get("month", date.today().strftime("%Y-%m"))
+    setup = request.args.get("setup") == "1"
     try:
         month = date.fromisoformat(month_text + "-01")
         if not 1900 <= month.year < 9999:
@@ -45,6 +51,7 @@ def summary_sheets():
     entries, version, destination, error, status = [], "", None, None, 200
     has_debt_rows = False
     payoff_year = None
+    openings = []
     try:
         if config.get("SANDBOX_WORKSPACE") and not config.get("SHEETS_TEST_WORKBOOK"):
             raise ValueError("Use the Sheets test workspace to verify a demo workbook.")
@@ -64,16 +71,38 @@ def summary_sheets():
             forecast = (planned_bill_rows(db, obligations) + planned_debt_rows(db, obligations, start, start + timedelta(days=days))
                         + tracked_savings_rows(db))
             has_debt_rows = any(row["kind"] == "debt" for row in forecast)
+            if setup:
+                accounts = list_accounts(db)
+                balances = latest_balances(db, before=month)
+                income = income_forecast(db, month, monthrange(month.year, month.month)[1])["rows"]
+                expenses = month_plan(db, month, date.today().replace(day=1))
         with worksheet_write_lock:
             sheet = (test_workbook.worksheet(destination.month) if test_workbook else
                      destination.open(open_budget_worksheet, config.get("BUDGET_CREDENTIALS_FILE")))
             entries, changes, version = bill_summary_preview(sheet, forecast, destination.label)
+            if setup:
+                openings = opening_balance_rows(sheet, accounts, balances)
+                income_entries, income_changes, income_version, _ = income_summary_preview(
+                    sheet, income, sheet.spreadsheet_id, destination.month) if income else ([], [], "", False)
+                expense_changes, expense_entries, expense_version = expense_sheet_preview(
+                    sheet, expenses, (sheet.spreadsheet_id, destination.month)) if expenses else ([], [], "")
+                entries.extend(("Income", *entry) for entry in income_entries)
+                entries.extend(("Expenses", number, name, None, cents)
+                               for number, name, _, cents in expense_entries)
+                changes.extend(income_changes + expense_changes)
+                version = sha256(json.dumps([sheet.spreadsheet_id, destination.month, month_text,
+                                             version, income_version, expense_version, openings]).encode()).hexdigest()
             if request.method == "POST":
-                if version != request.form.get("version") or not changes:
+                if version != request.form.get("version"):
                     raise ValueError("The preview changed. Review the latest rows before filling the summaries.")
+                opening_changes = opening_balance_changes(openings, request.form) if setup else []
+                changes.extend(opening_changes)
+                if not changes:
+                    raise ValueError("No summary changes to save.")
                 sheet.batch_update(changes, raw=True)
-                session["bill_summary_message"] = f"Filled {len(entries)} rows in {destination.label}."
-                return redirect(url_for("bills.summary_sheets", month=month_text), code=303)
+                session["bill_summary_message"] = f"Saved {len(entries) + len(opening_changes)} summary rows in {destination.label}."
+                return redirect(url_for("bills.summary_sheets", month=month_text,
+                                        setup="1" if setup else None), code=303)
     except ValueError as invalid:
         error, status = str(invalid), 400
     except Exception as unavailable:
@@ -84,6 +113,7 @@ def summary_sheets():
     return render_template("bill_summary_sheet.html", month_text=month_text, destination=destination,
                            entries=entries, token=token, version=version, error=error,
                            has_debt_rows=has_debt_rows, payoff_year=payoff_year,
+                           setup=setup, openings=openings, values=request.form,
                            message=session.pop("bill_summary_message", None), money=net_amount_text), status
 
 

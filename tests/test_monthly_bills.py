@@ -12,7 +12,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
 from account_routes import accounts
-from account_repository import create_account
+from account_repository import create_account, record_balance
 from bill_funding_lab import funding_plan, release_funding
 from bill_funding_models import BillSetAside, SentBillPayment
 from bill_models import BillOccurrence, BillSchedule
@@ -101,6 +101,35 @@ class MonthlyBillTests(unittest.TestCase):
         with session_scope(self.engine) as db:
             return confirm_month_amount(db, db.get(BillSchedule, self.schedule.id),
                                         date(year, month, 1), amount, confirmed=True, today=today, **kwargs)
+
+    def test_set_up_month_uses_pre_month_balances_and_accepts_preview_overrides(self):
+        with session_scope(self.engine) as db:
+            checking = create_account(db, "Checking")
+            create_account(db, "Savings")
+            record_balance(db, checking, 12000, date(2027, 3, 31), today=date(2027, 4, 1))
+            record_balance(db, checking, 99999, date(2027, 4, 1), today=date(2027, 4, 1))
+        self.client.application.config["BUDGET_WORKBOOK_IDS"] = {"2027": "april-test-workbook-id"}
+        sheet = Mock(spreadsheet_id="april-test-workbook-id")
+        sheet.get.side_effect = lambda cells, **kwargs: {
+            "H18:N18": [["DESCRIPTION", "DUE", "PLANNED", "ACTUAL", "DIFF.", "TYPE"]],
+            "B88:C88": [["ACCOUNT", "INITIAL BAL."]],
+            "B89:B100": [["Checking"], ["Savings"]],
+        }.get(cells, [])
+        url = "/bills/sheets?month=2027-04&setup=1"
+        with patch("bill_routes.open_budget_worksheet", return_value=sheet):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            html = response.get_data(as_text=True)
+            self.assertIn('value="120.00"', html)
+            self.assertNotIn('value="999.99"', html)
+            self.assertIn("No pre-month balance found", html)
+            fields = dict(re.findall(r'name="(token|version)" value="([^"]+)"', html))
+            saved = self.client.post(url, data={**fields, "confirm": "yes",
+                                               "opening_89": "125.50", "opening_90": "20"})
+            self.assertEqual(saved.status_code, 303)
+        self.assertEqual(sheet.batch_update.call_args.args[0][-2:], [
+            {"range": "C89", "values": [[125.5]]}, {"range": "C90", "values": [[20.0]]},
+        ])
 
     def test_explicit_opt_in_and_idempotent_monthly_forecast(self):
         with session_scope(self.engine) as db:

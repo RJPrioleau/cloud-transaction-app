@@ -84,7 +84,8 @@ def expense_sheet_preview(sheet, plans, destination):
     available = iter(i for i, (name, amount) in enumerate(rows, 19) if name == "" and amount == "")
     changes, display = [], []
     for category, target in plans:
-        name, cents = category.name, target.planned_cents
+        name = category.name
+        cents = target.planned_cents if target is not None else category.default_cents
         planned_value = cents / 100 if cents else ""
         matches = [(i, label, value) for i, (label, value) in enumerate(rows, 19)
                    if isinstance(label, str) and not label.startswith("=")

@@ -72,11 +72,13 @@ def balance_history(db, account_id):
                            .order_by(AccountBalance.balance_date.desc(), AccountBalance.id.desc())))
 
 
-def latest_balances(db):
+def latest_balances(db, before=None):
     """Newest as-of date wins; the latest entry wins corrections on that date."""
     result = {}
-    for record in db.scalars(select(AccountBalance).order_by(
-            AccountBalance.balance_date.desc(), AccountBalance.id.desc())):
+    query = select(AccountBalance)
+    if before is not None:
+        query = query.where(AccountBalance.balance_date < before)
+    for record in db.scalars(query.order_by(AccountBalance.balance_date.desc(), AccountBalance.id.desc())):
         result.setdefault(record.account_id, record)
     return result
 

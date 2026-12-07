@@ -14,9 +14,12 @@
 <body>
   {% include 'workspace_nav.html' %}
   <p><a href="{{ url_for('bills.index') }}">Back to Bills</a></p>
-  <h1>Prefill monthly summaries</h1>
-  <p>Bills, Subscriptions, Debt, and Savings</p>
+  <h1>{{ 'Set up month' if setup else 'Prefill monthly summaries' }}</h1>
+  {% if not setup %}
+  <p><a href="{{ url_for('bills.summary_sheets', month=month_text, setup=1) }}">Set up month</a> to include opening balances, income, and expenses.</p>
+  {% endif %}
   <form method="get">
+    {% if setup %}<input type="hidden" name="setup" value="1">{% endif %}
     <label>Budget month <input type="month" name="month" value="{{ month_text }}" required></label>
     <button>Preview month</button>
   </form>
@@ -27,16 +30,34 @@
   {% if not has_debt_rows and not error %}
   <p>No debt payments are scheduled for this month. <a href="/debts">Review Debt inventory</a> to add a debt and its due date or link its recurring bill.</p>
   {% endif %}
+  {% if (entries or openings) and not error %}
+  <form method="post">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="version" value="{{ version }}">
+  {% if openings %}
+  <h2>Opening balances</h2>
+  <p>Review the amounts for this tab. You can enter an amount for a missing balance or correct a suggested amount here.</p>
+  <table>
+    <thead><tr><th>Account</th><th>App balance as of</th><th>Initial balance ($)</th></tr></thead>
+    <tbody>{% for account in openings %}
+    <tr><td><label for="opening_{{ account.number }}">{{ account.label }}</label></td>
+      <td>{{ account.source or 'No pre-month balance found' }}</td>
+      <td>{% if account.formula %}Formula in Sheets{% else %}
+        <input id="opening_{{ account.number }}" name="opening_{{ account.number }}" inputmode="decimal"
+          value="{{ values.get('opening_' ~ account.number, account.initial) }}">
+      {% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% endif %}
   {% if entries %}
+  {% if setup %}<h2>Planned summary changes</h2>{% endif %}
   <table>
     <thead><tr><th>Section</th><th>Row</th><th>Description</th><th>Due</th><th>Planned</th></tr></thead>
     <tbody>{% for section, row, name, due, amount in entries %}
     <tr><td>{{ section }}</td><td>{{ row }}</td><td>{{ name }}</td><td>{{ due or '—' }}</td><td>{{ '$' ~ money(amount) if amount is not none else 'Blank' }}</td></tr>
     {% endfor %}</tbody>
   </table>
-  <form method="post">
-    <input type="hidden" name="token" value="{{ token }}">
-    <input type="hidden" name="version" value="{{ version }}">
+  {% endif %}
     <label><input type="checkbox" name="confirm" value="yes" required> Fill these rows in {{ destination.label }}.</label>
     <button>Fill monthly summaries</button>
   </form>
