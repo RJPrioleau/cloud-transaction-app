@@ -47,8 +47,7 @@
         {% endif %}</td>
     </tr>{% endfor %}</tbody>
   </table></div>
-  <label><input type="checkbox" name="confirm" value="yes" required> Confirm the selected rows, destinations, and categories.</label>
-  <button>Post selected rows to Sheets</button>
+  <button type="submit" name="confirm" value="yes">Post selected rows to Sheets</button>
 </form>
 {% elif not error %}<p>No reviewed rows ready to post.</p>{% endif %}
 {% if page and (page > 1 or has_next) %}

@@ -492,6 +492,8 @@ class SavedImportTests(unittest.TestCase):
 
         html = preview()
         self.assertIn("Local grocery", html)
+        self.assertIn('<button type="submit" name="confirm" value="yes">Post selected rows to Sheets</button>', html)
+        self.assertNotIn('type="checkbox" name="confirm"', html)
         self.assertNotIn("Miscellaneous Debit", html)
         self.assertNotIn("To Savings", html)
         self.assertEqual(confirm(html, rows[2].id, "MISC").status_code, 400)
