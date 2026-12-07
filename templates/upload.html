@@ -1,76 +1,107 @@
-<html>
+<!doctype html>
+<html lang="en">
 <head>
-    <title>Transaction Processor</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Dashboard · Cloud Transaction App</title>
     <style>
-        body {
-            font-family: Arial, sans-serif;
-            background-color: #f5f5f5;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            height: 100vh;
+        :root {
+            color-scheme: dark;
+            font-family: system-ui, sans-serif;
+            color: #f5f3f2;
+            background: #090909;
+            --surface: #171515;
+            --border: #483633;
+            --accent: #ff5038;
+            --primary: #c51f12;
+            --primary-hover: #d22617;
         }
-
-        .container {
-            background: white;
-            padding: 30px;
-            border-radius: 10px;
-            width: 400px;
-            box-shadow: 0 4px 10px rgba(0,0,0,0.1);
-            text-align: center;
+        body { margin: 0; }
+        main { max-width: 68rem; margin: 0 auto; padding: 2rem clamp(1rem,4vw,2rem) 3rem; }
+        a { color: var(--accent); }
+        a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible {
+            outline: 3px solid var(--accent); outline-offset: 3px;
         }
-
-        h2 {
-            margin-bottom: 20px;
+        main .workspace-nav a { color: var(--accent); background: var(--surface); border-color: var(--border); }
+        main .workspace-nav a[aria-current] { color: #fff; background: var(--primary); border-color: var(--accent); }
+        h1 { margin: 1.75rem 0 1rem; font-size: clamp(1.9rem,5vw,2.75rem); }
+        h2 { margin: 0 0 1rem; font-size: 1.25rem; }
+        .actions { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap: 1rem; }
+        .action {
+            display: grid; grid-template-columns: 1fr auto; gap: .4rem 1rem;
+            padding: 1.15rem 1.25rem; background: var(--surface); border: 1px solid var(--border);
+            border-radius: .75rem; text-decoration: none;
         }
-
-        input, select {
-            width: 100%;
-            padding: 10px;
-            margin: 10px 0;
-        }
-
-        button {
-            width: 100%;
-            padding: 12px;
-            background-color: #333;
-            color: white;
-            border: none;
-            border-radius: 6px;
-            cursor: pointer;
-        }
-
-        button:hover {
-            background-color: #555;
-        }
+        .action:first-child { background: var(--primary); color: #fff; border-color: var(--accent); }
+        .action:hover { border-color: var(--accent); }
+        .action:first-child:hover { background: var(--primary-hover); }
+        .action:hover strong { text-decoration: underline; }
+        .action strong { font-size: 1.1rem; }
+        .action small { grid-column: 1 / -1; font-size: .9rem; line-height: 1.45; }
+        .panel { margin-top: 1.5rem; background: var(--surface); border: 1px solid var(--border); border-radius: .75rem; padding: 1.25rem; }
+        .panel summary { color: var(--accent); cursor: pointer; font-weight: 600; }
+        .panel[open] summary { margin-bottom: 1rem; }
+        .upload-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap: .85rem; }
+        label { display: block; font-weight: 600; margin-bottom: .35rem; }
+        input, select, button { font: inherit; box-sizing: border-box; }
+        input, select { width: 100%; padding: .55rem; color: inherit; background: #100e0e; border: 1px solid #82615b; border-radius: .4rem; }
+        button { padding: .6rem 1rem; color: #fff; background: var(--primary); border: 0; border-radius: .4rem; font-weight: 600; cursor: pointer; }
+        button:hover { background: var(--primary-hover); }
+        .links { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem 1.25rem; margin-top: 1rem; }
+        .tools { margin-top: 1.6rem; }
+        .tools ul { padding: 0; margin: 0; list-style: none; }
     </style>
 </head>
-
 <body>
+<main>
+    {% include 'workspace_nav.html' %}
+    <h1>Dashboard</h1>
+    <section class="actions" aria-label="Common actions">
+        <a class="action" href="{{ url_for('imports.index') }}">
+            <strong>Resume a saved CSV</strong><span aria-hidden="true">→</span>
+            <small>Review movements and post selected rows to Sheets.</small>
+        </a>
+        <a class="action" href="{{ url_for('funding.lab') }}">
+            <strong>Bill Pay Lab</strong><span aria-hidden="true">→</span>
+            <small>Review what’s due and set money aside.</small>
+        </a>
+        <a class="action" href="{{ url_for('bills.summary_sheets', setup=1) }}">
+            <strong>Set up month</strong><span aria-hidden="true">→</span>
+            <small>Preview opening balances and planned amounts for Sheets.</small>
+        </a>
+    </section>
 
-    <div class="container">
-        <h2>Transaction Processor</h2>
-        {% include 'workspace_nav.html' %}
-        <p><a href="{{ url_for('funding.index') }}">Bill transfer checklist through next payday</a></p>
-        <p><a href="{{ url_for('debts.inventory') }}">Debt inventory and balance history</a></p>
-        <p><a href="{{ url_for('accounts.movement_review') }}">Preview CSV movements (no balance or Sheets changes)</a></p>
-        <p><a href="{{ url_for('income.forecast') }}">Projected income forecast</a></p>
-
-        <form method="POST" action="/upload" enctype="multipart/form-data">
-
-            <label>Destination</label>
-            <select name="month" required>
-                <option value="AUTO" selected>Budget workbook and month by posted date</option>
-                <option value="TEST">TEST worksheet</option>
-            </select>
-
-            <input type="file" name="file" multiple required>
-
-            <button type="submit">Upload Transactions</button>
-
-        </form>
-        <p><a href="/reset-test">Reset TEST imported transactions</a></p>
-    </div>
-
+    <section class="tools" aria-labelledby="tools-heading">
+        <h2 id="tools-heading">Other tools</h2>
+        <ul class="links">
+            <li><a href="{{ url_for('funding.index') }}">Bill transfer checklist</a></li>
+            <li><a href="{{ url_for('debts.inventory') }}">Debt inventory and balance history</a></li>
+            <li><a href="{{ url_for('accounts.movement_review') }}">Preview CSV movements</a></li>
+            <li><a href="{{ url_for('income.forecast') }}">Projected income forecast</a></li>
+        </ul>
+        <details class="panel">
+            <summary>Upload transactions directly to Sheets</summary>
+            <form method="post" action="/upload" enctype="multipart/form-data">
+                <div class="upload-fields">
+                    <div>
+                        <label for="destination">Destination</label>
+                        <select id="destination" name="month" required>
+                            <option value="AUTO" selected>Budget workbook and month by posted date</option>
+                            <option value="TEST">TEST worksheet</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="transaction-files">Transaction files</label>
+                        <input id="transaction-files" type="file" name="file" multiple required>
+                    </div>
+                </div>
+                <div class="links">
+                    <button type="submit">Upload Transactions</button>
+                    <a href="/reset-test">Reset TEST imported transactions</a>
+                </div>
+            </form>
+        </details>
+    </section>
+</main>
 </body>
 </html>
