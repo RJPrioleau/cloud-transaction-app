@@ -1,5 +1,6 @@
 param(
     [switch]$Restart,
+    [switch]$RestartIfStale,
     [switch]$Stop,
     [switch]$Status,
     [switch]$Sandbox,
@@ -65,6 +66,10 @@ if ($Stop) {
 $expectedFingerprint = (& $taskPython $taskLauncher --fingerprint | Out-String).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Could not calculate the current source fingerprint.' }
 $running = Get-AppStatus
+if ($running -and $running.fingerprint -ne $expectedFingerprint -and $RestartIfStale -and -not $Status) {
+    Stop-ManagedApp
+    $running = $null
+}
 if ($running) {
     if ($running.fingerprint -ne $expectedFingerprint) {
         throw 'The running app has older source files. Run .\start_app.ps1 -Restart.'
