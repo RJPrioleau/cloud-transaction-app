@@ -21,16 +21,16 @@ class ProcessTransactionsTests(unittest.TestCase):
             source = Path(temporary_directory) / "Checking-2695.csv"
             with source.open("w", newline="", encoding="utf-8") as source_file:
                 writer = csv.writer(source_file)
-                writer.writerow(["Date", "Description", "Amount"])
-                writer.writerow(["2026-09-27", "Roundup *DD *DOORDASH", "-0.26"])
-                writer.writerow(["2026-09-27", "Roundup EXAMPLE STORE", "-0.50"])
-                writer.writerow(["2026-09-27", "EXAMPLE STORE", "-10.00"])
+                writer.writerow(["Date", "Description", "Amount", "Type"])
+                writer.writerow(["2026-09-27", "Roundup *DD *DOORDASH", "-0.26", ""])
+                writer.writerow(["2026-09-27", "Miscellaneous Debit", "-0.50", "ROUNDUP"])
+                writer.writerow(["2026-09-27", "EXAMPLE STORE", "-10.00", "DEBIT_CARD"])
 
             transactions = process_transactions(str(source), "Example Checking", "TEST")
 
         self.assertEqual(
             [item["budget_name"] for item in transactions],
-            ["Round up Transfer", "Round up Transfer", "MISC"],
+            ["52-week Plan", "52-week Plan", "MISC"],
         )
         self.assertEqual([item["amount"] for item in transactions], [0.26, 0.5, 10.0])
 

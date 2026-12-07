@@ -16,7 +16,7 @@ from expense_budget import (expense_actuals, expense_sheet_preview, month_plan, 
                             prior_months, suggested_target, validate_expense_category)
 from expense_models import ExpenseCategory, ExpenseTarget
 from income_repository import net_amount_text, parse_net_cents
-from workbook_routing import annual_destination
+from workbook_routing import annual_destination, december_cutover
 
 
 expenses = Blueprint("expenses", __name__)
@@ -27,7 +27,9 @@ def open_month(month):
     config = current_app.config
     if config.get("SANDBOX_WORKSPACE"):
         raise ValueError("Expense categories can be tested locally in the sandbox. Sheets access uses the main app.")
-    destination = annual_destination(config, month)
+    cutoff = december_cutover(config)
+    routing_date = cutoff if cutoff and month == cutoff.replace(day=1) else month
+    destination = annual_destination(config, routing_date)
     return destination.open(open_budget_worksheet, config.get("BUDGET_CREDENTIALS_FILE")), destination
 
 
@@ -110,8 +112,9 @@ def index():
                     actuals = expense_actuals(open_month(month)[0])
                 except (ValueError, *SHEET_ERRORS):
                     actual_error = "Actual spending for this month could not be read from Sheets."
+                cutoff = december_cutover(current_app.config)
                 for previous in prior_months(month):
-                    if previous >= current:
+                    if previous >= current or (cutoff and cutoff.day > 1 and previous == cutoff.replace(day=1)):
                         histories.append({})
                     else:
                         try:

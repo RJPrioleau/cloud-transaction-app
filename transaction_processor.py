@@ -16,7 +16,7 @@ DESTINATION_FILE = "ANNUAL-BUDGET 2026 (MAR - Present).xlsx"
 
 # Add more rules here whenever you want
 CATEGORY_RULES = [
-    ("Roundup ", "Round up Transfer"),
+    ("Roundup ", "52-week Plan"),
     ("ZAXBY'S", "Eating out"),
     ("MCDONALD'S", "Eating out"),
     ("Bojangles", "Eating out"),
@@ -277,7 +277,9 @@ def split_new_and_duplicate_transactions(existing_rows, transactions):
     return new_transactions, duplicate_transactions
 
 
-def detect_budget_name(description_text, amount_value):
+def detect_budget_name(description_text, amount_value, transaction_type=""):
+    if str(transaction_type).strip().casefold() == "roundup":
+        return "52-week Plan"
     budget_name = "MISC"
 
     if description_text.startswith("APPLE.COM/BILL") and round(amount_value, 2) == 5.99:
@@ -357,7 +359,7 @@ def process_transactions(source_file, account_name, destination_sheet_name):
             except (TypeError, ValueError):
                 continue
 
-            budget_name = detect_budget_name(description_text, amount_value)
+            budget_name = detect_budget_name(description_text, amount_value, row.get(csv_headers.get("type")))
 
             rows_to_import.append({
                 "date": date_value,
@@ -378,6 +380,7 @@ def process_transactions(source_file, account_name, destination_sheet_name):
         date_col = get_header_column(source_headers, "posted date", "posting date", "date", "transaction date")
         description_col = get_header_column(source_headers, "description", "transaction description", "memo")
         amount_col = get_header_column(source_headers, "amount", "debit", "credit")
+        type_col = source_headers.get("type")
         status_col = source_headers.get("status")
 
         for row in range(2, source_ws.max_row + 1):
@@ -398,7 +401,8 @@ def process_transactions(source_file, account_name, destination_sheet_name):
             except (TypeError, ValueError):
                 continue
 
-            budget_name = detect_budget_name(description_text, amount_value)
+            budget_name = detect_budget_name(description_text, amount_value,
+                                             source_ws.cell(row=row, column=type_col).value if type_col else "")
 
             rows_to_import.append({
                 "date": date_value,
