@@ -12,6 +12,7 @@
 - [x] Show cleared payment history and separate fees on the linked debt's detail page.
 - [x] Stop funding recurring regular bills after their last owed month or annual renewal while retaining history and existing set-asides.
 - [x] Review and confirm several unconfirmed recurring bill amounts together from the selected Lab pay cycle.
+- [x] Verify payday bill confirmation in the sandbox. Confirming a demo bill at $55.00 against its $40.00 estimate raised the funding total from $65.00 to $80.00. The other bill stayed pending and its $25.00 estimate remained in the total.
 - [x] Verify Bill Pay Lab posting against the Google Sheets test workbook. A synthetic $20.00 Adobe withdrawal posted to DEC row 69 under Adobe. Resubmitting returned “No duplicate was added,” and a scan of all 12 month tabs found exactly one matching row. The run used a separate synthetic database.
 - [x] Add a reusable Sheets test launcher with its own demo data and CSV review, pinned to a Google test workbook. User verified the browser walkthrough produced one post across repeated submissions.
 - [x] Route budget uploads and cleared Lab payments by posted workbook year and month. Check every upload destination before writing. Annual workbook IDs are configured per installation.

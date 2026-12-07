@@ -242,6 +242,8 @@ Additional direction from the funding-preview discussion:
 
 ## Debt Snowball Worksheet Preview
 
+The monthly Debt Summary includes every active debt. New rows leave Planned blank when there is no recorded required payment in the selected period. Actual continues to use the Transactions tracker, so an early payment can appear in the month it posted. Filling the summary preserves existing worksheet rows and formulas.
+
 Use the existing `DEBT SNOWBALL` worksheet as the payoff projection. From the debt inventory, explicitly link an app debt to one of its 20 worksheet slots. A link belongs to the exact Google workbook and worksheet, and saving or removing it only updates the app. Existing worksheet slots can be linked even when their names differ.
 
 The preview shows each linked slot's existing values alongside the debt name, latest recorded balance and date, saved minimum payment, and APR. Unknown app values leave the worksheet inputs in place. Each update requires a review checkbox and checks both the app facts and worksheet cells again before writing. A formula in a linked input blocks that slot. Unlinked slots, formulas, charts, starting month, and extra monthly payment are preserved. The worksheet calculates estimates. Its outputs do not mark a debt paid off or change Bill Pay Lab.
