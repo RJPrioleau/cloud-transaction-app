@@ -15,12 +15,12 @@ from account_routes import accounts
 from account_repository import create_account, record_balance
 from bill_funding_lab import funding_plan, release_funding
 from bill_funding_models import BillSetAside, SentBillPayment
-from bill_models import BillOccurrence, BillSchedule
+from bill_models import BillOccurrence, BillSchedule, SubscriptionSchedule
 from bill_repository import create_bill, update_bill
 from bill_routes import bills
 from database import PROJECT_ROOT, backup_sqlite_database, create_database_engine, session_scope
 from debt_bill_repository import save_debt_bill_link
-from debt_models import DebtCyclePlan
+from debt_models import DebtAccount, DebtBalance, DebtBillLink, DebtCyclePlan
 from debt_repository import create_debt
 from debt_routes import debts
 from income_routes import income
@@ -56,6 +56,40 @@ class MonthlyBillTests(unittest.TestCase):
             self.schedule = enable_monthly_bill(db, db.get(BillOccurrence, self.seed.id),
                                                 5000, confirmed=True, today=date(2027, 1, 1))
 
+    def test_track_existing_bill_as_debt_reuses_schedule_and_recorded_payment(self):
+        self.enable()
+        original = self.confirm(2027, 4, 4500)
+        url = f"/bills/{self.seed.id}/track-debt"
+        page = self.client.get(url)
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b'value="45.00"', page.data)
+        token = re.search(rb'name="token" value="([^"]+)"', page.data)[1].decode()
+        fields = dict(token=token, debt_type="vehicle_loan", apr="8.5", balance="1200",
+                      balance_date=date.today().isoformat(), minimum_payment="45")
+        self.assertEqual(self.client.post(url, data=fields).status_code, 400)
+        saved = self.client.post(url, data={**fields, "confirm": "yes", "original_amount": "2500"})
+        self.assertEqual(saved.status_code, 303)
+        self.assertEqual(self.client.post(url, data={**fields, "confirm": "yes"}).status_code, 400)
+        with session_scope(self.engine) as db:
+            debt = db.scalar(select(DebtAccount))
+            link = db.scalar(select(DebtBillLink))
+            self.assertEqual((debt.name, debt.minimum_payment_cents, debt.next_due_date),
+                             ("Synthetic utility", 4500, date(2027, 4, 30)))
+            self.assertEqual((link.bill_schedule_id, link.baseline_cents), (self.schedule.id, 5000))
+            self.assertEqual(db.get(BillOccurrence, original.id).amount_cents, 4500)
+            self.assertEqual(db.scalar(select(DebtBalance)).amount_cents, 120000)
+            self.assertEqual(debt.original_amount_cents, 250000)
+        page = self.client.get(saved.location)
+        terms_token = re.search(rb'name="token" value="([^"]+)"', page.data)[1].decode()
+        updated = self.client.post(saved.location, data=dict(
+            token=terms_token, action="loan_terms", confirm="yes", original_amount="2500",
+            remaining_term_months="65", interest_method="Daily simple interest"))
+        self.assertEqual(updated.status_code, 303)
+        with session_scope(self.engine) as db:
+            debt = db.scalar(select(DebtAccount))
+            self.assertEqual((debt.remaining_term_months, debt.interest_method), (65, "Daily simple interest"))
+            self.assertEqual(len(db.scalars(select(DebtBalance)).all()), 1)
+
     def test_sheets_preview_fills_bill_and_subscription_inputs_only(self):
         with session_scope(self.engine) as db:
             create_bill(db, "Example subscription", 1500, date(2027, 4, 20), kind="subscription")
@@ -66,6 +100,15 @@ class MonthlyBillTests(unittest.TestCase):
                                        request_key="summary-debt", note="Statement", confirmed=True)
             db.add(DebtCyclePlan(link_id=link.id, bill_month=date(2027, 4, 1), remaining_cents=11200,
                                  extra_cents=9400))
+            future_bill = create_bill(db, "Future loan", 7000, date(2027, 5, 12))
+            future_schedule = enable_monthly_bill(db, future_bill, 7000, confirmed=True)
+            future_schedule.sheets_category = "Future loan category"
+            future_debt = create_debt(db, dict(name="Future loan", debt_type="vehicle_loan"))
+            save_debt_bill_link(db, future_debt.id, future_schedule.id, 7000, expected_revision=0,
+                                request_key="future-summary-debt", note="Statement", confirmed=True)
+            create_debt(db, dict(name="Open card", debt_type="credit_card"))
+            paid = create_debt(db, dict(name="Paid card", debt_type="credit_card"))
+            paid.status = "paid_off"
             create_account(db, "52-Week Plan", purpose="Weekly savings")
         self.client.application.config["BUDGET_WORKBOOK_IDS"] = {"2027": "april-test-workbook-id"}
         sheet = Mock()
@@ -83,6 +126,8 @@ class MonthlyBillTests(unittest.TestCase):
             self.assertIn(b"Synthetic utility", preview.data)
             self.assertIn(b"Example subscription", preview.data)
             self.assertIn(b"<td>Debt</td><td>19</td><td>Example card</td><td>2027-04-12</td><td>$112.00</td>", preview.data)
+            self.assertIn(b"<td>Debt</td><td>20</td><td>Future loan category</td>", preview.data)
+            self.assertNotIn(b"Paid card", preview.data)
             self.assertIn(b"<td>Savings</td><td>43</td><td>52-week Plan</td>", preview.data)
             sheet.batch_update.assert_not_called()
             fields = dict(re.findall(r'name="(token|version)" value="([^"]+)"', preview.get_data(as_text=True)))
@@ -94,13 +139,10 @@ class MonthlyBillTests(unittest.TestCase):
                 {"range": "H19:J19", "values": [["Synthetic utility", bill_date, 50.0]]},
                 {"range": "H52:J52", "values": [["Example subscription", subscription_date, 15.0]]},
                 {"range": "U19:V19", "values": [["Example card", 112.0]]},
+                {"range": "U20:V20", "values": [["Future loan category", ""]]},
+                {"range": "U21:V21", "values": [["Open card", ""]]},
                 {"range": "U43:V43", "values": [["52-week Plan", ""]]},
             ], raw=True)
-
-    def confirm(self, year, month, amount, today=date(2027, 3, 31), **kwargs):
-        with session_scope(self.engine) as db:
-            return confirm_month_amount(db, db.get(BillSchedule, self.schedule.id),
-                                        date(year, month, 1), amount, confirmed=True, today=today, **kwargs)
 
     def test_set_up_month_uses_pre_month_balances_and_accepts_preview_overrides(self):
         with session_scope(self.engine) as db:
@@ -130,6 +172,35 @@ class MonthlyBillTests(unittest.TestCase):
         self.assertEqual(sheet.batch_update.call_args.args[0][-2:], [
             {"range": "C89", "values": [[125.5]]}, {"range": "C90", "values": [[20.0]]},
         ])
+
+    def test_recurring_bill_conversion_preserves_forecast_occurrences(self):
+        self.enable()
+        with session_scope(self.engine) as db:
+            outgoing_forecast(db, date(2027, 4, 1), 95)
+            original = {row.id: row.due_date for row in db.scalars(select(BillOccurrence))}
+        self.assertIn(b"Change to subscription", self.client.get(self.path).data)
+        with self.client.session_transaction() as cookie:
+            token = cookie['monthly_bill_token_' + self.seed.id]
+        fields = dict(token=token, action="convert_subscription")
+        self.assertEqual(self.client.post(self.path, data=fields).status_code, 400)
+        response = self.client.post(self.path, data={**fields, "confirm_convert": "yes"})
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(self.client.get(response.location).status_code, 200)
+        with session_scope(self.engine) as db:
+            schedule = db.scalar(select(SubscriptionSchedule))
+            self.assertEqual((schedule.frequency, schedule.anchor_date, schedule.amount_cents),
+                             ("monthly", date(2027, 4, 30), 5000))
+            self.assertIsNone(db.get(BillSchedule, self.schedule.id))
+            outgoing_forecast(db, date(2027, 4, 1), 95)
+            charges = list(db.scalars(select(BillOccurrence)))
+            self.assertEqual({row.id: row.due_date for row in charges}, original)
+            self.assertTrue(all(row.kind == "subscription" and row.subscription_schedule_id == schedule.id
+                                for row in charges))
+
+    def confirm(self, year, month, amount, today=date(2027, 3, 31), **kwargs):
+        with session_scope(self.engine) as db:
+            return confirm_month_amount(db, db.get(BillSchedule, self.schedule.id),
+                                        date(year, month, 1), amount, confirmed=True, today=today, **kwargs)
 
     def test_explicit_opt_in_and_idempotent_monthly_forecast(self):
         with session_scope(self.engine) as db:
@@ -322,7 +393,7 @@ class MonthlyBillTests(unittest.TestCase):
         response = self.client.post('/bills', data=dict(token=token, kind='bill', name='Registration',
             amount='240', due_date='2027-04-30', funding_buffer_days='3', recurrence='yearly'))
         self.assertEqual(response.status_code, 303)
-        self.assertIn(b'Annual history / confirm amount', self.client.get('/bills').data)
+        self.assertIn(b'aria-label="Annual history and amount for ', self.client.get('/bills').data)
         with session_scope(self.engine) as db:
             rows = outgoing_forecast(db, date(2027, 5, 2), 365)['rows']
             self.assertEqual([(row.due_date, row.amount_cents) for row in rows if row.name == 'Registration'],

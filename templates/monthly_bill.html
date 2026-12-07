@@ -57,4 +57,16 @@
 </table>
 {% endif %}
 {% endif %}
+{% if saved %}
+<details>
+  <summary>Change to subscription</summary>
+  <p>Use this if you entered a new subscription as a recurring bill. This keeps its recurrence and existing charge dates.</p>
+  <form method="post">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="action" value="convert_subscription">
+    <label><input type="checkbox" name="confirm_convert" value="yes" required> Change {{ saved.name }} to a recurring subscription.</label>
+    <button type="submit">Change to subscription</button>
+  </form>
+</details>
+{% endif %}
 </body></html>

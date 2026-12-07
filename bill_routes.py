@@ -6,29 +6,102 @@ import json
 import secrets
 
 from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from bill_summary_sheet import bill_summary_preview, planned_bill_rows, planned_debt_rows, tracked_savings_rows
 from budget_sheet import open_budget_worksheet, worksheet_write_lock
-
 from bill_repository import create_bill, update_bill, list_bills, set_subscription_state, recurring_payment_history
 from bill_models import BillOccurrence, BillSchedule, SubscriptionSchedule
-from subscription_repository import configure_schedule, outgoing_forecast
+from subscription_repository import configure_schedule, convert_bill_schedule, outgoing_forecast
 from monthly_bill_repository import enable_monthly_bill, confirm_month_amount, amount_basis_text, stop_bill_schedule
 from sqlalchemy import select, update
 from account_repository import latest_balances, list_accounts
-from account_summary_sheet import opening_balance_changes, opening_balance_rows
 from account_models import PaymentAccount
+from account_summary_sheet import opening_balance_changes, opening_balance_rows
 from database import create_database_engine, session_scope
+from debt_bill_repository import save_debt_bill_link
+from debt_repository import DEBT_TYPES, create_debt, optional_date, record_debt_balance
 from expense_budget import expense_sheet_preview, month_plan
 from income_repository import income_forecast, parse_net_cents, net_amount_text
 from income_summary_sheet import income_summary_preview
-
 from transaction_processor import MONTH_CHOICES
 from workbook_routing import WorkbookDestination, annual_destination, december_cutover
 
 bills = Blueprint("bills", __name__)
+
+
+@bills.route("/bills/<bill_id>/track-debt", methods=["GET", "POST"])
+def track_debt(bill_id):
+    token_key = "track_debt_token_" + bill_id
+    token = session.setdefault(token_key, secrets.token_urlsafe(32))
+    if request.method == "POST" and not secrets.compare_digest(token, request.form.get("token", "")):
+        abort(400)
+    engine = create_database_engine(current_app.config.get("DATABASE_URL"))
+    error, status = None, 200
+    try:
+        try:
+            with session_scope(engine) as db:
+                if request.method == "POST":
+                    db.execute(update(BillOccurrence).where(BillOccurrence.id == bill_id)
+                               .values(name=BillOccurrence.name))
+                bill = db.get(BillOccurrence, bill_id)
+                if bill is None or bill.kind != "bill" or (bill.bill_schedule and bill.bill_schedule.frequency != "monthly"):
+                    abort(404)
+                if bill.debt_plan:
+                    return redirect(url_for("debts.inventory", debt_id=bill.debt_plan.debt_id), code=303)
+                schedule = bill.bill_schedule
+                regular = schedule.starting_estimate_cents if schedule else bill.amount_cents
+                if request.method == "POST":
+                    if request.form.get("confirm") != "yes":
+                        raise ValueError("Confirm that this bill is the debt's regular monthly payment.")
+                    if schedule is None:
+                        if request.form.get("make_monthly") != "yes":
+                            raise ValueError("Confirm monthly recurrence to track this one-time bill as a debt.")
+                        schedule = enable_monthly_bill(db, bill, regular, confirmed=True)
+                    debt = create_debt(db, dict(
+                        name=bill.name, debt_type=request.form.get("debt_type", ""),
+                        next_due_date=bill.due_date.isoformat(), apr=request.form.get("apr", ""),
+                        minimum_payment=request.form.get("minimum_payment", ""),
+                        original_amount=request.form.get("original_amount", ""),
+                        remaining_term_months=request.form.get("remaining_term_months", ""),
+                        interest_method=request.form.get("interest_method", ""),
+                        new_purchases_expected="unknown",
+                    ), request_key=token)
+                    balance = parse_net_cents(request.form.get("balance", ""))
+                    if balance is not None:
+                        record_debt_balance(db, debt.id, balance,
+                            optional_date(request.form.get("balance_date", ""), "balance date"),
+                            request.form.get("balance_note", "").strip() or "Lender balance entered when linking the bill.",
+                            request_key=token)
+                    save_debt_bill_link(db, debt.id, schedule.id, regular, expected_revision=0,
+                                        request_key=token, note="Existing bill confirmed as the regular payment.",
+                                        confirmed=True)
+                    debt_id = debt.id
+            if request.method == "POST":
+                session.pop(token_key, None)
+                return redirect(url_for("debts.inventory", debt_id=debt_id), code=303)
+        except ValueError as invalid:
+            error, status = str(invalid), 400
+        except IntegrityError:
+            error, status = "This bill changed while saving. Reopen it and review the current debt link.", 409
+        with session_scope(engine) as db:
+            bill = db.get(BillOccurrence, bill_id)
+            if bill is None:
+                abort(404)
+            regular = bill.bill_schedule.starting_estimate_cents if bill.bill_schedule else bill.amount_cents
+        values = request.form if request.method == "POST" else {
+            "minimum_payment": net_amount_text(bill.amount_cents if bill.amount_confirmed_at else regular),
+            "balance_date": date.today().isoformat(),
+        }
+        return render_template("track_bill_as_debt.html", bill=bill, regular=regular, values=values,
+                               token=token, kinds=DEBT_TYPES, money=net_amount_text,
+                               today=date.today().isoformat(), error=error), status
+    except SQLAlchemyError:
+        current_app.logger.exception("Could not link bill to a new debt")
+        return "Debt setup is unavailable. Check the database connection.", 503
+    finally:
+        engine.dispose()
 
 
 @bills.route("/bills/sheets", methods=["GET", "POST"])
@@ -259,11 +332,16 @@ def monthly(bill_id):
                     abort(404)
                 saved = db.get(BillSchedule, record.bill_schedule_id) if record.bill_schedule_id else None
                 if request.method == "POST":
-                    if saved is None:
+                    action = request.form.get("action")
+                    if action == "convert_subscription":
+                        if saved is None:
+                            raise ValueError("Use Edit to change the type of a one-time bill.")
+                        convert_bill_schedule(db, record, saved, confirmed=request.form.get("confirm_convert") == "yes")
+                    elif saved is None:
                         enable_monthly_bill(db, record, parse_net_cents(request.form.get("starting_estimate", "")),
                                             confirmed=request.form.get("confirm") == "yes",
                                             frequency=request.form.get("frequency", "monthly"))
-                    elif request.form.get("action") == "stop_recurrence":
+                    elif action == "stop_recurrence":
                         month = billing_month(request.form.get("last_owed_month", ""))
                         previous = request.form.get("previous_last_owed_month", "")
                         stop_bill_schedule(db, saved, month, billing_month(previous) if previous else None,
@@ -275,6 +353,8 @@ def monthly(bill_id):
                                              existing_bill_id=request.form.get("existing_bill_id") or None)
             if request.method == "POST":
                 session.pop(token_key, None)
+                if action == "convert_subscription":
+                    return redirect(url_for("bills.recurrence", bill_id=bill_id), code=303)
                 return redirect(url_for("bills.monthly", bill_id=bill_id), code=303)
         except ValueError as invalid:
             error, status = str(invalid), 400

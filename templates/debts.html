@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Debt inventory</title><style>body{font-family:Arial,sans-serif;max-width:1100px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,select,textarea,button{padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.6rem;border-bottom:1px solid #ccc}.table-wrap{overflow-x:auto}[role=alert]{color:#a00}dt{font-weight:bold;margin-top:.75rem}dd{white-space:pre-wrap}</style></head><body>
-<nav><a href="{{ url_for('home') }}">Home</a> | <a href="{{ url_for('debts.inventory') }}">Debt inventory</a></nav>
+{% include 'workspace_nav.html' %}
 <h1>{{ debt.name if debt else 'Debt inventory' }}</h1>
 <p><a href="{{ url_for('debts.compare') }}">Compare snowball and avalanche scenarios</a></p>
 {% if not config.get('SANDBOX_WORKSPACE') %}<p><a href="{{ url_for('debts.snowball_sheet') }}">Preview Debt Snowball worksheet updates</a></p>{% endif %}
@@ -28,6 +28,19 @@
 <dt>Interest calculation method (as reported)</dt><dd>{{ debt.interest_method or 'Unknown' }}</dd>
 <dt>Prepayment restrictions / penalties</dt><dd>{{ debt.prepayment_notes or 'Unknown — no assumption of unrestricted prepayment' }}</dd>
 {% if debt.debt_type=='credit_card' %}<dt>New purchases expected (future projection assumption)</dt><dd>{{ 'Unknown' if debt.new_purchases_expected is none else 'Yes' if debt.new_purchases_expected else 'No' }}</dd>{% endif %}</dl>
+{% set terms = values if values.get('action') == 'loan_terms' else {} %}
+<details{% if terms %} open{% endif %}>
+  <summary>Edit loan terms</summary>
+  <form method="post">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="action" value="loan_terms">
+    <label>Original loan amount ($) <input name="original_amount" inputmode="decimal" value="{{ terms.get('original_amount', money(debt.original_amount_cents)) }}"></label>
+    <label>Remaining term (whole months) <input name="remaining_term_months" inputmode="numeric" value="{{ terms.get('remaining_term_months', debt.remaining_term_months if debt.remaining_term_months is not none else '') }}"></label>
+    <label>Interest calculation method <input name="interest_method" maxlength="200" placeholder="e.g. Daily simple interest" value="{{ terms.get('interest_method', debt.interest_method or '') }}"></label>
+    <label><input type="checkbox" name="confirm" value="yes" required> Confirm these loan terms.</label>
+    <button>Save loan terms</button>
+  </form>
+</details>
 <h2>Record a balance / correction</h2>
 <p>Enter the full outstanding balance. The newest as-of date wins, and a later entry on the same date corrects that date. Earlier records remain visible.</p>
 {% else %}

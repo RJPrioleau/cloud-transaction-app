@@ -6,7 +6,7 @@ from datetime import date
 from sqlalchemy import select
 
 from account_models import PaymentAccount
-from bill_models import SubscriptionSchedule
+from bill_models import BillSchedule, SubscriptionSchedule
 from debt_models import DebtAccount, DebtBillLink, DebtCyclePlan
 
 DATE_EPOCH = date(1899, 12, 30)
@@ -79,23 +79,29 @@ def planned_bill_rows(db, obligations):
 
 
 def planned_debt_rows(db, obligations, start, end):
-    linked_ids = set(db.scalars(select(DebtBillLink.debt_id)))
-    rows = []
+    active_debts = db.execute(
+        select(DebtAccount, BillSchedule)
+        .outerjoin(DebtBillLink, DebtBillLink.debt_id == DebtAccount.id)
+        .outerjoin(BillSchedule, BillSchedule.id == DebtBillLink.bill_schedule_id)
+        .where(DebtAccount.status == "active")
+        .order_by(DebtAccount.name, DebtAccount.id)
+    )
+    rows = {}
+    for debt, schedule in active_debts:
+        name = (schedule.sheets_category or schedule.name) if schedule else debt.name
+        due = debt.next_due_date
+        has_required_payment = schedule is None and due is not None and start <= due < end
+        rows[debt.id] = dict(kind="debt", name=name, date=due if has_required_payment else None,
+                             amount=debt.minimum_payment_cents if has_required_payment else None)
     for bill in obligations:
         link = bill.debt_plan
-        if not link or not bill.charge_is_owed or bill.after_last_owed_month:
+        if not link or link.debt_id not in rows or not bill.charge_is_owed or bill.after_last_owed_month:
             continue
         cycle = db.get(DebtCyclePlan, (link.id, bill.bill_month))
         required = (cycle.remaining_cents if cycle else
                     bill.amount_cents if bill.amount_confirmed_at else link.baseline_cents)
-        rows.append(dict(kind="debt", name=bill.bill_schedule.sheets_category or bill.name,
-                         date=bill.due_date, amount=required))
-    for debt in db.scalars(select(DebtAccount).where(
-            DebtAccount.status == "active", DebtAccount.id.not_in(linked_ids),
-            DebtAccount.next_due_date >= start, DebtAccount.next_due_date < end
-    ).order_by(DebtAccount.name)):
-        rows.append(dict(kind="debt", name=debt.name, date=debt.next_due_date, amount=debt.minimum_payment_cents))
-    return rows
+        rows[link.debt_id].update(date=bill.due_date, amount=required)
+    return list(rows.values())
 
 
 def tracked_savings_rows(db):

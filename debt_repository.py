@@ -52,6 +52,15 @@ def optional_date(value, label):
         raise ValueError(f'Enter a valid {label} (YYYY-MM-DD).') from None
 
 
+def loan_terms(values):
+    term = values.get('remaining_term_months', '').strip()
+    if term and (not re.fullmatch(r'\d{1,9}', term) or int(term) > 2147483647):
+        raise ValueError('Remaining term must be a nonnegative whole number of months.')
+    return dict(original_amount_cents=parse_net_cents(values.get('original_amount', '')),
+                remaining_term_months=int(term) if term else None,
+                interest_method=optional_text(values.get('interest_method'), 200, 'Interest method'))
+
+
 def inventory_fields(values):
     name = optional_text(values.get('name'), 200, 'Debt name')
     if not name:
@@ -60,9 +69,6 @@ def inventory_fields(values):
     status = values.get('status', 'active')
     if kind not in DEBT_TYPES or status not in ('active', 'paid_off'):
         raise ValueError('Choose a valid debt type and status.')
-    term = values.get('remaining_term_months', '').strip()
-    if term and (not re.fullmatch(r'\d{1,9}', term) or int(term) > 2147483647):
-        raise ValueError('Remaining term must be a nonnegative whole number of months.')
     purchases = values.get('new_purchases_expected', 'no')
     if purchases not in ('no', 'yes', 'unknown'):
         raise ValueError('Choose a valid new-purchase assumption.')
@@ -70,12 +76,10 @@ def inventory_fields(values):
         apr_units=parse_apr(values.get('apr', '')),
         minimum_payment_cents=parse_net_cents(values.get('minimum_payment', '')),
         next_due_date=optional_date(values.get('next_due_date', ''), 'next payment due date'),
-        original_amount_cents=parse_net_cents(values.get('original_amount', '')),
-        remaining_term_months=int(term) if term else None,
         promotional_apr_units=parse_apr(values.get('promotional_apr', '')),
         promotional_expiration=optional_date(values.get('promotional_expiration', ''), 'promotional expiration date'),
         prepayment_notes=optional_text(values.get('prepayment_notes'), 2000, 'Prepayment restrictions'),
-        interest_method=optional_text(values.get('interest_method'), 200, 'Interest method'),
+        **loan_terms(values),
         new_purchases_expected=({'no': False, 'yes': True, 'unknown': None}[purchases] if kind == 'credit_card' else None))
 
 

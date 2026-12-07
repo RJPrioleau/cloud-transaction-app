@@ -5,7 +5,9 @@ import json
 from sqlalchemy import or_, select
 
 from bill_models import BillOccurrence, BillSchedule, SubscriptionChange, SubscriptionSchedule
-from bill_repository import create_bill, validate_bill
+from bill_repository import create_bill, update_bill, validate_bill
+from bill_funding_models import BillPaymentFeeOverride, BillSetAside, SentBillPayment
+from debt_models import DebtBillLink
 from recurring_dates import scheduled_dates
 from monthly_bill_repository import materialize_monthly_bills
 from debt_repository import paid_off_bill_schedules
@@ -19,6 +21,35 @@ def schedule_snapshot(schedule):
                         "funding_buffer_days", "payment_account_id", "state",
                         "covered_by_bill_id", "coverage_label")
             for value in [getattr(schedule, key)]}
+
+
+def convert_bill_schedule(session, bill, schedule, *, confirmed=False):
+    if not confirmed:
+        raise ValueError("Confirm the change to a recurring subscription.")
+    charges = session.scalars(select(BillOccurrence).where(
+        BillOccurrence.bill_schedule_id == schedule.id)).all()
+    keys = [f"bill:{charge.id}" for charge in charges]
+    prefix = f"{schedule.frequency}:{schedule.id}:"
+    has_schedule_history = (schedule.last_owed_month is not None
+                            or any(charge.amount_confirmed_at for charge in charges)
+                            or session.scalar(select(DebtBillLink.id).where(DebtBillLink.bill_schedule_id == schedule.id)))
+    if has_schedule_history or any(session.scalar(select(model.bill_key).where(
+            or_(model.bill_key.in_(keys), model.bill_key.startswith(prefix, autoescape=True))).limit(1))
+            for model in (BillSetAside, SentBillPayment, BillPaymentFeeOverride)):
+        raise ValueError("This recurring bill already has planning or payment history and cannot change type.")
+    for charge in charges:
+        charge.bill_schedule_id = charge.bill_month = charge.amount_basis = None
+        update_bill(session, charge, charge.name, charge.amount_cents, charge.due_date,
+                    charge.funding_buffer_days, "subscription", charge.payment_account_id)
+    converted = configure_schedule(
+        session, bill, schedule.frequency, schedule.starting_estimate_cents, schedule.anchor_date,
+        confirmed=True, name=schedule.name, funding_buffer_days=schedule.funding_buffer_days,
+        payment_account_id=schedule.payment_account_id)
+    converted.default_fee_cents = schedule.default_fee_cents
+    for charge in charges:
+        charge.subscription_schedule_id = converted.id
+    session.delete(schedule)
+    session.flush()
 
 
 def configure_schedule(session, bill, frequency, amount_cents, anchor_date, state="active",

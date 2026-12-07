@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Track bill as debt</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; margin: 2rem auto; max-width: 54rem; padding: 0 1rem; }
+    label { display: block; margin: .65rem 0; }
+    input, select, button { font: inherit; padding: .35rem; }
+    [role="alert"] { color: #a00; }
+  </style>
+</head>
+<body>
+  {% include 'workspace_nav.html' %}
+  <p><a href="{{ url_for('bills.index') }}">Back to Bills</a></p>
+  <h1>Track {{ bill.name }} as debt</h1>
+  <p>Regular payment: <strong>${{ money(regular) }}</strong> · Bill due date: <strong>{{ bill.due_date }}</strong></p>
+  {% if bill.payment_account %}<p>Payment account: {{ bill.payment_account.name }}</p>{% endif %}
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  <form method="post">
+    <input type="hidden" name="token" value="{{ token }}">
+    <label>Debt type <select name="debt_type" required>
+      <option value="">Choose a type</option>
+      {% for id, label in kinds.items() %}<option value="{{ id }}"{% if values.get('debt_type') == id %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select></label>
+    <label>Lender-required payment ($) <input name="minimum_payment" inputmode="decimal" value="{{ values.get('minimum_payment', '') }}"></label>
+    <label>APR (%) <input name="apr" inputmode="decimal" value="{{ values.get('apr', '') }}"></label>
+    <label>Original loan amount ($) <input name="original_amount" inputmode="decimal" value="{{ values.get('original_amount', '') }}"></label>
+    <label>Remaining term (whole months) <input name="remaining_term_months" inputmode="numeric" value="{{ values.get('remaining_term_months', '') }}"></label>
+    <label>Interest calculation method <input name="interest_method" maxlength="200" placeholder="e.g. Daily simple interest" value="{{ values.get('interest_method', '') }}"></label>
+    <label>Current lender balance ($) <input name="balance" inputmode="decimal" value="{{ values.get('balance', '') }}"></label>
+    <label>Balance as of <input type="date" name="balance_date" max="{{ today }}" value="{{ values.get('balance_date', today) }}"></label>
+    <label>Balance source (optional) <input name="balance_note" maxlength="500" value="{{ values.get('balance_note', '') }}"></label>
+    {% if not bill.bill_schedule_id %}
+    <label><input type="checkbox" name="make_monthly" value="yes" required> Repeat this bill monthly from its existing due date.</label>
+    {% endif %}
+    <label><input type="checkbox" name="confirm" value="yes" required> Confirm this bill is the regular monthly payment for the debt.</label>
+    <button>Save debt and link existing bill</button>
+  </form>
+</body>
+</html>

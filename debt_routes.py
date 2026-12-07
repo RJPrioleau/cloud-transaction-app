@@ -16,7 +16,7 @@ from debt_models import DebtAccount, DebtBillLink, DebtBillChange
 from bill_models import BillSchedule
 from debt_bill_repository import save_debt_bill_link
 from debt_repository import (DEBT_TYPES, apr_text, cleared_debt_payments, create_debt, debt_history,
-    latest_debt_balances, optional_date, record_debt_balance, parse_apr)
+    latest_debt_balances, loan_terms, optional_date, record_debt_balance, parse_apr)
 from debt_calculations import fixed_payment_projection
 from debt_comparison_export import comparison_workbook
 from debt_strategy import compare_strategies
@@ -261,6 +261,13 @@ def inventory(debt_id=None):
                         abort(404)
                     if request.form.get('confirm') != 'yes':
                         raise ValueError('Confirm saving these debt facts and any balance history.')
+                    if request.form.get('action') == 'loan_terms':
+                        if debt is None:
+                            abort(400)
+                        for field, value in loan_terms(request.form).items():
+                            setattr(debt, field, value)
+                        session.pop(key, None)
+                        return redirect(url_for('debts.inventory', debt_id=debt.id), code=303)
                     if debt is None:
                         debt = create_debt(db, request.form, request_key=token)
                     amount = parse_net_cents(request.form.get('balance', ''))

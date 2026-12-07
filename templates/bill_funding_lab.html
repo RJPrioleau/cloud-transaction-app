@@ -25,6 +25,12 @@
     .notice { padding: .7rem; background: #fff4dc; }
     [role=status] { padding: .7rem; background: #dff2e8; }
     small { display: block; }
+    .bill-actions { margin-top: .45rem; }
+    .bill-actions > summary { color: #18594d; cursor: pointer; width: fit-content; }
+    .bill-action-list { display: grid; gap: .55rem; margin-top: .55rem; padding: .65rem .75rem;
+      border: 1px solid #ccdbd7; border-radius: .4rem; background: white; }
+    .bill-action-list summary { cursor: pointer; }
+    .bill-action-list form { display: grid; gap: .55rem; margin-top: .55rem; }
   </style>
 </head>
 <body>
@@ -132,65 +138,123 @@
     <small>${{ money(payment.payment_cents) }} payment + ${{ money(payment.fee_cents) }} fee</small>
     {% endif %}
     {% endmacro %}
+    {% macro bill_actions(row, id=none) %}
+    {% if not row.sent %}
+    <details class="bill-actions">
+      <summary aria-label="Actions for {{ row.name }}">Actions</summary>
+      <div class="bill-action-list">
+        {% if row.annual_target and row.renewal_remaining and not row.conflict and not row.sent %}
+        <details>
+          <summary>Already funded elsewhere</summary>
+          <form method="post" class="controls">
+            <input type="hidden" name="token" value="{{ token }}">
+            <input type="hidden" name="version" value="{{ plan.version }}">
+            <input type="hidden" name="bill_key" value="{{ row.key }}">
+            <label>Account holding ${{ money(row.renewal_remaining) }}
+              <select name="reserve_account" required>
+                <option value="">Choose account</option>
+                {% for account_id, account in plan.accounts.items() if account_id != id %}
+                <option value="{{ account_id }}">{{ account.name }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <label><input type="checkbox" name="override" value="yes"> Use protected money for this renewal, if applicable.</label>
+            <label><input type="checkbox" name="confirm_reserve" value="yes" required> Reserve this existing money for this renewal only.</label>
+            <button name="action" value="reserve_annual_renewal">Reserve existing funds</button>
+          </form>
+        </details>
+        {% endif %}
+        {% if row.debt_plan_editable %}{{ debt_plan_form(row) }}{% endif %}
+        {{ payment_fee_form(row) }}
+        {% if row.excess and not row.sent %}
+        <form method="post">
+          <input type="hidden" name="token" value="{{ token }}">
+          <input type="hidden" name="version" value="{{ plan.version }}">
+          <input type="hidden" name="destination" value="{{ id }}">
+          <input type="hidden" name="bill_key" value="{{ row.key }}">
+          <button name="action" value="release_debt_excess">Release ${{ money(row.excess) }} excess for {{ row.name }}</button>
+        </form>
+        {% endif %}
+        {% if row.assigned and not row.sent and not row.renewal_remaining and not row.conflict and not row.off_account_reserves and ((not row.debt_plan and not row.annual) or row.amount_cents) %}
+        <details>
+          <summary>Record payment sent</summary>
+          <form method="post" class="controls">
+            <input type="hidden" name="token" value="{{ token }}">
+            <input type="hidden" name="version" value="{{ plan.version }}">
+            <input type="hidden" name="destination" value="{{ id }}">
+            <input type="hidden" name="bill_key" value="{{ row.key }}">
+            <label class="field">Amount sent ($)<input name="sent_amount" inputmode="decimal" value="{{ money(row.amount_cents or row.assigned) }}" {% if row.debt_plan or row.fee_cents or row.annual %}readonly{% endif %} required></label>
+            <label class="field">Date sent<input name="sent_date" type="date" value="{{ plan.today }}" max="{{ plan.today }}" required></label>
+            <button name="action" value="sent">Mark Sent from {{ plan.accounts[id].name }}</button>
+          </form>
+        </details>
+        {% endif %}
+      </div>
+    </details>
+    {% endif %}
+    {% endmacro %}
     {% if plan.unassigned %}
-    <ul>{% for row in plan.unassigned %}<li>{{ row.name }} · ${{ money(row.remaining) }} · due {{ row.due_date }}</li>{% endfor %}</ul>
-    {% for row in plan.unassigned if row.debt_plan_editable %}{{ debt_plan_form(row) }}{% endfor %}
-    {% for row in plan.unassigned if not row.sent %}{{ payment_fee_form(row) }}{% endfor %}
+    <ul>{% for row in plan.unassigned %}
+      <li>{{ row.name }} · ${{ money(row.remaining) }} · due {{ row.due_date }}
+        {{ bill_actions(row) }}
+      </li>
+    {% endfor %}</ul>
     {% endif %}
     {% for id, rows in plan.groups.items() %}
     {% set remaining = rows | rejectattr('sent') | rejectattr('conflict') | rejectattr('needs_review') | sum(attribute='remaining') %}
     <article>
       <h3>{{ plan.accounts[id].name }}</h3>
-      <form method="post" data-funding>
-        <input type="hidden" name="token" value="{{ token }}">
-        <input type="hidden" name="version" value="{{ plan.version }}">
-        <input type="hidden" name="destination" value="{{ id }}">
-        <div class="table-wrap"><table>
-          <thead><tr><th>Include bill</th><th>Due</th><th>Funding deadline</th><th>Needed</th><th>Set aside</th><th>Still needed</th></tr></thead>
-          <tbody>
-          {% for row in rows %}
-          <tr>
-            <td><label>
-              {% if row.remaining and not row.conflict and not row.sent %}<input type="checkbox" name="bill" value="{{ row.key }}" data-cents="{{ row.remaining }}" {% if not row.needs_review %}checked{% endif %}>{% endif %}
-              {{ row.name }}</label>
-              {% if row.earlier %}<small>Earlier cycle deadline</small>{% endif %}
-              {% if row.past_due %}<small>Past due. Include if it still needs funding.</small>{% endif %}
-              {% if row.conflict %}<small>Release the set-aside in the former destination before funding here.</small>{% endif %}
-              {% if row.virtual %}<small>Projected occurrence</small>{% endif %}
-              {% if row.confirmed_amount is not none %}<small>Confirmed amount</small>{% endif %}
-              {% if row.debt_plan %}
-              <small>Lender remaining due ${{ money(row.debt_plan.remaining) }} · Optional extra ${{ money(row.debt_plan.extra) }}</small>
-              {% endif %}
-              {% if row.fee_cents and not row.sent %}<small>Includes ${{ money(row.fee_cents) }} payment fee</small>{% endif %}
-              {% if row.annual_target and not row.sent %}
-              <small>Annual renewal ${{ money(row.amount_cents) }} · ${{ money(row.renewal_remaining) }} still needed for renewal</small>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Include bill</th><th>Due</th><th>Funding deadline</th><th>Needed</th><th>Set aside</th><th>Still needed</th></tr></thead>
+        <tbody>
+        {% for row in rows %}
+        <tr>
+          <td><label>
+            {% if row.remaining and not row.conflict and not row.sent %}<input type="checkbox" form="funding-{{ id }}" name="bill" value="{{ row.key }}" data-cents="{{ row.remaining }}" {% if not row.needs_review %}checked{% endif %}>{% endif %}
+            {{ row.name }}</label>
+            {% if row.earlier %}<small>Earlier cycle deadline</small>{% endif %}
+            {% if row.past_due %}<small>Past due. Include if it still needs funding.</small>{% endif %}
+            {% if row.conflict %}<small>Release the set-aside in the former destination before funding here.</small>{% endif %}
+            {% if row.virtual %}<small>Projected occurrence</small>{% endif %}
+            {% if row.confirmed_amount is not none %}<small>Confirmed amount</small>{% endif %}
+            {% if row.debt_plan %}
+            <small>Lender remaining due ${{ money(row.debt_plan.remaining) }} · Optional extra ${{ money(row.debt_plan.extra) }}</small>
+            {% endif %}
+            {% if row.fee_cents and not row.sent %}<small>Includes ${{ money(row.fee_cents) }} payment fee</small>{% endif %}
+            {% if row.annual_target and not row.sent %}
+            <small>Annual renewal ${{ money(row.amount_cents) }} · ${{ money(row.renewal_remaining) }} still needed for renewal</small>
             {% for allocation in row.off_account_reserves %}
             <small>${{ money(allocation.amount_cents) }} reserved in {{ plan.accounts[allocation.account_id].name }} for this renewal.</small>
             {% endfor %}
             {% if row.off_account_reserves and not row.renewal_remaining %}
             <small>When the funds reach the payment account, release these set-asides and reserve the money there before recording payment.</small>
             {% endif %}
-              {% endif %}
-            </td>
-            <td>{{ row.due_date }}</td><td>{{ row.deadline }}</td>
-            <td class="amount">
-              {% if row.annual_target and not row.sent %}
-                ${{ money(row.annual_target.target) }}
-                <small>{{ 'Renewal funding due this cycle' if row.annual_target.due_now else row.annual_target.month.strftime('%b %Y') + ' target' }}</small>
-              {% else %}${{ money(row.amount_cents) }}{% endif %}
-            </td><td class="amount">${{ money(row.assigned) }}</td>
-            <td class="amount">{% if row.sent and row.sent.cleared_at %}Cleared{% elif row.sent %}Sent{% elif row.remaining %}${{ money(row.remaining) }}{% elif row.annual_target and row.renewal_remaining %}Monthly target met{% elif row.debt_plan and not row.amount_cents %}No payment planned{% else %}Funded{% endif %}
-              {% if row.annual_target and row.remaining and not row.conflict and not row.sent %}
-              <label class="field">Set aside now ($)
-                <input name="annual_amount_{{ row.key }}" inputmode="decimal" value="{{ money(row.remaining) }}" data-annual-amount>
-              </label>
-              {% endif %}
-              {% if row.excess %}<small>${{ money(row.excess) }} above plan</small>{% endif %}
-            </td>
-          </tr>
-          {% endfor %}
-          </tbody>
-        </table></div>
+            {% endif %}
+            {{ bill_actions(row, id) }}
+          </td>
+          <td>{{ row.due_date }}</td><td>{{ row.deadline }}</td>
+          <td class="amount">
+            {% if row.annual_target and not row.sent %}
+              ${{ money(row.annual_target.target) }}
+              <small>{{ 'Renewal funding due this cycle' if row.annual_target.due_now else row.annual_target.month.strftime('%b %Y') + ' target' }}</small>
+            {% else %}${{ money(row.amount_cents) }}{% endif %}
+          </td><td class="amount">${{ money(row.assigned) }}</td>
+          <td class="amount">{% if row.sent and row.sent.cleared_at %}Cleared{% elif row.sent %}Sent{% elif row.remaining %}${{ money(row.remaining) }}{% elif row.annual_target and row.renewal_remaining %}Monthly target met{% elif row.debt_plan and not row.amount_cents %}No payment planned{% else %}Funded{% endif %}
+            {% if row.annual_target and row.remaining and not row.conflict and not row.sent %}
+            <label class="field">Set aside now ($)
+              <input form="funding-{{ id }}" name="annual_amount_{{ row.key }}" inputmode="decimal" value="{{ money(row.remaining) }}" data-annual-amount>
+            </label>
+            {% endif %}
+            {% if row.excess %}<small>${{ money(row.excess) }} above plan</small>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      <form method="post" id="funding-{{ id }}" data-funding>
+        <input type="hidden" name="token" value="{{ token }}">
+        <input type="hidden" name="version" value="{{ plan.version }}">
+        <input type="hidden" name="destination" value="{{ id }}">
         {% if rows | rejectattr('sent') | rejectattr('conflict') | sum(attribute='remaining') %}
         <p>Only enter money to keep here if you’re choosing to set it aside for these bills.</p>
         <div class="controls">
@@ -209,52 +273,6 @@
         <button>Confirm funding for {{ plan.accounts[id].name }}</button>
         {% endif %}
       </form>
-        {% for row in rows if row.annual_target and row.renewal_remaining and not row.conflict and not row.sent %}
-        <details>
-          <summary>Already funded elsewhere · {{ row.name }}</summary>
-          <form method="post" class="controls">
-            <input type="hidden" name="token" value="{{ token }}">
-            <input type="hidden" name="version" value="{{ plan.version }}">
-            <input type="hidden" name="bill_key" value="{{ row.key }}">
-            <label>Account holding ${{ money(row.renewal_remaining) }}
-              <select name="reserve_account" required>
-                <option value="">Choose account</option>
-                {% for account_id, account in plan.accounts.items() if account_id != id %}
-                <option value="{{ account_id }}">{{ account.name }}</option>
-                {% endfor %}
-              </select>
-            </label>
-            <label><input type="checkbox" name="override" value="yes"> Use protected money for this renewal, if applicable.</label>
-            <label><input type="checkbox" name="confirm_reserve" value="yes" required> Reserve this existing money for this renewal only.</label>
-            <button name="action" value="reserve_annual_renewal">Reserve existing funds</button>
-          </form>
-        </details>
-        {% endfor %}
-      {% for row in rows if row.debt_plan_editable %}{{ debt_plan_form(row) }}{% endfor %}
-      {% for row in rows if not row.sent %}{{ payment_fee_form(row) }}{% endfor %}
-      {% for row in rows if row.excess and not row.sent %}
-      <form method="post">
-        <input type="hidden" name="token" value="{{ token }}">
-        <input type="hidden" name="version" value="{{ plan.version }}">
-        <input type="hidden" name="destination" value="{{ id }}">
-        <input type="hidden" name="bill_key" value="{{ row.key }}">
-        <button name="action" value="release_debt_excess">Release ${{ money(row.excess) }} excess for {{ row.name }}</button>
-      </form>
-      {% endfor %}
-      {% for row in rows if row.assigned and not row.sent and not row.renewal_remaining and not row.conflict and not row.off_account_reserves and ((not row.debt_plan and not row.annual) or row.amount_cents) %}
-      <details>
-        <summary>Record payment sent for {{ row.name }}</summary>
-        <form method="post" class="controls">
-          <input type="hidden" name="token" value="{{ token }}">
-          <input type="hidden" name="version" value="{{ plan.version }}">
-          <input type="hidden" name="destination" value="{{ id }}">
-          <input type="hidden" name="bill_key" value="{{ row.key }}">
-          <label class="field">Amount sent ($)<input name="sent_amount" inputmode="decimal" value="{{ money(row.amount_cents or row.assigned) }}" {% if row.debt_plan or row.fee_cents or row.annual %}readonly{% endif %} required></label>
-          <label class="field">Date sent<input name="sent_date" type="date" value="{{ plan.today }}" max="{{ plan.today }}" required></label>
-          <button name="action" value="sent">Mark Sent from {{ plan.accounts[id].name }}</button>
-        </form>
-      </details>
-      {% endfor %}
     </article>
     {% else %}
       {% if not plan.unassigned %}<p>No bills in this funding window.</p>{% endif %}
@@ -379,7 +397,7 @@
         return match ? BigInt(match[1]) * 100n + BigInt((match[2] || '').padEnd(2, '0')) : null;
       }
       function refresh() {
-        const bills = form.querySelectorAll('input[data-cents]');
+        const bills = Array.from(form.elements).filter(control => control.matches('input[data-cents]'));
         let total = 0n;
         for (const bill of bills) {
           const maximum = BigInt(bill.dataset.cents);
@@ -401,6 +419,9 @@
         form.querySelector('button').disabled = total === 0n;
       }
       form.addEventListener('input', refresh);
+      for (const control of form.elements) {
+        if (!form.contains(control)) control.addEventListener('input', refresh);
+      }
       refresh();
     }
   </script>

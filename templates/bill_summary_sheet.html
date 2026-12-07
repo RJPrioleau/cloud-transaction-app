@@ -28,7 +28,7 @@
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}
   {% if message %}<p role="status">{{ message }}</p>{% endif %}
   {% if not has_debt_rows and not error %}
-  <p>No debt payments are scheduled for this month. <a href="/debts">Review Debt inventory</a> to add a debt and its due date or link its recurring bill.</p>
+  <p>No active debts are recorded. <a href="/debts">Review Debt inventory</a>.</p>
   {% endif %}
   {% if (entries or openings) and not error %}
   <form method="post">

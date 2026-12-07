@@ -14,7 +14,11 @@
   <a href="{{ lab_url or '/bills/lab' }}" {% if path.startswith('/bills/lab') or path == '/bills/funding' %}aria-current="page"{% endif %}>Bill Pay Lab</a>
   <a href="/imports/saved" {% if path.startswith('/imports') %}aria-current="page"{% endif %}>Saved CSV Imports</a>
   <a href="/accounts" {% if path.startswith('/accounts') %}aria-current="page"{% endif %}>Accounts</a>
-  <a href="/bills" {% if path.startswith('/bills') and not path.startswith('/bills/lab') and path != '/bills/funding' %}aria-current="page"{% endif %}>Bills</a>
+  <a href="/bills" {% if path.startswith('/bills') and not path.startswith('/bills/lab') and path not in ('/bills/funding', '/bills/sheets') %}aria-current="page"{% endif %}>Bills</a>
+  <a href="/debts" {% if path.startswith('/debts') %}aria-current="page"{% endif %}>Debts</a>
   <a href="/income" {% if path.startswith('/income') %}aria-current="page"{% endif %}>Income</a>
   <a href="/expenses" {% if path == '/expenses' %}aria-current="page"{% endif %}>Expenses</a>
+  {% if not config.get('SANDBOX_WORKSPACE') or config.get('SHEETS_TEST_WORKBOOK') %}
+  <a href="/bills/sheets" {% if path == '/bills/sheets' %}aria-current="page"{% endif %}>Monthly Summaries</a>
+  {% endif %}
 </nav>
