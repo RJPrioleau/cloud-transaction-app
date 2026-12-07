@@ -1,29 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="theme-fire">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Dashboard · Cloud Transaction App</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
     <style>
-        :root {
-            color-scheme: dark;
-            font-family: system-ui, sans-serif;
-            color: #f5f3f2;
-            background: #090909;
-            --surface: #171515;
-            --border: #483633;
-            --accent: #ff5038;
-            --primary: #c51f12;
-            --primary-hover: #d22617;
-        }
+        :root { font-family: system-ui, sans-serif; }
         body { margin: 0; }
         main { max-width: 68rem; margin: 0 auto; padding: 2rem clamp(1rem,4vw,2rem) 3rem; }
-        a { color: var(--accent); }
-        a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible {
-            outline: 3px solid var(--accent); outline-offset: 3px;
-        }
-        main .workspace-nav a { color: var(--accent); background: var(--surface); border-color: var(--border); }
-        main .workspace-nav a[aria-current] { color: #fff; background: var(--primary); border-color: var(--accent); }
         h1 { margin: 1.75rem 0 1rem; font-size: clamp(1.9rem,5vw,2.75rem); }
         h2 { margin: 0 0 1rem; font-size: 1.25rem; }
         .actions { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap: 1rem; }
@@ -44,9 +29,8 @@
         .upload-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap: .85rem; }
         label { display: block; font-weight: 600; margin-bottom: .35rem; }
         input, select, button { font: inherit; box-sizing: border-box; }
-        input, select { width: 100%; padding: .55rem; color: inherit; background: #100e0e; border: 1px solid #82615b; border-radius: .4rem; }
-        button { padding: .6rem 1rem; color: #fff; background: var(--primary); border: 0; border-radius: .4rem; font-weight: 600; cursor: pointer; }
-        button:hover { background: var(--primary-hover); }
+        input, select { width: 100%; padding: .55rem; }
+        button { padding: .6rem 1rem; }
         .links { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem 1.25rem; margin-top: 1rem; }
         .tools { margin-top: 1.6rem; }
         .tools ul { padding: 0; margin: 0; list-style: none; }

@@ -1,34 +1,33 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="theme-fire">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bill Pay Lab</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
   <style>
-    :root { color-scheme: light; color: #182729; background: #f3f6f5; font: 16px system-ui, sans-serif; }
+    :root { font: 16px system-ui, sans-serif; }
     body { margin: 0 auto; max-width: 68rem; padding: 1.5rem; }
-    a { color: #18594d; }
     nav, .controls { display: flex; gap: 1rem; align-items: end; flex-wrap: wrap; }
     [aria-current] { font-weight: 700; text-decoration-thickness: 3px; }
-    section, article { border: 1px solid #ccdbd7; background: white; border-radius: .75rem; padding: 1.2rem; margin: 1.25rem 0; }
-    article { background: #f8faf9; }
+    section, article { border: 1px solid var(--border); background: var(--surface); border-radius: .75rem; padding: 1.2rem; margin: 1.25rem 0; }
+    article { background: var(--surface-raised); }
     h2, h3 { margin-top: 0; }
     .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-    th, td { text-align: left; padding: .65rem; border-bottom: 1px solid #dee7e4; }
+    th, td { text-align: left; padding: .65rem; border-bottom: 1px solid var(--border); }
     .amount { white-space: nowrap; }
     .field { display: grid; gap: .25rem; }
     button, select, input:not([type=checkbox]) { font: inherit; padding: .4rem; max-width: 100%; }
-    button { border: 1px solid #18594d; border-radius: .35rem; background: #18594d; color: white; cursor: pointer; }
     button:disabled { opacity: .6; cursor: default; }
     .confirm { display: block; margin: .75rem 0; }
-    .notice { padding: .7rem; background: #fff4dc; }
-    [role=status] { padding: .7rem; background: #dff2e8; }
+    .notice { padding: .7rem; background: var(--warning-bg); color: var(--warning-text); }
+    [role=status] { padding: .7rem; background: var(--success-bg); color: var(--success-text); }
     small { display: block; }
     .bill-actions { margin-top: .45rem; }
-    .bill-actions > summary { color: #18594d; cursor: pointer; width: fit-content; }
+    .bill-actions > summary { color: var(--accent); cursor: pointer; width: fit-content; }
     .bill-action-list { display: grid; gap: .55rem; margin-top: .55rem; padding: .65rem .75rem;
-      border: 1px solid #ccdbd7; border-radius: .4rem; background: white; }
+      border: 1px solid var(--border); border-radius: .4rem; background: var(--surface); }
     .bill-action-list summary { cursor: pointer; }
     .bill-action-list form { display: grid; gap: .55rem; margin-top: .55rem; }
   </style>
