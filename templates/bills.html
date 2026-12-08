@@ -65,6 +65,8 @@
   {% if bill.bill_schedule_id %}
   <a class="bill-link primary" href="{{ url_for('bills.monthly', bill_id=bill.id) }}"
      aria-label="{{ 'Annual' if bill.bill_schedule.frequency == 'yearly' else 'Monthly' }} history and amount for {{ bill.name }}">History &amp; amount</a>
+  <a class="bill-link" href="{{ url_for('bills.monthly', bill_id=bill.id, _anchor='rename-bill') }}"
+     aria-label="Rename {{ bill.name }}">Rename</a>
   {% elif bill.subscription_schedule_id %}
   <a class="bill-link primary" href="{{ url_for('bills.recurrence', bill_id=bill.id) }}">Recurrence settings</a>
   {% else %}

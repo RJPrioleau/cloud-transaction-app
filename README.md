@@ -30,6 +30,8 @@ The monthly preview links to **Debt Snowball** in the same configured workbook. 
 
 On **Compare debt strategies**, run a comparison and choose **Download comparison (.xlsx)** to export the inputs, results, payoff order, monthly allocations, and rollover totals. The workbook freezes the allocation headers and the month and debt columns for scrolling.
 
+In **Bills**, use **Rename** on a recurring bill to update its schedule and upcoming charges. The bill keeps its payment history and any remembered Sheets category.
+
 In **Bills**, choose **Track as debt** to add debt details to an existing bill. The form reuses its name and due date and prefills the lender payment. Saving links the debt to the same monthly payment schedule and keeps payment and funding history. The bill appears under **Linked debt payments** and feeds the Debt Summary. A one-time bill requires explicit confirmation to make its existing due date a monthly anchor.
 
 Set `BUDGET_DEC_2026_CUTOVER` to the first December 2026 posting date that belongs in the new workbook's **DEC 26** tab. Earlier transactions follow their original annual routing, and the December expense plan uses the new tab. If the cutover is mid-month, December is omitted from three-full-month spending suggestions.

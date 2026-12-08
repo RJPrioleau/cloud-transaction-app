@@ -21,6 +21,15 @@
 {% if saved.frequency == 'yearly' %}<p>Future renewals use the latest confirmed renewal amount or the starting estimate.</p>
 {% elif not record.debt_plan %}<p>Each estimate uses confirmed amounts from that bill's previous three calendar months, rounded to the nearest cent (half up). Missing months are excluded; if none are confirmed, the starting estimate is used. Estimates never feed back into the average.</p>{% endif %}
 {% if saved.last_owed_month %}<p><strong>Last owed {{ 'renewal' if saved.frequency == 'yearly' else 'billing month' }}: {{ saved.last_owed_month.strftime('%B %Y') }}</strong></p>{% endif %}
+<form id="rename-bill" method="post">
+  <input type="hidden" name="token" value="{{ token }}">
+  <input type="hidden" name="action" value="rename">
+  <input type="hidden" name="previous_name" value="{{ saved.name }}">
+  <label>Recurring bill name
+    <input name="name" maxlength="200" value="{{ values.get('name', saved.name) }}" required>
+  </label>
+  <button type="submit">Save bill name</button>
+</form>
 <details{% if values.get('action') == 'stop_recurrence' and error %} open{% endif %}>
 <summary>{{ 'Change last owed month' if saved.last_owed_month else 'Stop future funding' }}</summary>
 <form method="post">

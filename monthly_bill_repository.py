@@ -15,6 +15,21 @@ def month_start(day):
     return day.replace(day=1)
 
 
+def rename_bill_schedule(session, schedule, name, previous_name, *, today=None):
+    name = name.strip()
+    if not name or len(name) > 200:
+        raise ValueError("Enter a bill name of 1–200 characters.")
+    result = session.execute(update(BillSchedule).where(
+        BillSchedule.id == schedule.id, BillSchedule.name == previous_name
+    ).values(name=name))
+    if result.rowcount != 1:
+        raise ValueError("The bill name changed. Review the current name before renaming it.")
+    session.execute(update(BillOccurrence).where(
+        BillOccurrence.bill_schedule_id == schedule.id,
+        BillOccurrence.due_date >= (today or date.today()),
+    ).values(name=name))
+
+
 def estimate_amount(session, schedule, target_month):
     link = session.scalar(select(DebtBillLink).where(DebtBillLink.bill_schedule_id == schedule.id))
     if link is not None:

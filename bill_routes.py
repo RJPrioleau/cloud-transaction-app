@@ -14,7 +14,9 @@ from budget_sheet import open_budget_worksheet, worksheet_write_lock
 from bill_repository import create_bill, update_bill, list_bills, set_subscription_state, recurring_payment_history
 from bill_models import BillOccurrence, BillSchedule, SubscriptionSchedule
 from subscription_repository import configure_schedule, convert_bill_schedule, outgoing_forecast
-from monthly_bill_repository import enable_monthly_bill, confirm_month_amount, amount_basis_text, stop_bill_schedule
+from monthly_bill_repository import (
+    enable_monthly_bill, confirm_month_amount, amount_basis_text, rename_bill_schedule, stop_bill_schedule,
+)
 from sqlalchemy import select, update
 from account_repository import latest_balances, list_accounts
 from account_models import PaymentAccount
@@ -341,6 +343,11 @@ def monthly(bill_id):
                         if saved is None:
                             raise ValueError("Use Edit to change the type of a one-time bill.")
                         convert_bill_schedule(db, record, saved, confirmed=request.form.get("confirm_convert") == "yes")
+                    elif action == "rename":
+                        if saved is None:
+                            raise ValueError("Use Edit to rename a one-time bill.")
+                        rename_bill_schedule(db, saved, request.form.get("name", ""),
+                                             request.form.get("previous_name", ""))
                     elif saved is None:
                         enable_monthly_bill(db, record, parse_net_cents(request.form.get("starting_estimate", "")),
                                             confirmed=request.form.get("confirm") == "yes",
@@ -359,6 +366,8 @@ def monthly(bill_id):
                 session.pop(token_key, None)
                 if action == "convert_subscription":
                     return redirect(url_for("bills.recurrence", bill_id=bill_id), code=303)
+                if action == "rename":
+                    return redirect(url_for("bills.index"), code=303)
                 return redirect(url_for("bills.monthly", bill_id=bill_id), code=303)
         except ValueError as invalid:
             error, status = str(invalid), 400

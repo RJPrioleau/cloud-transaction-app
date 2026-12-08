@@ -56,6 +56,33 @@ class MonthlyBillTests(unittest.TestCase):
             self.schedule = enable_monthly_bill(db, db.get(BillOccurrence, self.seed.id),
                                                 5000, confirmed=True, today=date(2027, 1, 1))
 
+    def test_rename_recurring_bill_preserves_schedule_and_payment_history(self):
+        self.enable()
+        with session_scope(self.engine) as db:
+            account = create_account(db, "Checking")
+            key = f"monthly:{self.schedule.id}:2027-04-01"
+            db.add(SentBillPayment(bill_key=key, active_key=key, occurrence_id=self.seed.id,
+                                   bill_name=self.seed.name, account_id=account.id,
+                                   amount_cents=5000, sent_date=date(2027, 4, 30)))
+            db.get(BillSchedule, self.schedule.id).sheets_category = "Utility category"
+        self.assertIn(b'#rename-bill', self.client.get("/bills").data)
+        page = self.client.get(self.path)
+        token = re.search(rb'name="token" value="([^"]+)"', page.data)[1].decode()
+        form = dict(token=token, action="rename", name="Renamed utility", previous_name=self.seed.name)
+        self.assertEqual(self.client.post(self.path, data=dict(form, previous_name="Stale")).status_code, 400)
+        with patch("monthly_bill_repository.date", wraps=date) as app_date:
+            app_date.today.return_value = date(2027, 4, 1)
+            self.assertEqual(self.client.post(self.path, data=form).status_code, 303)
+        self.assertIn(b"Renamed utility", self.client.get("/bills").data)
+        self.assertIn(b"Payment history", self.client.get(self.path).data)
+        with session_scope(self.engine) as db:
+            schedule = db.get(BillSchedule, self.schedule.id)
+            payment = db.scalar(select(SentBillPayment))
+            charge = db.get(BillOccurrence, self.seed.id)
+            self.assertEqual((schedule.name, schedule.sheets_category), ("Renamed utility", "Utility category"))
+            self.assertEqual((charge.name, charge.amount_cents), ("Renamed utility", 5000))
+            self.assertEqual((payment.occurrence_id, payment.bill_name), (charge.id, self.seed.name))
+
     def test_track_existing_bill_as_debt_reuses_schedule_and_recorded_payment(self):
         self.enable()
         original = self.confirm(2027, 4, 4500)
