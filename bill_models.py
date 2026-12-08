@@ -108,6 +108,7 @@ class SubscriptionSchedule(Base):
     covered_by_bill_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("bill_occurrences.id", ondelete="RESTRICT", use_alter=True))
     coverage_label: Mapped[str | None] = mapped_column(String(200))
     sheets_category: Mapped[str | None] = mapped_column(String(200))
+    requires_two_withdrawals: Mapped[bool] = mapped_column(Boolean, server_default="0")
     default_fee_cents: Mapped[int] = mapped_column(BigInteger, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 

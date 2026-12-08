@@ -60,6 +60,15 @@ class ImportRow(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
+class ImportReviewReopen(Base):
+    __tablename__ = 'import_review_reopens'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    row_id: Mapped[int] = mapped_column(ForeignKey('import_rows.id', ondelete='RESTRICT'))
+    previous_review_json: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
+
 class ImportEffect(Base):
     __tablename__ = 'import_effects'
     __table_args__ = (

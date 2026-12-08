@@ -4,21 +4,22 @@ from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import secrets
 
-from sqlalchemy import select, update
+from sqlalchemy import select, update, union
 
 from account_models import PaymentAccount
 from account_repository import latest_balances
 from bill_models import BillSchedule
 from bill_funding_models import (
     AnnualFundingSettings, BillClearanceUndo, BillPaymentFeeOverride, BillPaymentSheetReceipt,
-    BillSetAside, SentBillPayment,
+    BillSetAside, SentBillPayment, SplitBillWithdrawal,
 )
 from debt_models import DebtAccount, DebtBillLink, DebtCyclePlan
 from funding_checklist import checklist
 from income_models import OfficialPayDate
 from income_repository import net_amount_text
-from import_models import ImportMovement, ImportRow
+from import_models import ImportMovement, ImportRow, SavedImportSheetPost
 from import_repository import evidence
+from movement_review import MAX_CENTS
 from monthly_bill_repository import confirm_month_amount
 from transfer_repository import record_transfer
 
@@ -367,6 +368,8 @@ def mark_payment_sent(db, *, cycle, default_id, version, destination, bill_key, 
     row = next((row for row in plan["groups"].get(destination, []) if row["key"] == bill_key), None)
     if not row or row["sent"] or row["conflict"] or row["renewal_remaining"] or not row["assigned"]:
         raise ValueError("Choose a funded bill without a payment already marked Sent.")
+    if row["requires_two_withdrawals"]:
+        raise ValueError("Review both withdrawals before clearing this subscription.")
     if row["off_account_reserves"]:
         raise ValueError("Reserve the renewal in the payment account before marking it Sent.")
     if not amount or amount > row["assigned"]:
@@ -400,14 +403,77 @@ def payment_keys(payment):
     return keys
 
 
+def used_withdrawals():
+    return union(select(SentBillPayment.cleared_movement_id).where(SentBillPayment.cleared_movement_id.is_not(None)),
+                 select(SplitBillWithdrawal.movement_id))
+
+
 def withdrawal_query(payment):
-    used = select(SentBillPayment.cleared_movement_id).where(SentBillPayment.cleared_movement_id.is_not(None))
     return (select(ImportMovement, ImportRow).join(ImportRow, ImportRow.movement_id == ImportMovement.id)
             .where(ImportMovement.kind == "transaction", ImportMovement.account_id == payment.account_id,
                    ImportMovement.amount_cents == -payment.amount_cents,
                    ImportMovement.movement_date >= payment.sent_date,
                    ImportRow.bank_posted.is_(True), ImportRow.state.in_(("applied", "included")),
-                   ImportMovement.id.not_in(used)))
+                   ImportMovement.id.not_in(used_withdrawals())))
+
+
+def split_withdrawal_options(db, plan):
+    receipts = db.execute(select(ImportMovement, SavedImportSheetPost)
+        .join(SavedImportSheetPost, SavedImportSheetPost.movement_id == ImportMovement.id)
+        .where(ImportMovement.kind == "transaction", ImportMovement.amount_cents < 0,
+               ImportMovement.movement_date <= plan["today"],
+               SavedImportSheetPost.outcome.in_(("added", "existing")),
+               ImportMovement.id.not_in(used_withdrawals()))
+        .order_by(ImportMovement.movement_date, ImportMovement.id)).all()
+    by_bill = defaultdict(list)
+    for movement, receipt in receipts:
+        by_bill[movement.account_id, movement.movement_date.replace(day=1),
+                receipt.category.strip().casefold()].append((movement, receipt))
+    options = {}
+    for account_id, rows in plan["groups"].items():
+        for row in rows:
+            if row["sent"] or row["conflict"] or row["annual"] or row["debt_link_id"] or not row["occurrence_id"]:
+                continue
+            candidates = by_bill[account_id, row["due_date"].replace(day=1), row["name"].strip().casefold()]
+            if len(candidates) >= 2 or row["requires_two_withdrawals"]:
+                options[row["key"]] = candidates
+    return options
+
+
+def clear_posted_split(db, *, cycle, default_id, version, destination, bill_key, movement_ids, confirmed):
+    if not confirmed:
+        raise ValueError("Confirm that the selected withdrawals fully settled this bill.")
+    if len(movement_ids) < 2 or len(set(movement_ids)) != len(movement_ids):
+        raise ValueError("Choose at least two different withdrawals.")
+    plan = locked_plan(db, cycle, default_id, version)
+    row = next((row for row in plan["groups"].get(destination, []) if row["key"] == bill_key), None)
+    if row and row["requires_two_withdrawals"] and len(movement_ids) != 2:
+        raise ValueError("Choose exactly two withdrawals for this subscription.")
+    candidates = split_withdrawal_options(db, plan).get(bill_key, ())
+    selected = [(movement, receipt) for movement, receipt in candidates if movement.id in movement_ids]
+    if row is None or len(selected) != len(movement_ids):
+        raise ValueError("Choose unused withdrawals already in Sheets for this bill and payment account.")
+    destinations = {(receipt.workbook_id, receipt.worksheet, receipt.category) for _, receipt in selected}
+    if len(destinations) != 1:
+        raise ValueError("Choose withdrawals posted to the same worksheet and Budget Name.")
+    workbook, worksheet, category = destinations.pop()
+    total = sum(-movement.amount_cents for movement, _ in selected)
+    if total > MAX_CENTS:
+        raise ValueError("The selected withdrawals exceed the supported amount.")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    payment = SentBillPayment(bill_key=bill_key, active_key=bill_key, occurrence_id=row["occurrence_id"],
+        bill_name=row["name"], account_id=destination, amount_cents=total, sent_date=selected[0][0].movement_date,
+        cleared_movement_id=selected[-1][0].id, cleared_at=now, sheets_workbook_id=workbook)
+    db.add(payment)
+    db.flush()
+    for movement, _ in selected:
+        db.add(SplitBillWithdrawal(payment_id=payment.id, movement_id=movement.id))
+    year = 2027 if worksheet == "DEC 26" else selected[0][0].movement_date.year
+    db.add(BillPaymentSheetReceipt(payment_id=payment.id, workbook=f"{year} budget workbook",
+                                   worksheet=worksheet, category=category))
+    for allocation in plan["active"]:
+        if allocation.account_id == destination and allocation.bill_key in payment_keys(payment):
+            allocation.released_at = now
 
 
 def withdrawal_suggestions(db, plan):

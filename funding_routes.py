@@ -6,17 +6,18 @@ import secrets
 from threading import Lock
 
 from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from database import create_database_engine, session_scope
 from budget_sheet import WorksheetConflict, open_budget_worksheet, post_cleared_payment
-from bill_funding_models import BillPaymentSheetReceipt, SentBillPayment
+from bill_funding_models import BillPaymentSheetReceipt, SentBillPayment, SplitBillWithdrawal
 from bill_funding_lab import (
-    bill_amount_review_rows, clear_sent_payment, confirm_cycle_bill_amounts, confirm_funding,
+    bill_amount_review_rows, clear_posted_split, clear_sent_payment, confirm_cycle_bill_amounts, confirm_funding,
     debt_extra_options, funding_plan, mark_payment_sent, release_funding,
     release_debt_excess, reserve_annual_renewal, save_annual_savings_account, save_debt_cycle_plan, save_payment_fee_override,
     undo_clearance, undo_payment_sent,
-    withdrawal_suggestions,
+    split_withdrawal_options, withdrawal_suggestions,
 )
 from funding_checklist import checklist, transfer_totals
 from income_repository import net_amount_text, parse_net_cents
@@ -122,6 +123,9 @@ def payment_sheet(payment_id):
     engine = create_database_engine(current_app.config.get('DATABASE_URL'))
     try:
         with session_scope(engine) as db:
+            if db.scalar(select(SplitBillWithdrawal.movement_id).where(
+                SplitBillWithdrawal.payment_id == payment_id).limit(1)):
+                return redirect(url_for('funding.lab', _anchor='posted-sheets'), code=303)
             entry = cleared_sheet_entry(db, payment_id)
             receipt = db.get(BillPaymentSheetReceipt, payment_id)
     except ValueError as invalid:
@@ -309,6 +313,11 @@ def lab():
                     elif action == 'undo_sent':
                         undo_payment_sent(db, payment_id=request.form.get('payment_id'), **review)
                         message = 'Sent entry undone. The set-aside is still available for this bill.'
+                    elif action == 'clear_posted_split':
+                        clear_posted_split(db, destination=request.form.get('destination'),
+                            bill_key=request.form.get('bill_key'), movement_ids=request.form.getlist('split_movement'),
+                            confirmed=request.form.get('confirm_split') == 'yes', **review)
+                        message = 'Bill cleared using withdrawals already in Sheets. The set-aside was released.'
                     elif action == 'clear':
                         clear_sent_payment(db, payment_id=request.form.get('payment_id'),
                                            movement_id=request.form.get('movement_id'), **review)
@@ -338,9 +347,10 @@ def lab():
         with session_scope(engine) as db:
             plan = funding_plan(db, cycle, default_id)
             withdrawals = withdrawal_suggestions(db, plan)
+            split_options = split_withdrawal_options(db, plan)
         return render_template('bill_funding_lab.html', plan=plan, cycle=cycle, default_id=default_id,
                                token=token, error=error, message=session.pop('bill_lab_message', None),
-                               withdrawals=withdrawals, money=net_amount_text), 400 if error else 200
+                               withdrawals=withdrawals, split_options=split_options, money=net_amount_text), 400 if error else 200
     except SQLAlchemyError as unavailable:
         current_app.logger.error('Bill Pay Lab database unavailable (%s)', type(unavailable).__name__)
         return 'Bill Pay Lab is unavailable. Check the database connection and migration status.', 503

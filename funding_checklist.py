@@ -46,7 +46,8 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
     rows = []
 
     def add(key, name, amount, due, buffer, account_id, basis, virtual=False, confirmed_amount=None,
-            occurrence_id=None, debt_link=None, bill_month=None, default_fee=0, annual=False, bill_schedule_id=None):
+            occurrence_id=None, debt_link=None, bill_month=None, default_fee=0, annual=False, bill_schedule_id=None,
+            requires_two_withdrawals=False):
         deadline = due - timedelta(days=buffer)
         carried_renewal = annual and (key in active_annual_keys or f'bill:{occurrence_id}' in active_annual_keys)
         if deadline > (annual_cutoff if annual else cutoff) or (
@@ -69,7 +70,7 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
             account_id=account_id, account_name=names.get(account_id) if account_id else None,
             basis=basis, virtual=virtual, confirmed_amount=confirmed_gross, occurrence_id=occurrence_id,
             bill_schedule_id=bill_schedule_id, statement_estimate=statement_estimate,
-            statement_confirmed=statement_confirmed,
+            statement_confirmed=statement_confirmed, requires_two_withdrawals=requires_two_withdrawals,
             default_fee=default_fee, fee_override=override, fee_cents=fee if
                 (amount if confirmed_amount is None else confirmed_amount) else 0,
             debt_link_id=debt_link.id if debt_link else None, bill_month=bill_month, annual=annual,
@@ -99,7 +100,8 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
         add(key, charge.name, amount, charge.due_date, charge.funding_buffer_days, charge.payment_account_id,
             basis, confirmed_amount=charge.amount_cents if charge.amount_confirmed_at else None, occurrence_id=charge.id,
             debt_link=plan, bill_month=charge.bill_month, default_fee=setting.default_fee_cents,
-            annual=getattr(setting, 'frequency', None) == 'yearly', bill_schedule_id=charge.bill_schedule_id)
+            annual=getattr(setting, 'frequency', None) == 'yearly', bill_schedule_id=charge.bill_schedule_id,
+            requires_two_withdrawals=getattr(setting, 'requires_two_withdrawals', False))
 
     def dates(schedule, frequency):
         # Funding deadlines, not due dates, define eligibility. Generate far enough
@@ -135,7 +137,8 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
             if (schedule.id, due) not in subscription_seen:
                 add(f'subscription:{schedule.id}:{due}', schedule.name, schedule.amount_cents, due,
                     schedule.funding_buffer_days, schedule.payment_account_id, 'Scheduled subscription', virtual=True,
-                    default_fee=schedule.default_fee_cents, annual=schedule.frequency == 'yearly')
+                    default_fee=schedule.default_fee_cents, annual=schedule.frequency == 'yearly',
+                    requires_two_withdrawals=schedule.requires_two_withdrawals)
     rows.sort(key=lambda r: (r['past_due'], r['deadline'], r['due_date'], r['name'], r['key']))
     version = sha256(json.dumps(
         dict(payday=payday, cutoff=cutoff, rows=rows), default=str, sort_keys=True

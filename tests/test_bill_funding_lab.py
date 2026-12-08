@@ -10,14 +10,14 @@ from sqlalchemy.exc import OperationalError
 from account_models import AccountTransfer, PaymentAccount
 from account_repository import create_account, latest_balances, record_balance
 from bill_funding_lab import clear_sent_payment, confirm_funding, funding_plan, mark_payment_sent
-from bill_funding_models import AnnualFundingSettings, BillSetAside, SentBillPayment
+from bill_funding_models import AnnualFundingSettings, BillSetAside, SentBillPayment, SplitBillWithdrawal
 from bill_repository import create_bill
 from database import session_scope
 from debt_bill_repository import save_debt_bill_link
 from debt_repository import create_debt
 from debt_models import DebtCyclePlan
 from funding_routes import funding
-from import_models import ImportMovement, ImportRow
+from import_models import ImportMovement, ImportRow, SavedImportSheetPost
 from import_repository import apply_row, save_import
 from income_repository import create_income_source, create_official_pay_date
 from monthly_bill_repository import confirm_month_amount, enable_monthly_bill
@@ -60,6 +60,49 @@ class BillFundingLabTests(unittest.TestCase):
     def token(self):
         with self.client.session_transaction() as cookie:
             return cookie["bill_lab_token"]
+
+    def test_clear_bill_with_two_withdrawals_already_in_sheets(self):
+        with session_scope(self.engine) as db:
+            bill = create_bill(db, "Example split", 4400, self.today, 0, kind="subscription",
+                               payment_account_id=self.destination)
+            schedule = configure_schedule(db, bill, "monthly", 4393, self.today, confirmed=True)
+            schedule.requires_two_withdrawals = True
+            key = f"subscription:{schedule.id}:{self.today}"
+            db.add(BillSetAside(bill_key=key, bill_name=bill.name, account_id=self.destination,
+                               amount_cents=4400, kept_cents=4400))
+            batch, _ = save_import(db, db.get(PaymentAccount, self.destination), "split.csv", csv_bytes([
+                [str(self.today), "Example part A", "WITHDRAWAL", "-13.98", "36.02", "Posted"],
+                [str(self.today), "Example part B", "WITHDRAWAL", "-29.95", "6.07", "Posted"],
+                [str(self.today), "Other candidate", "WITHDRAWAL", "-5.00", "1.07", "Posted"],
+            ]))
+            balance_id = latest_balances(db)[self.destination].id
+            movement_ids = []
+            for row in db.scalars(select(ImportRow).where(ImportRow.batch_id == batch.id).order_by(ImportRow.id)).all():
+                reviewed = apply_row(db, row.id, confirmed=True, today=self.today,
+                                     same_day={self.destination: "included"},
+                                     expected_versions={self.destination: balance_id})
+                movement_ids.append(reviewed.movement_id)
+                db.add(SavedImportSheetPost(movement_id=reviewed.movement_id, row_id=row.id,
+                                           workbook_id="example", worksheet="DEC 26",
+                                           category=bill.name, outcome="added"))
+        self.assertIn(b"Clear with multiple withdrawals already in Sheets", self.client.get(self.path).data)
+        form = dict(token=self.token(), version=self.plan()["version"], destination=self.destination,
+                    action="clear_posted_split", bill_key=key, split_movement=movement_ids, confirm_split="yes")
+        with patch("funding_routes.open_budget_worksheet", side_effect=AssertionError("Unexpected Sheets access")):
+            for invalid in (movement_ids[:1], movement_ids):
+                self.assertEqual(self.client.post(self.path, data=dict(form, split_movement=invalid)).status_code, 400)
+            self.assertEqual(self.client.post(self.path, data=dict(form, split_movement=movement_ids[:2],
+                                                                  confirm_split="")).status_code, 400)
+            self.assertEqual(self.client.post(self.path, data=dict(form, split_movement=movement_ids[:2])).status_code, 303)
+            payment, receipt = self.plan()["posted_sheets"][0]
+            response = self.client.get(f"{self.path}/payments/{payment.id}/sheets")
+            self.assertEqual(response.status_code, 303)
+        self.assertEqual((payment.amount_cents, receipt.worksheet), (4393, "DEC 26"))
+        self.assertIsNotNone(payment.cleared_at)
+        with session_scope(self.engine) as db:
+            self.assertCountEqual(db.scalars(select(SplitBillWithdrawal.movement_id)).all(), movement_ids[:2])
+            self.assertIsNotNone(db.scalar(select(BillSetAside)).released_at)
+            self.assertEqual(latest_balances(db)[self.destination].id, balance_id)
 
     def test_cycle_review_confirms_only_entered_amounts(self):
         keys = {}

@@ -94,6 +94,15 @@ class BillClearanceUndo(Base):
     undone_at: Mapped[datetime] = mapped_column(DateTime)
 
 
+class SplitBillWithdrawal(Base):
+    __tablename__ = "split_bill_withdrawals"
+
+    movement_id: Mapped[str] = mapped_column(
+        ForeignKey("import_movements.id", ondelete="RESTRICT"), primary_key=True)
+    payment_id: Mapped[int] = mapped_column(
+        ForeignKey("sent_bill_payments.id", ondelete="RESTRICT"), index=True)
+
+
 class BillPaymentSheetReceipt(Base):
     __tablename__ = "bill_payment_sheet_receipts"
 

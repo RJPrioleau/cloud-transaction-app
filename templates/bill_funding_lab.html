@@ -142,6 +142,27 @@
     <details class="bill-actions">
       <summary aria-label="Actions for {{ row.name }}">Actions</summary>
       <div class="bill-action-list">
+        {% if row.requires_two_withdrawals and split_options.get(row.key, [])|length < 2 %}
+        <p>{{ split_options.get(row.key, [])|length }} of 2 withdrawals found in Sheets.</p>
+        {% endif %}
+        {% if split_options.get(row.key, [])|length >= 2 %}
+        <details>
+          <summary>Clear with multiple withdrawals already in Sheets</summary>
+          <form method="post">
+            <input type="hidden" name="token" value="{{ token }}">
+            <input type="hidden" name="version" value="{{ plan.version }}">
+            <input type="hidden" name="bill_key" value="{{ row.key }}">
+            <input type="hidden" name="destination" value="{{ id }}">
+            <p>Planned amount ${{ money(row.amount_cents) }}. {% if row.requires_two_withdrawals %}Select both withdrawals that settled this subscription.{% else %}Select the withdrawals that fully settled this bill.{% endif %}</p>
+            {% for movement, receipt in split_options[row.key] %}
+            <label><input type="checkbox" name="split_movement" value="{{ movement.id }}">
+              {{ movement.movement_date }} · ${{ money(-movement.amount_cents) }} · {{ receipt.category }} · {{ receipt.worksheet }}</label>
+            {% endfor %}
+            <label><input type="checkbox" name="confirm_split" value="yes" required> These withdrawals fully paid this bill.</label>
+            <button name="action" value="clear_posted_split">Mark cleared</button>
+          </form>
+        </details>
+        {% endif %}
         {% if row.annual_target and row.renewal_remaining and not row.conflict and not row.sent %}
         <details>
           <summary>Already funded elsewhere</summary>
@@ -174,7 +195,7 @@
           <button name="action" value="release_debt_excess">Release ${{ money(row.excess) }} excess for {{ row.name }}</button>
         </form>
         {% endif %}
-        {% if row.assigned and not row.sent and not row.renewal_remaining and not row.conflict and not row.off_account_reserves and ((not row.debt_plan and not row.annual) or row.amount_cents) %}
+        {% if row.assigned and not row.requires_two_withdrawals and not row.sent and not row.renewal_remaining and not row.conflict and not row.off_account_reserves and ((not row.debt_plan and not row.annual) or row.amount_cents) %}
         <details>
           <summary>Record payment sent</summary>
           <form method="post" class="controls">
@@ -347,7 +368,7 @@
   </section>
   {% endif %}
   {% if plan.posted_sheets %}
-  <section>
+  <section id="posted-sheets">
     <h2>Posted to Sheets</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>Bill</th><th>Amount</th><th>Workbook</th><th>Worksheet</th><th>Category</th><th></th></tr></thead>
