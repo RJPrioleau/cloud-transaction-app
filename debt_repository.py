@@ -61,6 +61,24 @@ def loan_terms(values):
                 interest_method=optional_text(values.get('interest_method'), 200, 'Interest method'))
 
 
+def payment_terms(values):
+    cadence = values.get('payment_frequency', 'monthly')
+    amount = parse_net_cents(values.get('minimum_payment', ''))
+    due = optional_date(values.get('next_due_date', ''), 'next payment due date')
+    if cadence == 'monthly':
+        return dict(minimum_payment_cents=amount, next_due_date=due,
+                    biweekly_payment_cents=None, biweekly_last_due_date=None)
+    if cadence != 'biweekly':
+        raise ValueError('Choose a valid payment frequency.')
+    if not amount or due is None:
+        raise ValueError('Enter a positive payment amount and a due date for an every-two-weeks schedule.')
+    last_due = optional_date(values.get('biweekly_last_due_date', ''), 'last installment due date')
+    if last_due and (last_due < due or (last_due - due).days % 14):
+        raise ValueError('The last installment must fall on the every-two-weeks schedule.')
+    return dict(minimum_payment_cents=None, next_due_date=due,
+                biweekly_payment_cents=amount, biweekly_last_due_date=last_due)
+
+
 def inventory_fields(values):
     name = optional_text(values.get('name'), 200, 'Debt name')
     if not name:
@@ -74,8 +92,7 @@ def inventory_fields(values):
         raise ValueError('Choose a valid new-purchase assumption.')
     return dict(name=name, debt_type=kind, status=status,
         apr_units=parse_apr(values.get('apr', '')),
-        minimum_payment_cents=parse_net_cents(values.get('minimum_payment', '')),
-        next_due_date=optional_date(values.get('next_due_date', ''), 'next payment due date'),
+        **payment_terms(values),
         promotional_apr_units=parse_apr(values.get('promotional_apr', '')),
         promotional_expiration=optional_date(values.get('promotional_expiration', ''), 'promotional expiration date'),
         prepayment_notes=optional_text(values.get('prepayment_notes'), 2000, 'Prepayment restrictions'),

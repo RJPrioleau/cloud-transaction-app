@@ -16,7 +16,7 @@ from debt_models import DebtAccount, DebtBillLink, DebtBillChange
 from bill_models import BillSchedule
 from debt_bill_repository import save_debt_bill_link
 from debt_repository import (DEBT_TYPES, apr_text, cleared_debt_payments, create_debt, debt_history,
-    latest_debt_balances, loan_terms, optional_date, record_debt_balance, parse_apr)
+    latest_debt_balances, loan_terms, optional_date, payment_terms, record_debt_balance, parse_apr)
 from debt_calculations import fixed_payment_projection
 from debt_comparison_export import comparison_workbook
 from debt_strategy import compare_strategies
@@ -265,6 +265,19 @@ def inventory(debt_id=None):
                         if debt is None:
                             abort(400)
                         for field, value in loan_terms(request.form).items():
+                            setattr(debt, field, value)
+                        session.pop(key, None)
+                        return redirect(url_for('debts.inventory', debt_id=debt.id), code=303)
+                    if request.form.get('action') == 'payment_terms':
+                        if debt is None:
+                            abort(400)
+                        db.execute(update(DebtAccount).where(DebtAccount.id == debt.id).values(name=DebtAccount.name))
+                        fields = payment_terms(request.form)
+                        if fields['biweekly_payment_cents'] is not None and db.scalar(
+                            select(DebtBillLink.id).where(DebtBillLink.debt_id == debt.id)
+                        ):
+                            raise ValueError('This debt already uses a linked monthly bill for planning.')
+                        for field, value in fields.items():
                             setattr(debt, field, value)
                         session.pop(key, None)
                         return redirect(url_for('debts.inventory', debt_id=debt.id), code=303)

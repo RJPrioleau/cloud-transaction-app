@@ -5,9 +5,10 @@ import json
 
 
 DATE_EPOCH = date(1899, 12, 30)
+WSP_REIMBURSEMENT = "WSP expense reimbursement"
 
 
-def income_summary_preview(sheet, forecast, workbook_id, month):
+def income_summary_preview(sheet, forecast, workbook_id, month, *, include_wsp_reimbursement=False):
     headers = sheet.get("B18:E18")
     if not headers or list(headers[0]) != ["DESCRIPTION", "", "DATE", "PLANNED"]:
         raise ValueError("The Income Summary headers do not match the budget template.")
@@ -19,6 +20,9 @@ def income_summary_preview(sheet, forecast, workbook_id, month):
     existing = {(row[0], row[2]) for row in rows}
     descriptions = [row[0] for row in rows if row[0]]
     changes, entries = [], []
+    if include_wsp_reimbursement:
+        forecast = [row for row in forecast
+                    if row["source_name"].strip().casefold() != WSP_REIMBURSEMENT.casefold()]
     wsp_paydays = [row for row in forecast if row["source_name"].strip().casefold() == "wsp"]
     if wsp_paydays:
         forecast = [row for row in forecast if row not in wsp_paydays]
@@ -55,5 +59,14 @@ def income_summary_preview(sheet, forecast, workbook_id, month):
         ])
         entries.append((number, name, day, amount))
         descriptions.append(name)
+    if include_wsp_reimbursement and not any(
+        isinstance(name, str) and name.strip().casefold() == WSP_REIMBURSEMENT.casefold()
+        for name in descriptions
+    ):
+        number = next(empty, None)
+        if number is None:
+            raise ValueError("The Income Summary has no room for WSP expense reimbursement.")
+        changes.append({"range": f"B{number}", "values": [[WSP_REIMBURSEMENT]]})
+        entries.append((number, WSP_REIMBURSEMENT, None, None))
     version = hashlib.sha256(json.dumps([workbook_id, month, rows, changes]).encode()).hexdigest()
     return entries, changes, version, len(descriptions) != len(set(descriptions))

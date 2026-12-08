@@ -46,9 +46,15 @@ def bill_summary_preview(sheet, forecast, destination):
         available = iter(i for i, row in enumerate(rows, first) if all(value in ("", None) for value in row))
         for bill in candidates:
             name, due, cents = bill["name"], bill["date"], bill["amount"]
-            exists = any(isinstance(label, str) and label.strip().casefold() == name.casefold()
-                         for label, *_ in rows)
-            if exists:
+            matching = [(number, row) for number, row in enumerate(rows, first)
+                        if isinstance(row[0], str) and row[0].strip().casefold() == name.casefold()]
+            if matching:
+                if bill.get("biweekly") and cents is not None and len(matching) == 1:
+                    number, row = matching[0]
+                    if row[-1] in ("", None):
+                        changes.append({"range": f"{planned}{number}", "values": [[cents / 100]]})
+                        entries.append((section, number, name, due, cents))
+                        row[-1] = cents / 100
                 continue
             number = next(available, None)
             if number is None:
@@ -93,6 +99,16 @@ def planned_debt_rows(db, obligations, start, end):
         has_required_payment = schedule is None and due is not None and start <= due < end
         rows[debt.id] = dict(kind="debt", name=name, date=due if has_required_payment else None,
                              amount=debt.minimum_payment_cents if has_required_payment else None)
+        if schedule is None and debt.biweekly_payment_cents is not None and due is not None:
+            anchor = due.toordinal()
+            first = anchor + max(0, (start.toordinal() - anchor + 13) // 14) * 14
+            last = end.toordinal() - 1
+            if debt.biweekly_last_due_date:
+                last = min(last, debt.biweekly_last_due_date.toordinal())
+            if first <= last:
+                count = (last - first) // 14 + 1
+                rows[debt.id].update(date=date.fromordinal(first), amount=count * debt.biweekly_payment_cents,
+                                     biweekly=True)
     for bill in obligations:
         link = bill.debt_plan
         if not link or link.debt_id not in rows or not bill.charge_is_owed or bill.after_last_owed_month:

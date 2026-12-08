@@ -33,6 +33,8 @@ class DebtAccount(Base):
     apr_units: Mapped[int | None] = mapped_column(BigInteger)
     minimum_payment_cents: Mapped[int | None] = mapped_column(BigInteger)
     next_due_date: Mapped[date | None] = mapped_column(Date)
+    biweekly_payment_cents: Mapped[int | None] = mapped_column(BigInteger)
+    biweekly_last_due_date: Mapped[date | None] = mapped_column(Date)
     original_amount_cents: Mapped[int | None] = mapped_column(BigInteger)
     remaining_term_months: Mapped[int | None] = mapped_column(Integer)
     promotional_apr_units: Mapped[int | None] = mapped_column(BigInteger)

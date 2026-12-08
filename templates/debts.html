@@ -10,6 +10,17 @@
 {% if not debt or debt.debt_type=='credit_card' %}<p><a href="{{ url_for('debts.projection',debt_id=debt.id) if debt else url_for('debts.projection') }}">Estimate a fixed-payment credit-card payoff</a></p>{% endif %}
 <p>Debt balances are amounts owed, separate from money held in accounts or vaults. Payments are recorded in Bill Pay Lab. Worksheet updates use the Debt Snowball preview.</p>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% macro payment_fields(fields, record=none) %}
+{% set cadence = fields.get('payment_frequency', 'biweekly' if record and record.biweekly_payment_cents is not none else 'monthly') %}
+{% set amount = (record.biweekly_payment_cents if cadence == 'biweekly' else record.minimum_payment_cents) if record else none %}
+<label>Payment frequency <select name="payment_frequency">
+  <option value="monthly"{% if cadence == 'monthly' %} selected{% endif %}>Monthly</option>
+  <option value="biweekly"{% if cadence == 'biweekly' %} selected{% endif %}>Every two weeks</option>
+</select></label>
+<label>Required amount per payment ($) <input name="minimum_payment" inputmode="decimal" value="{{ fields.get('minimum_payment', money(amount)) }}"></label>
+<label>Next payment due date <input type="date" name="next_due_date" value="{{ fields.get('next_due_date', (record.next_due_date or '') if record else '') }}"></label>
+<label>Last installment due date (optional, every two weeks only) <input type="date" name="biweekly_last_due_date" value="{{ fields.get('biweekly_last_due_date', (record.biweekly_last_due_date or '') if record else '') }}"></label>
+{% endmacro %}
 {% if debt %}
 {% set current=balances.get(debt.id) %}
 <p><strong>Latest recorded outstanding balance: {% if current %}${{ money(current.amount_cents) }} as of {{ current.balance_date }}{% else %}Unknown{% endif %}</strong></p>
@@ -22,7 +33,10 @@
 </section>
 <dl><dt>Debt type / status</dt><dd>{{ kinds[debt.debt_type] }} / {{ debt.status.replace('_',' ') | capitalize }}</dd>
 <dt>APR</dt><dd>{{ apr_text(debt.apr_units) }}</dd>
-<dt>Minimum monthly payment</dt><dd>{{ '$'+money(debt.minimum_payment_cents) if debt.minimum_payment_cents is not none else 'Unknown' }}</dd>
+{% if debt.biweekly_payment_cents is not none %}
+<dt>Required payment</dt><dd>${{ money(debt.biweekly_payment_cents) }} every two weeks</dd>
+{% if debt.biweekly_last_due_date %}<dt>Last installment due date</dt><dd>{{ debt.biweekly_last_due_date }}</dd>{% endif %}
+{% else %}<dt>Minimum monthly payment</dt><dd>{{ '$'+money(debt.minimum_payment_cents) if debt.minimum_payment_cents is not none else 'Unknown' }}</dd>{% endif %}
 <dt>Next payment due date</dt><dd>{{ debt.next_due_date or 'Unknown' }}</dd>
 <dt>Original loan amount</dt><dd>{{ '$'+money(debt.original_amount_cents) if debt.original_amount_cents is not none else 'Unknown' }}</dd>
 <dt>Remaining term (months)</dt><dd>{{ debt.remaining_term_months if debt.remaining_term_months is not none else 'Unknown' }}</dd>
@@ -43,6 +57,17 @@
     <button>Save loan terms</button>
   </form>
 </details>
+{% set payment = values if values.get('action') == 'payment_terms' else {} %}
+<details{% if payment %} open{% endif %}>
+  <summary>Edit payment schedule</summary>
+  <form method="post">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="action" value="payment_terms">
+    {{ payment_fields(payment, debt) }}
+    <label><input type="checkbox" name="confirm" value="yes" required> Confirm this payment schedule.</label>
+    <button>Save payment schedule</button>
+  </form>
+</details>
 <h2>Record a balance / correction</h2>
 <p>Enter the full outstanding balance. The newest as-of date wins, and a later entry on the same date corrects that date. Earlier records remain visible.</p>
 {% else %}
@@ -55,8 +80,9 @@
 <label>Account name <input name="name" maxlength="200" value="{{ values.get('name','') }}" required></label>
 <label>Debt type <select name="debt_type" required>{% for key,label in kinds.items() %}<option value="{{ key }}" {% if values.get('debt_type')==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
 <label>Status <select name="status"><option value="active">Active</option><option value="paid_off" {% if values.get('status')=='paid_off' %}selected{% endif %}>Paid off</option></select></label>
-{% for field,label in [('apr','APR (%)'),('minimum_payment','Minimum monthly payment ($)'),('original_amount','Original loan amount ($)'),('remaining_term_months','Remaining term (whole months)'),('promotional_apr','Promotional APR (%)')] %}<label>{{ label }} <input name="{{ field }}" value="{{ values.get(field,'') }}" inputmode="decimal"></label>{% endfor %}
-{% for field,label in [('next_due_date','Next payment due date'),('promotional_expiration','Promotional APR expiration')] %}<label>{{ label }} <input type="date" name="{{ field }}" value="{{ values.get(field,'') }}"></label>{% endfor %}
+{% for field,label in [('apr','APR (%)'),('original_amount','Original loan amount ($)'),('remaining_term_months','Remaining term (whole months)'),('promotional_apr','Promotional APR (%)')] %}<label>{{ label }} <input name="{{ field }}" value="{{ values.get(field,'') }}" inputmode="decimal"></label>{% endfor %}
+{{ payment_fields(values) }}
+<label>Promotional APR expiration <input type="date" name="promotional_expiration" value="{{ values.get('promotional_expiration','') }}"></label>
 <label>Interest calculation method (optional, from your agreement) <input name="interest_method" maxlength="200" value="{{ values.get('interest_method','') }}"></label>
 <label>Prepayment restrictions or penalties (optional) <textarea name="prepayment_notes" maxlength="2000">{{ values.get('prepayment_notes','') }}</textarea></label>
 <label>For credit cards: new purchases expected <select name="new_purchases_expected"><option value="no">No — current planning assumption</option><option value="yes" {% if values.get('new_purchases_expected')=='yes' %}selected{% endif %}>Yes</option><option value="unknown" {% if values.get('new_purchases_expected')=='unknown' %}selected{% endif %}>Unknown</option></select></label>

@@ -175,7 +175,7 @@ class DatabaseMigrationTests(unittest.TestCase):
             with restored.connect() as connection:
                 self.assertEqual(connection.scalar(text("PRAGMA integrity_check")), "ok")
                 self.assertEqual(connection.execute(text("PRAGMA foreign_key_check")).all(), [])
-                self.assertEqual(connection.scalar(text("SELECT version_num FROM alembic_version")), "0038_subscription_split_review")
+                self.assertEqual(connection.scalar(text("SELECT version_num FROM alembic_version")), "0039_biweekly_debt_payments")
         finally:
             restored.dispose()
 

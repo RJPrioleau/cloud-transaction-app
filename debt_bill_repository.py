@@ -21,6 +21,8 @@ def save_debt_bill_link(db, debt_id, schedule_id, baseline_cents, *, expected_re
     debt, schedule = db.get(DebtAccount, debt_id), db.get(BillSchedule, schedule_id)
     if debt is None or schedule is None or schedule.frequency != 'monthly':
         raise ValueError('Choose an existing debt and recurring monthly Bill.')
+    if debt.biweekly_payment_cents is not None:
+        raise ValueError('This debt already uses an every-two-weeks payment schedule.')
     if db.scalar(select(DebtBillChange.id).where(DebtBillChange.request_key == request_key)):
         raise ValueError('This decision was already saved. Refresh the page.')
     link = db.scalar(select(DebtBillLink).where(DebtBillLink.debt_id == debt_id))

@@ -23,7 +23,7 @@ from database import create_database_engine, session_scope
 from debt_bill_repository import save_debt_bill_link
 from debt_repository import DEBT_TYPES, create_debt, optional_date, record_debt_balance
 from expense_budget import expense_sheet_preview, month_plan
-from income_repository import income_forecast, parse_net_cents, net_amount_text
+from income_repository import income_forecast, list_income_sources, parse_net_cents, net_amount_text
 from income_summary_sheet import income_summary_preview
 from transaction_processor import MONTH_CHOICES
 from workbook_routing import WorkbookDestination, annual_destination, december_cutover
@@ -148,6 +148,8 @@ def summary_sheets():
                 accounts = list_accounts(db)
                 balances = latest_balances(db, before=month)
                 income = income_forecast(db, month, monthrange(month.year, month.month)[1])["rows"]
+                wsp_reimbursement = any(source.name.strip().casefold() == "wsp"
+                                        for source in list_income_sources(db))
                 expenses = month_plan(db, month, date.today().replace(day=1))
         with worksheet_write_lock:
             sheet = (test_workbook.worksheet(destination.month) if test_workbook else
@@ -156,7 +158,9 @@ def summary_sheets():
             if setup:
                 openings = opening_balance_rows(sheet, accounts, balances)
                 income_entries, income_changes, income_version, _ = income_summary_preview(
-                    sheet, income, sheet.spreadsheet_id, destination.month) if income else ([], [], "", False)
+                    sheet, income, sheet.spreadsheet_id, destination.month,
+                    include_wsp_reimbursement=wsp_reimbursement
+                ) if income or wsp_reimbursement else ([], [], "", False)
                 expense_changes, expense_entries, expense_version = expense_sheet_preview(
                     sheet, expenses, (sheet.spreadsheet_id, destination.month)) if expenses else ([], [], "")
                 entries.extend(("Income", *entry) for entry in income_entries)

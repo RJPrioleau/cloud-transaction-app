@@ -146,6 +146,7 @@ class MonthlyBillTests(unittest.TestCase):
 
     def test_set_up_month_uses_pre_month_balances_and_accepts_preview_overrides(self):
         with session_scope(self.engine) as db:
+            create_income_source(db, "WSP")
             checking = create_account(db, "Checking")
             create_account(db, "Savings")
             record_balance(db, checking, 12000, date(2027, 3, 31), today=date(2027, 4, 1))
@@ -156,6 +157,7 @@ class MonthlyBillTests(unittest.TestCase):
             "H18:N18": [["DESCRIPTION", "DUE", "PLANNED", "ACTUAL", "DIFF.", "TYPE"]],
             "B88:C88": [["ACCOUNT", "INITIAL BAL."]],
             "B89:B100": [["Checking"], ["Savings"]],
+            "B18:E18": [["DESCRIPTION", "", "DATE", "PLANNED"]],
         }.get(cells, [])
         url = "/bills/sheets?month=2027-04&setup=1"
         with patch("bill_routes.open_budget_worksheet", return_value=sheet):
@@ -165,13 +167,48 @@ class MonthlyBillTests(unittest.TestCase):
             self.assertIn('value="120.00"', html)
             self.assertNotIn('value="999.99"', html)
             self.assertIn("No pre-month balance found", html)
+            self.assertIn("<td>WSP expense reimbursement</td><td>—</td><td>Blank</td>", html)
             fields = dict(re.findall(r'name="(token|version)" value="([^"]+)"', html))
             saved = self.client.post(url, data={**fields, "confirm": "yes",
                                                "opening_89": "125.50", "opening_90": "20"})
             self.assertEqual(saved.status_code, 303)
-        self.assertEqual(sheet.batch_update.call_args.args[0][-2:], [
+        self.assertEqual(sheet.batch_update.call_args.args[0][-3:], [
+            {"range": "B19", "values": [["WSP expense reimbursement"]]},
             {"range": "C89", "values": [[125.5]]}, {"range": "C90", "values": [[20.0]]},
         ])
+
+    def test_biweekly_debt_fills_blank_planned_cell_and_respects_last_installment(self):
+        with session_scope(self.engine) as db:
+            debt = create_debt(db, dict(name="Example installment", debt_type="other_installment"))
+            debt_id = debt.id
+        debt_url = f"/debts/{debt_id}"
+        self.assertEqual(self.client.get(debt_url).status_code, 200)
+        with self.client.session_transaction() as cookie:
+            token = cookie["debt_token_" + debt_id]
+        fields = dict(token=token, action="payment_terms", confirm="yes", payment_frequency="biweekly",
+                      minimum_payment="26.61", next_due_date="2026-12-21")
+        self.assertEqual(self.client.post(debt_url, data=dict(fields, biweekly_last_due_date="2027-03-02")).status_code, 400)
+        self.assertEqual(self.client.post(debt_url, data=dict(fields, biweekly_last_due_date="2027-03-29")).status_code, 303)
+
+        self.client.application.config["BUDGET_WORKBOOK_IDS"] = {"2027": "installment-test-workbook-id"}
+        sheet = Mock()
+        planned = ""
+        sheet.get.side_effect = lambda cells, **kwargs: {
+            "H18:N18": [["DESCRIPTION", "DUE", "PLANNED", "ACTUAL", "DIFF.", "TYPE"]],
+            "U18:Y18": [["DESCRIPTION", "PLANNED", "ACTUAL", "DIFF.", "TYPE"]],
+            "U19:V37": [["Example installment", planned]],
+        }.get(cells, [])
+        with patch("bill_routes.open_budget_worksheet", return_value=sheet):
+            january = "/bills/sheets?month=2027-01"
+            preview = self.client.get(january).get_data(as_text=True)
+            self.assertIn("2027-01-04</td><td>$53.22", preview)
+            confirmation = dict(re.findall(r'name="(token|version)" value="([^"]+)"', preview))
+            self.assertEqual(self.client.post(january, data=dict(confirmation, confirm="yes")).status_code, 303)
+            self.assertIn({"range": "V19", "values": [[53.22]]}, sheet.batch_update.call_args.args[0])
+            self.assertIn(b"2027-03-01</td><td>$79.83", self.client.get("/bills/sheets?month=2027-03").data)
+            self.assertNotIn(b"Example installment", self.client.get("/bills/sheets?month=2027-04").data)
+            planned = "=123"
+            self.assertNotIn(b"Example installment", self.client.get(january).data)
 
     def test_recurring_bill_conversion_preserves_forecast_occurrences(self):
         self.enable()
@@ -350,7 +387,7 @@ class MonthlyBillTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             command.downgrade(self.config, '0007_subscription_schedules')
         with self.engine.connect() as conn:
-            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0038_subscription_split_review')
+            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0039_biweekly_debt_payments')
 
     def test_migration_preserves_old_columns_and_starts_unconfirmed(self):
         command.downgrade(self.config, '0007_subscription_schedules')
