@@ -98,7 +98,7 @@ def enable_monthly_bill(session, bill, starting_estimate_cents, confirmed=False,
                             starting_estimate_cents=starting_estimate_cents,
                             funding_buffer_days=bill.funding_buffer_days,
                             payment_account_id=bill.payment_account_id,
-                            default_fee_cents=bill.default_fee_cents, frequency=frequency)
+                            default_fee_cents=bill.default_fee_cents, autopay=bill.autopay, frequency=frequency)
     session.add(schedule)
     session.flush()
     bill.bill_schedule_id, bill.bill_month = schedule.id, month_start(bill.due_date)

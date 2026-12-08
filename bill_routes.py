@@ -217,20 +217,28 @@ def payment_fee(bill_id):
                 setting = db.get(SubscriptionSchedule, bill.subscription_schedule_id)
             saved_fee = net_amount_text(setting.default_fee_cents)
             fee = request.form.get("fee", saved_fee)
+            autopay = setting.autopay
             if request.method == "POST":
                 try:
                     if request.form.get("previous_fee") != saved_fee:
                         raise ValueError("The default fee changed. Review the current setting before saving again.")
+                    previous_autopay = request.form.get("previous_autopay")
+                    if previous_autopay is not None and previous_autopay != ("yes" if autopay else "no"):
+                        raise ValueError("Autopay changed. Review the current setting before saving again.")
+                    if previous_autopay is not None:
+                        autopay = request.form.get("autopay") == "yes"
                     amount = parse_net_cents(fee)
                     if amount is None:
                         raise ValueError("Enter the default fee, including zero.")
                     setting.default_fee_cents = amount
+                    setting.autopay = autopay
                 except ValueError as invalid:
                     error = str(invalid)
         if request.method == "POST" and not error:
             return redirect(url_for("bills.index"), code=303)
         return render_template("bill_payment_fee.html", name=setting.name, fee=fee,
-                               saved_fee=saved_fee, token=token, error=error), 400 if error else 200
+                               saved_fee=saved_fee, autopay=autopay, saved_autopay=setting.autopay,
+                               token=token, error=error), 400 if error else 200
     except SQLAlchemyError:
         current_app.logger.exception("Bill payment fee unavailable")
         return render_template("bills.html", unavailable=True), 503

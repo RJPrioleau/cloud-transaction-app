@@ -49,6 +49,7 @@ class BillOccurrence(Base):
         viewonly=True, uselist=False, lazy='selectin')
     amount_cents: Mapped[int] = mapped_column(BigInteger)
     default_fee_cents: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    autopay: Mapped[bool] = mapped_column(Boolean, server_default="0")
     due_date: Mapped[date] = mapped_column(Date)
     funding_buffer_days: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
     created_at: Mapped[datetime] = mapped_column(
@@ -109,6 +110,7 @@ class SubscriptionSchedule(Base):
     coverage_label: Mapped[str | None] = mapped_column(String(200))
     sheets_category: Mapped[str | None] = mapped_column(String(200))
     requires_two_withdrawals: Mapped[bool] = mapped_column(Boolean, server_default="0")
+    autopay: Mapped[bool] = mapped_column(Boolean, server_default="0")
     default_fee_cents: Mapped[int] = mapped_column(BigInteger, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
@@ -129,6 +131,7 @@ class BillSchedule(Base):
     funding_buffer_days: Mapped[int] = mapped_column(Integer)
     payment_account_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("payment_accounts.id", ondelete="RESTRICT"))
     sheets_category: Mapped[str | None] = mapped_column(String(200))
+    autopay: Mapped[bool] = mapped_column(Boolean, server_default="0")
     default_fee_cents: Mapped[int] = mapped_column(BigInteger, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 

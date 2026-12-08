@@ -46,6 +46,7 @@ def convert_bill_schedule(session, bill, schedule, *, confirmed=False):
         confirmed=True, name=schedule.name, funding_buffer_days=schedule.funding_buffer_days,
         payment_account_id=schedule.payment_account_id)
     converted.default_fee_cents = schedule.default_fee_cents
+    converted.autopay = schedule.autopay
     for charge in charges:
         charge.subscription_schedule_id = converted.id
     session.delete(schedule)
@@ -86,7 +87,7 @@ def configure_schedule(session, bill, frequency, amount_cents, anchor_date, stat
     schedule = saved
     before = schedule_snapshot(schedule) if schedule else None
     if schedule is None:
-        schedule = SubscriptionSchedule(default_fee_cents=bill.default_fee_cents)
+        schedule = SubscriptionSchedule(default_fee_cents=bill.default_fee_cents, autopay=bill.autopay)
         session.add(schedule)
     schedule.name, schedule.frequency, schedule.anchor_date = name.strip(), frequency, anchor_date
     schedule.amount_cents, schedule.funding_buffer_days = amount_cents, funding_buffer_days

@@ -4,7 +4,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Default payment fee</title>
+  <title>Payment settings</title>
   <style>
     body { font: 16px system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
     input, button { font: inherit; padding: .4rem; }
@@ -13,14 +13,17 @@
 </head>
 <body>
   {% include 'workspace_nav.html' %}
-  <h1>Default payment fee for {{ name }}</h1>
+  <h1>Payment settings for {{ name }}</h1>
   <p>Enter $0.00 if this bill has no fee. The Lab applies the fee only when there’s a payment to fund.</p>
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}
   <form method="post">
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="previous_fee" value="{{ saved_fee }}">
+    <input type="hidden" name="previous_autopay" value="{{ 'yes' if saved_autopay else 'no' }}">
     <label>Default fee ($) <input name="fee" value="{{ fee }}" inputmode="decimal" required></label>
-    <button>Save default fee</button>
+    <p><label><input type="checkbox" name="autopay" value="yes"{% if autopay %} checked{% endif %}> Autopay</label></p>
+    <p>Bill Pay Lab uses the due date and waits for you to confirm the posted bank withdrawal.</p>
+    <button>Save payment settings</button>
   </form>
   <p><a href="{{ url_for('bills.index') }}">Back to Bills</a></p>
 </body>

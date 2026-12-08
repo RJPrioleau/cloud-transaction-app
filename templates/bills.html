@@ -78,7 +78,7 @@
   <a class="bill-link" href="{{ url_for('bills.monthly', bill_id=bill.id) }}">Enable recurrence</a>
   {% endif %}
   {% endif %}
-  <a class="bill-link" href="{{ url_for('bills.payment_fee', bill_id=bill.id) }}">Payment fee</a>
+  <a class="bill-link" href="{{ url_for('bills.payment_fee', bill_id=bill.id) }}">Payment settings</a>
   {% if bill.debt_plan %}
   <a class="bill-link debt" href="{{ url_for('debts.inventory', debt_id=bill.debt_plan.debt_id) }}">Debt details</a>
   {% elif bill.kind == 'bill' and (not bill.bill_schedule_id or bill.bill_schedule.frequency == 'monthly') %}

@@ -64,7 +64,8 @@ def funding_plan(db, cycle, default_id, today=None):
     active = list(db.scalars(select(BillSetAside).where(BillSetAside.released_at.is_(None)).order_by(BillSetAside.id)))
     preview = checklist(db, today, window=(payday, cutoff if payday else None),
                         annual_month=plan_month if annual_account_id else None,
-                        active_annual_keys={item.bill_key for item in active} if annual_account_id else ())
+                        active_annual_keys={item.bill_key for item in active} if annual_account_id else (),
+                        autopay_since=plan_month if cycle == "current" else None)
     accounts = {account.id: account for account in preview["accounts"]}
     balances = latest_balances(db)
     payments = list(db.scalars(select(SentBillPayment).where(SentBillPayment.voided_at.is_(None))
@@ -370,6 +371,8 @@ def mark_payment_sent(db, *, cycle, default_id, version, destination, bill_key, 
         raise ValueError("Choose a funded bill without a payment already marked Sent.")
     if row["requires_two_withdrawals"]:
         raise ValueError("Review both withdrawals before clearing this subscription.")
+    if row["autopay"]:
+        raise ValueError("Confirm the posted withdrawal for this autopay bill.")
     if row["off_account_reserves"]:
         raise ValueError("Reserve the renewal in the payment account before marking it Sent.")
     if not amount or amount > row["assigned"]:
@@ -476,14 +479,50 @@ def clear_posted_split(db, *, cycle, default_id, version, destination, bill_key,
             allocation.released_at = now
 
 
+def payment_matches(db, payment):
+    return [
+        dict(movement=movement, row=row, description=evidence(row)["description"])
+        for movement, row in db.execute(withdrawal_query(payment).order_by(
+            ImportMovement.movement_date, ImportRow.id))
+    ]
+
+
 def withdrawal_suggestions(db, plan):
     return {
-        payment.id: [
-            dict(movement=movement, row=row, description=evidence(row)["description"])
-            for movement, row in db.execute(withdrawal_query(payment).order_by(
-                ImportMovement.movement_date, ImportRow.id))
-        ] for payment in plan["pending"]
+        payment.id: payment_matches(db, payment) for payment in plan["pending"]
     }
+
+
+def expected_autopay(row, account_id, today):
+    if (not row["autopay"] or row["sent"] or row["conflict"] or row["requires_two_withdrawals"]
+            or not row["amount_cents"] or row["due_date"] > today):
+        return None
+    return SentBillPayment(
+        bill_key=row["key"], active_key=row["key"], occurrence_id=row["occurrence_id"],
+        bill_name=row["name"], account_id=account_id, amount_cents=row["amount_cents"],
+        fee_cents=row["fee_cents"], sent_date=row["due_date"],
+    )
+
+
+def autopay_suggestions(db, plan):
+    return {
+        row["key"]: payment_matches(db, payment)
+        for account_id, rows in plan["groups"].items()
+        for row in rows
+        if (payment := expected_autopay(row, account_id, plan["today"])) is not None
+    }
+
+
+def clear_autopay(db, *, cycle, default_id, version, destination, bill_key, movement_id, confirmed):
+    if not confirmed or cycle != "current":
+        raise ValueError("Confirm the bank withdrawal for an autopay bill in the current cycle.")
+    plan = locked_plan(db, cycle, default_id, version)
+    row = next((row for row in plan["groups"].get(destination, []) if row["key"] == bill_key), None)
+    payment = expected_autopay(row, destination, plan["today"]) if row else None
+    if payment is None:
+        raise ValueError("Choose an autopay bill awaiting bank confirmation.")
+    confirm_payment_withdrawal(db, plan, payment, movement_id)
+    db.add(payment)
 
 
 def clear_sent_payment(db, *, cycle, default_id, version, payment_id, movement_id):
@@ -491,6 +530,10 @@ def clear_sent_payment(db, *, cycle, default_id, version, payment_id, movement_i
     payment = next((payment for payment in plan["pending"] if str(payment.id) == payment_id), None)
     if payment is None:
         raise ValueError("Choose a payment awaiting clearance.")
+    confirm_payment_withdrawal(db, plan, payment, movement_id)
+
+
+def confirm_payment_withdrawal(db, plan, payment, movement_id):
     match = db.execute(withdrawal_query(payment).where(ImportMovement.id == movement_id)).first()
     if match is None:
         raise ValueError("Choose an unused confirmed posted withdrawal with the same account and amount.")

@@ -61,6 +61,45 @@ class BillFundingLabTests(unittest.TestCase):
         with self.client.session_transaction() as cookie:
             return cookie["bill_lab_token"]
 
+    def test_autopay_only_clears_after_user_confirms_a_reviewed_withdrawal(self):
+        with session_scope(self.engine) as db:
+            bill = create_bill(db, "Example autopay", 1800, self.today, 0, payment_account_id=self.destination)
+            schedule = enable_monthly_bill(db, bill, 1800, confirmed=True)
+            bill_id = bill.id
+            key = f"monthly:{schedule.id}:{self.today.replace(day=1)}"
+            db.add(BillSetAside(bill_key=key, bill_name=bill.name, account_id=self.destination,
+                               amount_cents=1800, kept_cents=1800))
+        url = f"/bills/{bill_id}/payment-fee"
+        self.assertIn(b"Autopay", self.client.get(url).data)
+        with self.client.session_transaction() as cookie:
+            token = cookie["bill_form_token"]
+        fields = dict(token=token, fee="0.00", previous_fee="0.00", previous_autopay="no", autopay="yes")
+        self.assertEqual(self.client.post(url, data=fields).status_code, 303)
+        self.assertIn(b"Autopay expected", self.client.get(self.path).data)
+        with session_scope(self.engine) as db:
+            balance_id = latest_balances(db)[self.destination].id
+            self.assertIsNone(db.scalar(select(SentBillPayment)))
+            batch, _ = save_import(db, db.get(PaymentAccount, self.destination), "autopay.csv", csv_bytes([
+                [str(self.today), "Example bank withdrawal", "WITHDRAWAL", "-18.00", "32.00", "Posted"],
+            ]))
+            row = db.scalar(select(ImportRow).where(ImportRow.batch_id == batch.id))
+            reviewed = apply_row(db, row.id, confirmed=True, today=self.today,
+                                 same_day={self.destination: "included"},
+                                 expected_versions={self.destination: balance_id})
+            movement_id = reviewed.movement_id
+        self.assertIn(b"Example bank withdrawal", self.client.get(self.path).data)
+        form = dict(token=self.token(), version=self.plan()["version"], destination=self.destination,
+                    action="clear_autopay", bill_key=key, movement_id=movement_id)
+        self.assertEqual(self.client.post(self.path, data=form).status_code, 400)
+        self.assertFalse(self.plan()["needs_sheets"])
+        self.assertEqual(self.client.post(self.path, data=dict(form, confirm_autopay="yes")).status_code, 303)
+        payment = self.plan()["needs_sheets"][0]
+        self.assertEqual(payment.cleared_movement_id, movement_id)
+        self.assertFalse(self.plan()["posted_sheets"])
+        with session_scope(self.engine) as db:
+            self.assertIsNotNone(db.scalar(select(BillSetAside)).released_at)
+            self.assertEqual(latest_balances(db)[self.destination].id, balance_id)
+
     def test_clear_bill_with_two_withdrawals_already_in_sheets(self):
         with session_scope(self.engine) as db:
             bill = create_bill(db, "Example split", 4400, self.today, 0, kind="subscription",

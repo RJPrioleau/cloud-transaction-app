@@ -13,7 +13,8 @@ from database import create_database_engine, session_scope
 from budget_sheet import WorksheetConflict, open_budget_worksheet, post_cleared_payment
 from bill_funding_models import BillPaymentSheetReceipt, SentBillPayment, SplitBillWithdrawal
 from bill_funding_lab import (
-    bill_amount_review_rows, clear_posted_split, clear_sent_payment, confirm_cycle_bill_amounts, confirm_funding,
+    autopay_suggestions, bill_amount_review_rows, clear_autopay, clear_posted_split, clear_sent_payment,
+    confirm_cycle_bill_amounts, confirm_funding,
     debt_extra_options, funding_plan, mark_payment_sent, release_funding,
     release_debt_excess, reserve_annual_renewal, save_annual_savings_account, save_debt_cycle_plan, save_payment_fee_override,
     undo_clearance, undo_payment_sent,
@@ -318,6 +319,11 @@ def lab():
                             bill_key=request.form.get('bill_key'), movement_ids=request.form.getlist('split_movement'),
                             confirmed=request.form.get('confirm_split') == 'yes', **review)
                         message = 'Bill cleared using withdrawals already in Sheets. The set-aside was released.'
+                    elif action == 'clear_autopay':
+                        clear_autopay(db, destination=request.form.get('destination'), bill_key=request.form.get('bill_key'),
+                                      movement_id=request.form.get('movement_id'),
+                                      confirmed=request.form.get('confirm_autopay') == 'yes', **review)
+                        message = 'Autopay matched to the posted withdrawal. The account balance was unchanged.'
                     elif action == 'clear':
                         clear_sent_payment(db, payment_id=request.form.get('payment_id'),
                                            movement_id=request.form.get('movement_id'), **review)
@@ -348,9 +354,11 @@ def lab():
             plan = funding_plan(db, cycle, default_id)
             withdrawals = withdrawal_suggestions(db, plan)
             split_options = split_withdrawal_options(db, plan)
+            autopay_matches = autopay_suggestions(db, plan) if cycle == 'current' else {}
         return render_template('bill_funding_lab.html', plan=plan, cycle=cycle, default_id=default_id,
                                token=token, error=error, message=session.pop('bill_lab_message', None),
-                               withdrawals=withdrawals, split_options=split_options, money=net_amount_text), 400 if error else 200
+                               withdrawals=withdrawals, split_options=split_options,
+                               autopay_matches=autopay_matches, money=net_amount_text), 400 if error else 200
     except SQLAlchemyError as unavailable:
         current_app.logger.error('Bill Pay Lab database unavailable (%s)', type(unavailable).__name__)
         return 'Bill Pay Lab is unavailable. Check the database connection and migration status.', 503

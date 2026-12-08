@@ -142,6 +142,27 @@
     <details class="bill-actions">
       <summary aria-label="Actions for {{ row.name }}">Actions</summary>
       <div class="bill-action-list">
+        {% if row.key in autopay_matches and autopay_matches[row.key] %}
+        <details>
+          <summary>Confirm autopay withdrawal</summary>
+          <form method="post">
+            <input type="hidden" name="token" value="{{ token }}">
+            <input type="hidden" name="version" value="{{ plan.version }}">
+            <input type="hidden" name="destination" value="{{ id }}">
+            <input type="hidden" name="bill_key" value="{{ row.key }}">
+            <label>Posted withdrawal
+              <select name="movement_id" required>
+                <option value="">Choose the bank withdrawal</option>
+                {% for match in autopay_matches[row.key] %}
+                <option value="{{ match.movement.id }}">{{ match.movement.movement_date }} · {{ match.description }} · ${{ money(-match.movement.amount_cents) }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <label><input type="checkbox" name="confirm_autopay" value="yes" required> This withdrawal paid {{ row.name }}.</label>
+            <button name="action" value="clear_autopay">Confirm posted withdrawal</button>
+          </form>
+        </details>
+        {% endif %}
         {% if row.requires_two_withdrawals and split_options.get(row.key, [])|length < 2 %}
         <p>{{ split_options.get(row.key, [])|length }} of 2 withdrawals found in Sheets.</p>
         {% endif %}
@@ -195,7 +216,7 @@
           <button name="action" value="release_debt_excess">Release ${{ money(row.excess) }} excess for {{ row.name }}</button>
         </form>
         {% endif %}
-        {% if row.assigned and not row.requires_two_withdrawals and not row.sent and not row.renewal_remaining and not row.conflict and not row.off_account_reserves and ((not row.debt_plan and not row.annual) or row.amount_cents) %}
+        {% if row.assigned and not row.autopay and not row.requires_two_withdrawals and not row.sent and not row.renewal_remaining and not row.conflict and not row.off_account_reserves and ((not row.debt_plan and not row.annual) or row.amount_cents) %}
         <details>
           <summary>Record payment sent</summary>
           <form method="post" class="controls">
@@ -259,7 +280,18 @@
               <small>{{ 'Renewal funding due this cycle' if row.annual_target.due_now else row.annual_target.month.strftime('%b %Y') + ' target' }}</small>
             {% else %}${{ money(row.amount_cents) }}{% endif %}
           </td><td class="amount">${{ money(row.assigned) }}</td>
-          <td class="amount">{% if row.sent and row.sent.cleared_at %}Cleared{% elif row.sent %}Sent{% elif row.remaining %}${{ money(row.remaining) }}{% elif row.annual_target and row.renewal_remaining %}Monthly target met{% elif row.debt_plan and not row.amount_cents %}No payment planned{% else %}Funded{% endif %}
+          <td class="amount">{% if row.sent and row.sent.cleared_at %}Cleared{% elif row.sent %}Sent{% elif row.remaining %}${{ money(row.remaining) }}{% elif row.annual_target and row.renewal_remaining %}Monthly target met{% elif row.debt_plan and not row.amount_cents %}No payment planned{% elif row.autopay and row.amount_cents %}Autopay expected{% else %}Funded{% endif %}
+          {% if row.autopay and row.amount_cents and not row.sent %}
+            {% if row.key in autopay_matches and autopay_matches[row.key] %}
+              <small>Withdrawal ready to confirm</small>
+            {% elif row.past_due %}
+              <small>Autopay overdue for bank review</small>
+            {% elif row.key in autopay_matches %}
+              <small>Waiting for a reviewed withdrawal</small>
+            {% elif row.remaining %}
+              <small>Autopay</small>
+            {% endif %}
+          {% endif %}
             {% if row.annual_target and row.remaining and not row.conflict and not row.sent %}
             <label class="field">Set aside now ($)
               <input form="funding-{{ id }}" name="annual_amount_{{ row.key }}" inputmode="decimal" value="{{ money(row.remaining) }}" data-annual-amount>

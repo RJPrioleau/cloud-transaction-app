@@ -17,7 +17,8 @@ from recurring_dates import scheduled_dates
 MAX_ROWS = 2000
 
 
-def checklist(db, today=None, *, window=None, include_past_due=False, annual_month=None, active_annual_keys=()):
+def checklist(db, today=None, *, window=None, include_past_due=False, annual_month=None, active_annual_keys=(),
+              autopay_since=None):
     today = today or date.today()
     accounts = list(db.scalars(select(PaymentAccount).order_by(PaymentAccount.name, PaymentAccount.id)))
     names = {a.id: a.name for a in accounts}
@@ -47,11 +48,12 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
 
     def add(key, name, amount, due, buffer, account_id, basis, virtual=False, confirmed_amount=None,
             occurrence_id=None, debt_link=None, bill_month=None, default_fee=0, annual=False, bill_schedule_id=None,
-            requires_two_withdrawals=False):
+            requires_two_withdrawals=False, autopay=False):
         deadline = due - timedelta(days=buffer)
         carried_renewal = annual and (key in active_annual_keys or f'bill:{occurrence_id}' in active_annual_keys)
+        overdue_autopay = autopay and autopay_since is not None and autopay_since <= due
         if deadline > (annual_cutoff if annual else cutoff) or (
-                window is not None and due < start and not (include_past_due or carried_renewal)):
+                window is not None and due < start and not (include_past_due or carried_renewal or overdue_autopay)):
             return
         if len(rows) >= MAX_ROWS:
             raise ValueError('Too many eligible bill occurrences. Review schedules and funding buffers before calculating.')
@@ -70,7 +72,7 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
             account_id=account_id, account_name=names.get(account_id) if account_id else None,
             basis=basis, virtual=virtual, confirmed_amount=confirmed_gross, occurrence_id=occurrence_id,
             bill_schedule_id=bill_schedule_id, statement_estimate=statement_estimate,
-            statement_confirmed=statement_confirmed, requires_two_withdrawals=requires_two_withdrawals,
+            statement_confirmed=statement_confirmed, requires_two_withdrawals=requires_two_withdrawals, autopay=autopay,
             default_fee=default_fee, fee_override=override, fee_cents=fee if
                 (amount if confirmed_amount is None else confirmed_amount) else 0,
             debt_link_id=debt_link.id if debt_link else None, bill_month=bill_month, annual=annual,
@@ -101,7 +103,7 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
             basis, confirmed_amount=charge.amount_cents if charge.amount_confirmed_at else None, occurrence_id=charge.id,
             debt_link=plan, bill_month=charge.bill_month, default_fee=setting.default_fee_cents,
             annual=getattr(setting, 'frequency', None) == 'yearly', bill_schedule_id=charge.bill_schedule_id,
-            requires_two_withdrawals=getattr(setting, 'requires_two_withdrawals', False))
+            requires_two_withdrawals=getattr(setting, 'requires_two_withdrawals', False), autopay=setting.autopay)
 
     def dates(schedule, frequency):
         # Funding deadlines, not due dates, define eligibility. Generate far enough
@@ -110,7 +112,8 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
         ordinal = end.toordinal() + schedule.funding_buffer_days + 1
         if ordinal > date.max.toordinal():
             raise ValueError('The funding window exceeds the supported calendar range.')
-        return scheduled_dates(schedule.anchor_date, frequency, start, date.fromordinal(ordinal))
+        first = min(start, autopay_since) if schedule.autopay and autopay_since is not None else start
+        return scheduled_dates(schedule.anchor_date, frequency, first, date.fromordinal(ordinal))
 
     for schedule in monthly_schedules.values():
         if schedule.id in paid_off:
@@ -129,7 +132,7 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
             add(f'{schedule.frequency}:{schedule.id}:{month}', schedule.name, amount, due,
                 schedule.funding_buffer_days, schedule.payment_account_id, label, virtual=True,
                 debt_link=plans.get(schedule.id), bill_month=month, default_fee=schedule.default_fee_cents,
-                annual=schedule.frequency == 'yearly', bill_schedule_id=schedule.id)
+                annual=schedule.frequency == 'yearly', bill_schedule_id=schedule.id, autopay=schedule.autopay)
     for schedule in subscriptions.values():
         if schedule.state != 'active':
             continue
@@ -138,7 +141,7 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
                 add(f'subscription:{schedule.id}:{due}', schedule.name, schedule.amount_cents, due,
                     schedule.funding_buffer_days, schedule.payment_account_id, 'Scheduled subscription', virtual=True,
                     default_fee=schedule.default_fee_cents, annual=schedule.frequency == 'yearly',
-                    requires_two_withdrawals=schedule.requires_two_withdrawals)
+                    requires_two_withdrawals=schedule.requires_two_withdrawals, autopay=schedule.autopay)
     rows.sort(key=lambda r: (r['past_due'], r['deadline'], r['due_date'], r['name'], r['key']))
     version = sha256(json.dumps(
         dict(payday=payday, cutoff=cutoff, rows=rows), default=str, sort_keys=True
