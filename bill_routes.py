@@ -6,6 +6,7 @@ import json
 import secrets
 
 from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
+from gspread.exceptions import SpreadsheetNotFound, WorksheetNotFound
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -27,6 +28,7 @@ from debt_repository import DEBT_TYPES, create_debt, optional_date, record_debt_
 from expense_budget import expense_sheet_preview, month_plan
 from income_repository import income_forecast, list_income_sources, parse_net_cents, net_amount_text
 from income_summary_sheet import income_summary_preview
+from summary_type_sheet import summary_type_preview
 from transaction_processor import MONTH_CHOICES
 from workbook_routing import WorkbookDestination, annual_destination, december_cutover
 
@@ -106,6 +108,21 @@ def track_debt(bill_id):
         engine.dispose()
 
 
+def previous_summary_sheet(config, test_workbook, month):
+    previous = month - timedelta(days=1)
+    try:
+        if test_workbook:
+            return test_workbook.worksheet(MONTH_CHOICES[previous.month - 1])
+        destination = annual_destination(config, previous)
+        return destination.open(open_budget_worksheet, config.get("BUDGET_CREDENTIALS_FILE"))
+    except (SpreadsheetNotFound, WorksheetNotFound):
+        return None
+    except ValueError as invalid:
+        if str(invalid).startswith("No budget workbook is configured"):
+            return None
+        raise
+
+
 @bills.route("/bills/sheets", methods=["GET", "POST"])
 def summary_sheets():
     month_text = request.args.get("month", date.today().strftime("%Y-%m"))
@@ -126,7 +143,7 @@ def summary_sheets():
     entries, version, destination, error, status = [], "", None, None, 200
     has_debt_rows = False
     payoff_year = None
-    openings = []
+    openings, types = [], []
     try:
         if config.get("SANDBOX_WORKSPACE") and not config.get("SHEETS_TEST_WORKBOOK"):
             raise ValueError("Use the Sheets test workspace to verify a demo workbook.")
@@ -169,8 +186,12 @@ def summary_sheets():
                 entries.extend(("Expenses", number, name, None, cents)
                                for number, name, _, cents in expense_entries)
                 changes.extend(income_changes + expense_changes)
+                previous = previous_summary_sheet(config, test_workbook, month)
+                if previous is not None:
+                    types, type_changes = summary_type_preview(sheet, previous, entries)
+                    changes.extend(type_changes)
                 version = sha256(json.dumps([sheet.spreadsheet_id, destination.month, month_text,
-                                             version, income_version, expense_version, openings]).encode()).hexdigest()
+                                             version, income_version, expense_version, openings, types]).encode()).hexdigest()
             if request.method == "POST":
                 if version != request.form.get("version"):
                     raise ValueError("The preview changed. Review the latest rows before filling the summaries.")
@@ -179,7 +200,10 @@ def summary_sheets():
                 if not changes:
                     raise ValueError("No summary changes to save.")
                 sheet.batch_update(changes, raw=True)
-                session["bill_summary_message"] = f"Saved {len(entries) + len(opening_changes)} summary rows in {destination.label}."
+                session["bill_summary_message"] = (
+                    f"Saved {len(entries) + len(opening_changes)} summary rows in {destination.label}."
+                    + (f" Carried forward {len(types)} Type values." if types else "")
+                )
                 return redirect(url_for("bills.summary_sheets", month=month_text,
                                         setup="1" if setup else None), code=303)
     except ValueError as invalid:
@@ -192,7 +216,7 @@ def summary_sheets():
     return render_template("bill_summary_sheet.html", month_text=month_text, destination=destination,
                            entries=entries, token=token, version=version, error=error,
                            has_debt_rows=has_debt_rows, payoff_year=payoff_year,
-                           setup=setup, openings=openings, values=request.form,
+                           setup=setup, openings=openings, types=types, values=request.form,
                            message=session.pop("bill_summary_message", None), money=net_amount_text), status
 
 

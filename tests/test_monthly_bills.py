@@ -180,6 +180,7 @@ class MonthlyBillTests(unittest.TestCase):
             record_balance(db, checking, 99999, date(2027, 4, 1), today=date(2027, 4, 1))
         self.client.application.config["BUDGET_WORKBOOK_IDS"] = {"2027": "april-test-workbook-id"}
         sheet = Mock(spreadsheet_id="april-test-workbook-id")
+        sheet.batch_get.return_value = []
         sheet.get.side_effect = lambda cells, **kwargs: {
             "H18:N18": [["DESCRIPTION", "DUE", "PLANNED", "ACTUAL", "DIFF.", "TYPE"]],
             "B88:C88": [["ACCOUNT", "INITIAL BAL."]],
@@ -203,6 +204,50 @@ class MonthlyBillTests(unittest.TestCase):
             {"range": "B19", "values": [["WSP expense reimbursement"]]},
             {"range": "C89", "values": [[125.5]]}, {"range": "C90", "values": [[20.0]]},
         ])
+
+    def test_january_type_carryover_reads_december_cutover_and_preserves_existing_values(self):
+        self.client.application.config.update(
+            BUDGET_WORKBOOK_IDS={"2027": "january-test-workbook-id"}, BUDGET_DEC_2026_CUTOVER="2026-12-01")
+        current = Mock(spreadsheet_id="january-test-workbook-id")
+        previous = Mock()
+        current.get.side_effect = lambda cells, **kwargs: {
+            "B88:C88": [["ACCOUNT", "INITIAL BAL."]],
+        }.get(cells, [])
+        header = ["DESCRIPTION", "DUE", "PLANNED", "ACTUAL", "DIFF.", "TYPE"]
+        expense_header = ["DESCRIPTION", "PLANNED", "ACTUAL", "DIFF.", "TYPE"]
+        current.batch_get.return_value = [
+            [header, ["Utility"], ["New bill"]],
+            [header, ["Utility"]],
+            [], [],
+            [expense_header, ["Gas", "", "", "", "WANT"], ["Groceries"], ["New expense"],
+             ["Pets", "", "", "", '=IF(TRUE,"","")'], ["Clothes"]],
+        ]
+        previous.batch_get.return_value = [
+            [header, ["UTILITY", "", "", "", "", "NEED"]],
+            [header, ["Utility", "", "", "", "", "WANT"]],
+            [], [],
+            [expense_header, ["Pets", "", "", "", "NEED"], ["Groceries", "", "", "", "NEED"],
+             ["Gas", "", "", "", "NEED"], ["Clothes"]],
+        ]
+        url = "/bills/sheets?month=2027-01&setup=1"
+        with patch("bill_routes.open_budget_worksheet", side_effect=lambda _, name, tab, **kw:
+                   {"JAN": current, "DEC 26": previous}[tab]):
+            preview = self.client.get(url)
+            self.assertEqual(preview.status_code, 200)
+            self.assertIn(b"Types from the previous month", preview.data)
+            current.batch_update.assert_not_called()
+            fields = dict(re.findall(r'name="(token|version)" value="([^"]+)"', preview.get_data(as_text=True)))
+            form = dict(fields, confirm="yes")
+            previous.batch_get.return_value[0][1][-1] = "WANT"
+            self.assertEqual(self.client.post(url, data=form).status_code, 400)
+            current.batch_update.assert_not_called()
+            previous.batch_get.return_value[0][1][-1] = "NEED"
+            self.assertEqual(self.client.post(url, data=form).status_code, 303)
+        current.batch_update.assert_called_once_with([
+            {"range": "M19", "values": [["NEED"]]},
+            {"range": "M52", "values": [["WANT"]]},
+            {"range": "S20", "values": [["NEED"]]},
+        ], raw=True)
 
     def test_biweekly_debt_fills_blank_planned_cell_and_respects_last_installment(self):
         with session_scope(self.engine) as db:
