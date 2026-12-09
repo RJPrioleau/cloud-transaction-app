@@ -37,6 +37,27 @@
       {{ entry if entry != '' else 'Blank' }}
     {%- endif -%}
   {% endmacro %}
+  {% set free = preview.slots | rejectattr('debt') | rejectattr('protected') | list %}
+  {% if preview.unlinked and free %}
+  <section>
+    <h2>Link an app debt to a worksheet slot</h2>
+    <p>Choose the debt and its named worksheet slot, or pick a blank slot. Save the link first, then review and confirm any worksheet updates below.</p>
+    <form method="post">
+      {{ form_fields() }}
+      <label>App debt <select name="debt_id" required>
+        <option value="">Choose a debt</option>
+        {% for debt in preview.unlinked %}<option value="{{ debt.id }}">{{ debt.name }}</option>{% endfor %}
+      </select></label>
+      <label>Worksheet slot <select name="slot" required>
+        <option value="">Choose a slot</option>
+        {% for slot in free %}<option value="{{ slot.number }}">Slot {{ slot.number }} · {{ slot['values'][0] or 'Blank name' }}</option>{% endfor %}
+      </select></label>
+      <button name="action" value="link">Save link</button>
+    </form>
+  </section>
+  {% elif preview.unlinked %}
+  <p>No editable, unlinked worksheet slots are available. Check the linked slots and worksheet input cells below.</p>
+  {% endif %}
   <section>
     <h2>Linked debts</h2>
     <p>Review the worksheet values beside the app’s proposed values. Missing app figures leave the current cells in place.</p>
@@ -75,25 +96,6 @@
     <p>No cell updates ready.</p>
     {% endif %}
   </section>
-  {% set free = preview.slots | rejectattr('debt') | rejectattr('protected') | list %}
-  {% if preview.unlinked and free %}
-  <section>
-    <h2>Link an app debt to a worksheet slot</h2>
-    <p>Choose an existing entry or an unused slot. Saving the link lets you preview its updates before writing to the worksheet.</p>
-    <form method="post">
-      {{ form_fields() }}
-      <label>App debt <select name="debt_id" required>
-        <option value="">Choose a debt</option>
-        {% for debt in preview.unlinked %}<option value="{{ debt.id }}">{{ debt.name }}</option>{% endfor %}
-      </select></label>
-      <label>Worksheet slot <select name="slot" required>
-        <option value="">Choose a slot</option>
-        {% for slot in free %}<option value="{{ slot.number }}">Slot {{ slot.number }} · {{ slot['values'][0] or 'Blank name' }}</option>{% endfor %}
-      </select></label>
-      <button name="action" value="link">Save link</button>
-    </form>
-  </section>
-  {% endif %}
   {% endif %}
 </body>
 </html>
