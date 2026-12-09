@@ -125,6 +125,7 @@ class BillSchedule(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     name: Mapped[str] = mapped_column(String(200))
     anchor_date: Mapped[date] = mapped_column(Date)
+    due_day: Mapped[int | None] = mapped_column(Integer)
     starting_estimate_cents: Mapped[int] = mapped_column(BigInteger)
     frequency: Mapped[str] = mapped_column(String(16), server_default="monthly")
     last_owed_month: Mapped[date | None] = mapped_column(Date)

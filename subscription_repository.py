@@ -26,6 +26,10 @@ def schedule_snapshot(schedule):
 def convert_bill_schedule(session, bill, schedule, *, confirmed=False):
     if not confirmed:
         raise ValueError("Confirm the change to a recurring subscription.")
+    try:
+        anchor = schedule.anchor_date.replace(day=schedule.due_day or schedule.anchor_date.day)
+    except ValueError:
+        raise ValueError("Choose a due day that exists in the original billing month before converting.") from None
     charges = session.scalars(select(BillOccurrence).where(
         BillOccurrence.bill_schedule_id == schedule.id)).all()
     keys = [f"bill:{charge.id}" for charge in charges]
@@ -42,7 +46,7 @@ def convert_bill_schedule(session, bill, schedule, *, confirmed=False):
         update_bill(session, charge, charge.name, charge.amount_cents, charge.due_date,
                     charge.funding_buffer_days, "subscription", charge.payment_account_id)
     converted = configure_schedule(
-        session, bill, schedule.frequency, schedule.starting_estimate_cents, schedule.anchor_date,
+        session, bill, schedule.frequency, schedule.starting_estimate_cents, anchor,
         confirmed=True, name=schedule.name, funding_buffer_days=schedule.funding_buffer_days,
         payment_account_id=schedule.payment_account_id)
     converted.default_fee_cents = schedule.default_fee_cents

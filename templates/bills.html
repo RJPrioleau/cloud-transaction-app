@@ -55,7 +55,7 @@
 <thead><tr><th scope="col">Name / status</th><th scope="col">Recorded amount</th><th scope="col">Due / reference date</th><th scope="col">Funding deadline</th><th scope="col">Funding needed</th><th scope="col">Payment account</th><th scope="col">Action</th></tr></thead>
 <tbody>
 {% for bill in bills if (kind == 'bill' and bill.kind == 'bill' and not bill.debt_plan) or (kind == 'debt' and bill.debt_plan) or (kind == 'subscription' and bill.kind == 'subscription' and bill.subscription_state != 'covered') or (kind == 'covered' and bill.kind == 'subscription' and bill.subscription_state == 'covered') %}
-<tr><td>{{ bill.name }}{% if bill.kind == 'subscription' %}<br>{{ {'active':'Active', 'inactive':'Inactive / paused', 'covered':'Covered by another bill or external provider'}[bill.subscription_state] }}{% if bill.subscription_state == 'covered' %}<br>Covered by {{ bill.coverage_label or covering_bills.get(bill.covered_by_bill_id, 'linked bill') }}{% endif %}{% endif %}</td>
+<tr id="bill-{{ bill.id }}"><td>{{ bill.name }}{% if bill.kind == 'subscription' %}<br>{{ {'active':'Active', 'inactive':'Inactive / paused', 'covered':'Covered by another bill or external provider'}[bill.subscription_state] }}{% if bill.subscription_state == 'covered' %}<br>Covered by {{ bill.coverage_label or covering_bills.get(bill.covered_by_bill_id, 'linked bill') }}{% endif %}{% endif %}</td>
 <td>${{ net_amount_text(bill.amount_cents) }}{% if bill.kind == 'bill' %}<br>{{ amount_basis_text(bill) }}{% endif %}{% if not bill.charge_is_owed %}<br>Reference only{% endif %}</td>
 <td>{{ bill.due_date }}{% if not bill.charge_is_owed %}<br>Placeholder / included charge{% endif %}</td>
 <td>{% if bill.charge_is_owed and not bill.after_last_owed_month %}{{ bill.funding_deadline }}<br>{{ bill.funding_buffer_days }} calendar day(s) before due{% else %}Not required{% endif %}</td>
@@ -63,6 +63,8 @@
 <td>{% if bill.subscription_state == 'covered' and not bill.charge_is_owed %}Via {{ bill.coverage_label or covering_bills.get(bill.covered_by_bill_id, 'linked bill') }}{% else %}{{ bill.payment_account.name if bill.payment_account else 'Unassigned' }}{% endif %}</td>
 <td><div class="bill-links">
   {% if bill.bill_schedule_id %}
+  <a class="bill-link" href="{{ url_for('bills.monthly', bill_id=bill.id, _anchor='edit-schedule') }}"
+     aria-label="Edit schedule for {{ bill.name }}">Edit</a>
   <a class="bill-link primary" href="{{ url_for('bills.monthly', bill_id=bill.id) }}"
      aria-label="{{ 'Annual' if bill.bill_schedule.frequency == 'yearly' else 'Monthly' }} history and amount for {{ bill.name }}">History &amp; amount</a>
   <a class="bill-link" href="{{ url_for('bills.monthly', bill_id=bill.id, _anchor='rename-bill') }}"

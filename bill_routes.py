@@ -16,7 +16,8 @@ from bill_repository import create_bill, update_bill, list_bills, set_subscripti
 from bill_models import BillOccurrence, BillSchedule, SubscriptionSchedule
 from subscription_repository import configure_schedule, convert_bill_schedule, outgoing_forecast
 from monthly_bill_repository import (
-    enable_monthly_bill, confirm_month_amount, amount_basis_text, rename_bill_schedule, stop_bill_schedule,
+    edit_bill_schedule, enable_monthly_bill, confirm_month_amount, amount_basis_text, rename_bill_schedule,
+    stop_bill_schedule,
 )
 from sqlalchemy import select, update
 from account_repository import latest_balances, list_accounts
@@ -380,6 +381,16 @@ def monthly(bill_id):
                             raise ValueError("Use Edit to rename a one-time bill.")
                         rename_bill_schedule(db, saved, request.form.get("name", ""),
                                              request.form.get("previous_name", ""))
+                    elif action == "edit_schedule":
+                        if saved is None:
+                            raise ValueError("Use Edit to change a one-time bill.")
+                        try:
+                            due_day = int(request.form.get("due_day", ""))
+                            previous_day = int(request.form.get("previous_due_day", ""))
+                        except ValueError:
+                            raise ValueError("Enter a due day from 1 to 31.") from None
+                        edit_bill_schedule(db, saved, due_day, request.form.get("payment_account_id") or None,
+                                           previous_day, request.form.get("previous_payment_account_id") or None)
                     elif saved is None:
                         enable_monthly_bill(db, record, parse_net_cents(request.form.get("starting_estimate", "")),
                                             confirmed=request.form.get("confirm") == "yes",
@@ -400,6 +411,8 @@ def monthly(bill_id):
                     return redirect(url_for("bills.recurrence", bill_id=bill_id), code=303)
                 if action == "rename":
                     return redirect(url_for("bills.index"), code=303)
+                if action == "edit_schedule":
+                    return redirect(url_for("bills.index", _anchor=f"bill-{bill_id}"), code=303)
                 return redirect(url_for("bills.monthly", bill_id=bill_id), code=303)
         except ValueError as invalid:
             error, status = str(invalid), 400
@@ -412,10 +425,12 @@ def monthly(bill_id):
                 BillOccurrence.kind == "bill", BillOccurrence.bill_schedule_id.is_(None)
             ).order_by(BillOccurrence.due_date, BillOccurrence.name))) if saved else []
             payments = recurring_payment_history(db, saved) if saved else []
+            accounts = list_accounts(db) if saved else []
         values = request.form if request.method == "POST" else dict(
             starting_estimate=net_amount_text(record.amount_cents), month=date.today().strftime("%Y-%m"))
         return render_template("monthly_bill.html", record=record, saved=saved, charges=charges,
                                unlinked=unlinked, values=values, token=token, error=error, payments=payments,
+                               accounts=accounts,
                                net_amount_text=net_amount_text, amount_basis_text=amount_basis_text), status
     except SQLAlchemyError:
         current_app.logger.exception("Monthly bill database unavailable")

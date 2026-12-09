@@ -3,7 +3,7 @@ import calendar
 from datetime import date
 
 
-def scheduled_dates(anchor, frequency, start, end):
+def scheduled_dates(anchor, frequency, start, end, *, due_day=None):
     """Yield dates in [start, end), always calculated from the original anchor."""
     if frequency not in ("monthly", "yearly"):
         raise ValueError("Choose Monthly or Yearly recurrence.")
@@ -16,7 +16,7 @@ def scheduled_dates(anchor, frequency, start, end):
         month += 1
         if year > 9999:
             return
-        day = date(year, month, min(anchor.day, calendar.monthrange(year, month)[1]))
+        day = date(year, month, min(due_day or anchor.day, calendar.monthrange(year, month)[1]))
         if day >= end:
             return
         if day >= start:

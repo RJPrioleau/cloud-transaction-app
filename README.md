@@ -32,7 +32,7 @@ On **Compare debt strategies**, run a comparison and choose **Download compariso
 
 In **Bills**, open **Payment settings** and check **Autopay** to use the existing due date. In the current Bill Pay Lab cycle, confirm the reviewed bank withdrawal for the payment account and planned amount before the bill clears. Current-month overdue autopays remain available for review. Split clearance and Sheets posting keep their existing confirmation steps.
 
-In **Bills**, use **Rename** on a recurring bill to update its schedule and upcoming charges. The bill keeps its payment history and any remembered Sheets category.
+In **Bills**, use **Rename** on a recurring bill to update its schedule and upcoming charges. The bill keeps its payment history and any remembered Sheets category. Use **Edit** to change the recurring due day and payment account for upcoming charges without a recorded payment. Existing funding set-asides remain on their recorded accounts.
 
 In **Bills**, choose **Track as debt** to add debt details to an existing bill. The form reuses its name and due date and prefills the lender payment. Saving links the debt to the same monthly payment schedule and keeps payment and funding history. The bill appears under **Linked debt payments** and feeds the Debt Summary. A one-time bill requires explicit confirmation to make its existing due date a monthly anchor.
 

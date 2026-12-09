@@ -113,7 +113,8 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
         if ordinal > date.max.toordinal():
             raise ValueError('The funding window exceeds the supported calendar range.')
         first = min(start, autopay_since) if schedule.autopay and autopay_since is not None else start
-        return scheduled_dates(schedule.anchor_date, frequency, first, date.fromordinal(ordinal))
+        return scheduled_dates(schedule.anchor_date, frequency, first, date.fromordinal(ordinal),
+                               due_day=getattr(schedule, "due_day", None))
 
     for schedule in monthly_schedules.values():
         if schedule.id in paid_off:

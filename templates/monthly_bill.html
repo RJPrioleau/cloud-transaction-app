@@ -21,6 +21,26 @@
 {% if saved.frequency == 'yearly' %}<p>Future renewals use the latest confirmed renewal amount or the starting estimate.</p>
 {% elif not record.debt_plan %}<p>Each estimate uses confirmed amounts from that bill's previous three calendar months, rounded to the nearest cent (half up). Missing months are excluded; if none are confirmed, the starting estimate is used. Estimates never feed back into the average.</p>{% endif %}
 {% if saved.last_owed_month %}<p><strong>Last owed {{ 'renewal' if saved.frequency == 'yearly' else 'billing month' }}: {{ saved.last_owed_month.strftime('%B %Y') }}</strong></p>{% endif %}
+<h2 id="edit-schedule">Edit recurring schedule</h2>
+<p>Changes apply to upcoming charges without a recorded payment. Short months use their last day.</p>
+<form method="post">
+  {% set due_day = saved.due_day or saved.anchor_date.day %}
+  {% set edit = values if values.get('action') == 'edit_schedule' else {} %}
+  {% set account_id = edit.get('payment_account_id', saved.payment_account_id or '') %}
+  <input type="hidden" name="token" value="{{ token }}">
+  <input type="hidden" name="action" value="edit_schedule">
+  <input type="hidden" name="previous_due_day" value="{{ due_day }}">
+  <input type="hidden" name="previous_payment_account_id" value="{{ saved.payment_account_id or '' }}">
+  <label>Due day {% if saved.frequency == 'yearly' %}in {{ saved.anchor_date.strftime('%B') }}{% else %}of the month{% endif %}
+    <input type="number" name="due_day" min="1" max="31" value="{{ edit.get('due_day', due_day) }}" required>
+  </label>
+  <label>Payment account
+    <select name="payment_account_id"><option value="">Unassigned</option>
+      {% for account in accounts %}<option value="{{ account.id }}"{% if account_id == account.id %} selected{% endif %}>{{ account.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">Save recurring schedule</button>
+</form>
 <form id="rename-bill" method="post">
   <input type="hidden" name="token" value="{{ token }}">
   <input type="hidden" name="action" value="rename">

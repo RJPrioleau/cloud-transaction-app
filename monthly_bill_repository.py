@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import select, update
 
 from bill_models import BillOccurrence, BillSchedule
+from bill_funding_models import SentBillPayment
 from bill_repository import create_bill, validate_bill
 from recurring_dates import scheduled_dates
 from debt_models import DebtBillLink
@@ -28,6 +29,39 @@ def rename_bill_schedule(session, schedule, name, previous_name, *, today=None):
         BillOccurrence.bill_schedule_id == schedule.id,
         BillOccurrence.due_date >= (today or date.today()),
     ).values(name=name))
+
+
+def edit_bill_schedule(session, schedule, due_day, account_id, previous_day, previous_account_id, *, today=None):
+    today = today or date.today()
+    if not 1 <= due_day <= 31:
+        raise ValueError("Enter a due day from 1 to 31.")
+    validate_bill(session, schedule.name, schedule.starting_estimate_cents, schedule.anchor_date,
+                  schedule.funding_buffer_days, "bill", account_id)
+    result = session.execute(update(BillSchedule).where(
+        BillSchedule.id == schedule.id,
+        BillSchedule.due_day == (None if previous_day == schedule.anchor_date.day else previous_day),
+        BillSchedule.payment_account_id == previous_account_id,
+    ).values(due_day=None if due_day == schedule.anchor_date.day else due_day, payment_account_id=account_id))
+    if result.rowcount != 1:
+        raise ValueError("The recurring schedule changed. Review the latest settings before saving.")
+    payments = list(session.scalars(select(SentBillPayment).where(
+        SentBillPayment.active_key.is_not(None),
+        SentBillPayment.bill_key.startswith(f"{schedule.frequency}:{schedule.id}:", autoescape=True)
+        | SentBillPayment.occurrence_id.in_(select(BillOccurrence.id).where(
+            BillOccurrence.bill_schedule_id == schedule.id)),
+    )))
+    paid_keys = {payment.bill_key for payment in payments}
+    paid_occurrences = {payment.occurrence_id for payment in payments}
+    for charge in session.scalars(select(BillOccurrence).where(
+        BillOccurrence.bill_schedule_id == schedule.id, BillOccurrence.due_date >= today,
+    )):
+        key = f"{schedule.frequency}:{schedule.id}:{charge.bill_month}"
+        if key in paid_keys or charge.id in paid_occurrences:
+            continue
+        day = charge.due_date.replace(day=min(due_day, calendar.monthrange(charge.due_date.year, charge.due_date.month)[1]))
+        if day >= today:
+            charge.due_date = day
+        charge.payment_account_id = account_id
 
 
 def estimate_amount(session, schedule, target_month):
@@ -114,7 +148,7 @@ def materialize_monthly_bills(session, start, days):
     for schedule in session.scalars(select(BillSchedule).where(BillSchedule.id.not_in(paid_off_bill_schedules()))):
         existing = {r.bill_month for r in session.scalars(select(BillOccurrence).where(
             BillOccurrence.bill_schedule_id == schedule.id))}
-        for due in scheduled_dates(schedule.anchor_date, schedule.frequency, start, end):
+        for due in scheduled_dates(schedule.anchor_date, schedule.frequency, start, end, due_day=schedule.due_day):
             month = month_start(due)
             if not schedule.includes_month(month):
                 break
@@ -152,7 +186,8 @@ def confirm_month_amount(session, schedule, month, amount_cents, confirmed=False
     if schedule.frequency == "yearly" and (month.month != schedule.anchor_date.month or
                                            month < month_start(schedule.anchor_date)):
         raise ValueError("Choose an annual renewal month on or after the original due date.")
-    due = date(month.year, month.month, min(schedule.anchor_date.day, calendar.monthrange(month.year, month.month)[1]))
+    due = date(month.year, month.month, min(schedule.due_day or schedule.anchor_date.day,
+                                          calendar.monthrange(month.year, month.month)[1]))
     validate_bill(session, schedule.name, amount_cents, due, schedule.funding_buffer_days,
                   "bill", schedule.payment_account_id)
     charge = session.scalar(select(BillOccurrence).where(

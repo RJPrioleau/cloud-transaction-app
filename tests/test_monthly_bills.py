@@ -83,6 +83,36 @@ class MonthlyBillTests(unittest.TestCase):
             self.assertEqual((charge.name, charge.amount_cents), ("Renamed utility", 5000))
             self.assertEqual((payment.occurrence_id, payment.bill_name), (charge.id, self.seed.name))
 
+    def test_edit_recurring_schedule_preserves_paid_charge_and_applies_to_future_bills(self):
+        self.enable()
+        with session_scope(self.engine) as db:
+            old_account = create_account(db, "Old checking")
+            new_account = create_account(db, "New checking")
+            new_account_id = new_account.id
+            key = f"monthly:{self.schedule.id}:2027-04-01"
+            db.add(SentBillPayment(bill_key=key, active_key=key, occurrence_id=self.seed.id,
+                                  bill_name=self.seed.name, account_id=old_account.id,
+                                  amount_cents=5000, sent_date=date(2027, 4, 30)))
+            outgoing_forecast(db, date(2027, 5, 1), 31)
+        self.assertIn(b'#edit-schedule', self.client.get("/bills").data)
+        page = self.client.get(self.path)
+        token = re.search(rb'name="token" value="([^"]+)"', page.data)[1].decode()
+        with patch("monthly_bill_repository.date", wraps=date) as app_date:
+            app_date.today.return_value = date(2027, 4, 1)
+            result = self.client.post(self.path, data=dict(
+                token=token, action="edit_schedule", due_day="31", previous_due_day="30",
+                payment_account_id=new_account_id))
+        self.assertEqual(result.status_code, 303)
+        with session_scope(self.engine) as db:
+            outgoing_forecast(db, date(2027, 6, 1), 61)
+            charges = {row.bill_month: row for row in db.scalars(select(BillOccurrence))}
+            self.assertIsNone(charges[date(2027, 4, 1)].payment_account_id)
+            self.assertEqual(charges[date(2027, 5, 1)].due_date, date(2027, 5, 31))
+            self.assertEqual(charges[date(2027, 6, 1)].due_date, date(2027, 6, 30))
+            self.assertEqual(charges[date(2027, 7, 1)].due_date, date(2027, 7, 31))
+            self.assertEqual(charges[date(2027, 5, 1)].payment_account_id, new_account_id)
+            self.assertEqual(db.scalar(select(SentBillPayment)).occurrence_id, self.seed.id)
+
     def test_track_existing_bill_as_debt_reuses_schedule_and_recorded_payment(self):
         self.enable()
         original = self.confirm(2027, 4, 4500)
@@ -459,7 +489,7 @@ class MonthlyBillTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             command.downgrade(self.config, '0007_subscription_schedules')
         with self.engine.connect() as conn:
-            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0040_bill_autopay')
+            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0041_bill_due_day')
 
     def test_migration_preserves_old_columns_and_starts_unconfirmed(self):
         command.downgrade(self.config, '0007_subscription_schedules')
