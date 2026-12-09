@@ -74,6 +74,22 @@ def list_bills(session):
                   key=lambda bill: (not bill.charge_is_owed, bill.funding_deadline, bill.due_date, bill.name, bill.id))
 
 
+def compact_bill_rows(records, today):
+    """Show the nearest upcoming owed charge or latest history for each bill schedule."""
+    representatives = {}
+    for bill in records:
+        if not bill.bill_schedule_id:
+            continue
+        upcoming = bill.due_date >= today and not bill.after_last_owed_month
+        priority = (not upcoming, bill.due_date.toordinal() if upcoming else -bill.due_date.toordinal(), bill.id)
+        existing = representatives.get(bill.bill_schedule_id)
+        if existing is None or priority < existing:
+            representatives[bill.bill_schedule_id] = priority
+    chosen = {priority[-1] for priority in representatives.values()}
+    return [bill for bill in records if not bill.subscription_schedule_id
+            and (not bill.bill_schedule_id or bill.id in chosen)]
+
+
 def subscription_snapshot(bill):
     return dict(id=bill.id, state=bill.subscription_state, charge_is_owed=bill.charge_is_owed,
                 covered_by_bill_id=bill.covered_by_bill_id, amount_cents=bill.amount_cents,

@@ -56,6 +56,25 @@ class MonthlyBillTests(unittest.TestCase):
             self.schedule = enable_monthly_bill(db, db.get(BillOccurrence, self.seed.id),
                                                 5000, confirmed=True, today=date(2027, 1, 1))
 
+    def test_bills_views_collapse_recurring_rows_and_keep_occurrence_history(self):
+        self.enable()
+        with session_scope(self.engine) as db:
+            outgoing_forecast(db, date(2027, 4, 1), 61)
+            subscription = create_bill(db, "Example subscription", 1000, date(2027, 4, 15), kind="subscription")
+            subscription_id = subscription.id
+            bill_ids = list(db.scalars(select(BillOccurrence.id).where(
+                BillOccurrence.bill_schedule_id == self.schedule.id)))
+        only_bills = self.client.get("/bills?view=bills").data
+        only_subscriptions = self.client.get("/bills?view=subscriptions").data
+        all_rows = self.client.get("/bills?view=occurrences").data
+        bill_rows = [f'id="bill-{bill_id}"'.encode() for bill_id in bill_ids]
+        self.assertEqual(len(bill_rows), 2)
+        self.assertEqual(sum(row in only_bills for row in bill_rows), 1)
+        self.assertFalse(any(row in only_subscriptions for row in bill_rows))
+        self.assertTrue(all(row in all_rows for row in bill_rows))
+        self.assertIn(f'id="bill-{subscription_id}"'.encode(), only_subscriptions)
+        self.assertNotIn(f'id="bill-{subscription_id}"'.encode(), only_bills)
+
     def test_rename_recurring_bill_preserves_schedule_and_payment_history(self):
         self.enable()
         with session_scope(self.engine) as db:

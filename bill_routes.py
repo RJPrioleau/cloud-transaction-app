@@ -12,7 +12,9 @@ from sqlalchemy.orm import Session
 
 from bill_summary_sheet import bill_summary_preview, planned_bill_rows, planned_debt_rows, tracked_savings_rows
 from budget_sheet import open_budget_worksheet, worksheet_write_lock
-from bill_repository import create_bill, update_bill, list_bills, set_subscription_state, recurring_payment_history
+from bill_repository import (
+    compact_bill_rows, create_bill, update_bill, list_bills, set_subscription_state, recurring_payment_history,
+)
 from bill_models import BillOccurrence, BillSchedule, SubscriptionSchedule
 from subscription_repository import configure_schedule, convert_bill_schedule, outgoing_forecast
 from monthly_bill_repository import (
@@ -274,6 +276,9 @@ def payment_fee(bill_id):
 @bills.route("/bills", methods=["GET", "POST"])
 @bills.route("/bills/<bill_id>/edit", methods=["GET", "POST"])
 def index(bill_id=None):
+    view = request.args.get("view", "overview")
+    if view not in ("overview", "bills", "subscriptions", "occurrences"):
+        abort(404)
     token = session.setdefault("bill_form_token", secrets.token_urlsafe(32))
     if request.method == "POST" and not secrets.compare_digest(token, request.form.get("token", "")):
         return "Form expired. Reopen Bills and try again.", 400
@@ -333,7 +338,8 @@ def index(bill_id=None):
             values = dict(name=editing.name, amount=net_amount_text(editing.amount_cents),
                           due_date=editing.due_date.isoformat(), funding_buffer_days=str(editing.funding_buffer_days),
                           kind=editing.kind, payment_account_id=editing.payment_account_id or "")
-        return render_template("bills.html", bills=records, token=token, error=error,
+        display_rows = records if view == "occurrences" else compact_bill_rows(records, date.today())
+        return render_template("bills.html", bills=display_rows, view=view, token=token, error=error,
                                values=values, editing=editing, accounts=accounts,
                                covering_bills={r.id: r.name for r in records if r.kind == "bill"},
                                schedules=schedules, representatives=representatives,

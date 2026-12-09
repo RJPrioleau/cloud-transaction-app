@@ -38,17 +38,33 @@
 {% else %}
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 {% if not editing %}
+<nav class="bill-links" aria-label="Bill views">
+{% for key, label in [('overview', 'Overview'), ('bills', 'Bills only'), ('subscriptions', 'Subscriptions only'), ('occurrences', 'All occurrences')] %}
+  <a class="bill-link{% if view == key %} primary{% endif %}" href="{{ url_for('bills.index', view=key) }}"
+     {% if view == key %}aria-current="page"{% endif %}>{{ label }}</a>
+{% endfor %}
+</nav>
 <p><a href="{{ url_for('income.forecast') }}">View incoming and outgoing forecast / choose horizon</a></p>
+{% if view in ('overview', 'subscriptions') %}
 {% for covered, heading in [(false, 'Recurring subscriptions I pay for'), (true, 'Recurring subscriptions covered by someone or something else')] %}
 <h2>{{ heading }}</h2>
 <div class="table-wrap"><table><thead><tr><th>Subscription</th><th>Recurrence</th><th>Amount per charge</th><th>Status / coverage</th><th>Action</th></tr></thead><tbody>
 {% for schedule in schedules if (schedule.state == 'covered') == covered %}
-<tr><td>{{ schedule.name }}</td><td>{{ schedule.frequency | capitalize }}</td><td>${{ net_amount_text(schedule.amount_cents) }}</td><td>{{ schedule.state | capitalize }}{% if covered %} — {{ schedule.coverage_label or covering_bills.get(schedule.covered_by_bill_id, 'linked bill') }}{% endif %}</td><td><a class="bill-link primary" href="{{ url_for('bills.recurrence', bill_id=representatives[schedule.id]) }}">Recurrence settings</a></td></tr>
+<tr><td>{{ schedule.name }}</td><td>{{ schedule.frequency | capitalize }}</td><td>${{ net_amount_text(schedule.amount_cents) }}</td><td>{{ schedule.state | capitalize }}{% if covered %} — {{ schedule.coverage_label or covering_bills.get(schedule.covered_by_bill_id, 'linked bill') }}{% endif %}</td><td>{% if schedule.id in representatives %}<div class="bill-links"><a class="bill-link primary" href="{{ url_for('bills.recurrence', bill_id=representatives[schedule.id]) }}">Recurrence settings</a><a class="bill-link" href="{{ url_for('bills.payment_fee', bill_id=representatives[schedule.id]) }}">Payment settings</a></div>{% endif %}</td></tr>
 {% else %}<tr><td colspan="5">No recurring subscriptions in this section.</td></tr>{% endfor %}
 </tbody></table></div>
 {% endfor %}
-<p>Charge sections show owed charges first, sorted by earliest funding deadline, including past dates. Reference-only entries follow. Recording an obligation does not mark it funded or paid.</p>
-{% for kind, heading in [('bill', 'Bills'), ('debt', 'Linked debt payments'), ('subscription', 'Subscriptions I pay for — charge records'), ('covered', 'Subscriptions covered by someone or something else — charge records')] %}
+{% endif %}
+{% if view == 'occurrences' %}
+<p>Charge records are sorted by funding deadline. Reference-only entries follow owed charges.</p>
+{% elif view in ('overview', 'bills') %}
+<p>Recurring bills show their next upcoming charge, or the latest recorded charge when no future charge is listed.</p>
+{% endif %}
+{% set bill_sections = [('bill', 'Bills'), ('debt', 'Linked debt payments')] %}
+{% set subscription_sections = [('subscription', 'Subscription charge records' if view == 'occurrences' else 'One-time subscriptions'),
+                                ('covered', 'Covered subscription charge records' if view == 'occurrences' else 'Covered one-time subscriptions')] %}
+{% set sections = bill_sections if view == 'bills' else subscription_sections if view == 'subscriptions' else bill_sections + subscription_sections %}
+{% for kind, heading in sections %}
 <section aria-labelledby="{{ kind }}-heading">
 <h2 id="{{ kind }}-heading">{{ heading }}</h2>
 <div class="table-wrap"><table>
