@@ -14,7 +14,7 @@ from tests.test_movement_review import csv_bytes
 from account_models import PaymentAccount, AccountBalance
 from account_repository import create_account, rename_account, record_balance, change_funding_policy, latest_balances
 from database import session_scope, backup_sqlite_database, create_database_engine
-from import_models import ImportBatch, ImportRow, ImportMovement, ImportEffect, RoundupRouting
+from import_models import ImportBatch, ImportRow, ImportMovement, ImportEffect, ImportReviewReopen, RoundupRouting
 from import_repository import (save_import, apply_row, apply_selected, manual_anchors, review_row,
                                evidence, add_roundup_routing)
 from import_routes import imports
@@ -60,6 +60,14 @@ class SavedImportTests(unittest.TestCase):
         with session_scope(self.engine) as db:
             return {key:value.amount_cents for key,value in latest_balances(db).items()}
 
+    def confirm_export(self, row):
+        from statement_repository import balance_proposal, confirm_statement_balance
+        with session_scope(self.engine) as db:
+            proposal = balance_proposal(db, row.batch_id)
+            confirm_statement_balance(db, row.batch_id, proposal['suggested'] or row.id,
+                proposal['current'].id, confirmed=True, latest_confirmed=True,
+                historical=proposal['historical'])
+
     def token(self,path):
         response=self.client.get(path)
         self.assertEqual(response.status_code,200)
@@ -76,6 +84,29 @@ class SavedImportTests(unittest.TestCase):
         with session_scope(self.engine) as db:
             self.assertEqual(len(list(db.scalars(select(ImportBatch)))),1)
             self.assertEqual(list(db.scalars(select(ImportMovement))),[])
+
+    def test_paired_exports_move_to_reviewed_after_both_complete(self):
+        with session_scope(self.engine) as db:
+            checking, _ = save_import(db, db.get(PaymentAccount, self.account.id),
+                "SOFI-Checking•2695-2026-01-11T08_07_25.csv", csv_bytes([bank_row("Checking purchase")]))
+            savings, _ = save_import(db, db.get(PaymentAccount, self.savings.id),
+                "SOFI-Savings•3475-2026-01-11T08_08_44.csv",
+                csv_bytes([bank_row("Savings purchase"), bank_row("Unposted charge", status="Pending")]))
+            checking_row = db.scalar(select(ImportRow).where(ImportRow.batch_id == checking.id))
+            savings_row = db.scalar(select(ImportRow).where(
+                ImportRow.batch_id == savings.id, ImportRow.bank_posted.is_(True)))
+        self.apply(checking_row)
+        page = self.client.get("/imports/saved").get_data(as_text=True)
+        self.assertIn("Checking and savings exports", page)
+        self.assertIn("1 need review", page)
+        self.assertIn("View review", page)
+        self.assertNotIn("Already reviewed", page)
+        self.apply(savings_row)
+        page = self.client.get("/imports/saved").get_data(as_text=True)
+        self.assertIn("No saved imports need movement review", page)
+        self.assertIn("Already reviewed (2 files)", page)
+        self.assertEqual(page.count("Checking and savings exports"), 1)
+        self.assertEqual(page.count("Review for Sheets"), 2)
 
     def test_source_account_identity_is_part_of_saved_file_identity(self):
         first,_=self.save([bank_row()])
@@ -256,12 +287,25 @@ class SavedImportTests(unittest.TestCase):
             manual=record_transfer(db,self.account.id,self.savings.id,1000,date(2026,1,11),'m'*64,
                                   balances[self.account.id].id,balances[self.savings.id].id,confirmed=True)
         _,outgoing=self.save([bank_row('To Savings - 3475')])
+        self.confirm_export(outgoing[0])
+        page = self.client.get(f'/imports/saved/{outgoing[0].batch_id}/rows/{outgoing[0].id}')
+        self.assertIn(b'4 of 4 fields match', page.data)
+        self.assertIn(b'<td>-$10.00</td><td>-$10.00</td>', page.data)
         first=self.apply(outgoing[0],action='manual',target_id=manual.id)
+        credit = bank_row('Miscellaneous Credit','10.00',kind='OTHER')
+        credit[4] = '30.00'
+        _,generic=self.save([credit],account=self.savings)
+        self.confirm_export(generic[0])
+        page = self.client.get(f'/imports/saved/{generic[0].batch_id}/rows/{generic[0].id}')
+        self.assertIn(b'3 of 4 fields match', page.data)
+        self.assertIn(b'Source</th><td>Unknown</td>', page.data)
         _,incoming=self.save([bank_row('From Checking - 2695','10.00')],account=self.savings)
         second=self.apply(incoming[0],action='manual',target_id=manual.id)
         self.assertEqual(first.movement_id,second.movement_id)
         with session_scope(self.engine) as db:
-            self.assertEqual(len(list(db.scalars(select(AccountBalance)))),4)
+            # Two starting balances, two manual transfer effects and two export confirmations.
+            self.assertEqual(len(list(db.scalars(select(AccountBalance)))),6)
+            self.assertEqual(latest_balances(db)[self.savings.id].amount_cents,3000)
             self.assertEqual(list(db.scalars(select(ImportEffect))),[])
 
     def test_unclear_description_cannot_silently_replay_an_existing_transfer_leg(self):
@@ -273,18 +317,37 @@ class SavedImportTests(unittest.TestCase):
         self.apply(changed[0],action='movement',target_id=applied.movement_id)
         self.assertEqual(self.amounts()[self.account.id],9000)
 
-    def test_overlapping_files_and_changed_descriptions_require_duplicate_decision(self):
+    def test_exact_overlap_skips_but_changed_description_requires_decision(self):
         _,first=self.save([bank_row('Merchant')])
         self.apply(first[0])
         _,overlap=self.save([bank_row('Merchant'),bank_row('Another','-1.00')])
+        self.confirm_export(overlap[1])
+        page = self.client.get(f'/imports/saved/{overlap[0].batch_id}')
+        self.assertIn(b'Automatically skipped 1 exact duplicate', page.data)
+        self.assertEqual(overlap[0].state, 'duplicate')
+        self.assertEqual(overlap[0].duplicate_of_id, first[0].id)
+        self.assertEqual(overlap[1].state, 'pending')
         with self.assertRaises(ValueError):
             self.apply(overlap[0])
-        self.apply(overlap[0],action='duplicate',target_id=first[0].id)
         _,changed=self.save([bank_row('Revised merchant text')])
+        self.confirm_export(changed[0])
+        page = self.client.get(f'/imports/saved/{changed[0].batch_id}/rows/{changed[0].id}')
+        self.assertIn(b'5 of 6 fields match', page.data)
+        self.assertIn(b'>Different</strong>', page.data)
         with self.assertRaises(ValueError):
             self.apply(changed[0])
         self.apply(changed[0],action='duplicate',target_id=first[0].id)
         self.assertEqual(self.amounts()[self.account.id],9000)
+
+    def test_repeated_or_changed_balance_and_other_account_stay_pending(self):
+        _,first=self.save([bank_row()])
+        self.apply(first[0])
+        changed = bank_row()
+        changed[4] = '89.99'
+        _,rows=self.save([bank_row(),bank_row(),changed])
+        self.assertEqual([r.state for r in rows], ['pending'] * 3)
+        _,other=self.save([bank_row()],account=self.savings)
+        self.assertEqual(other[0].state, 'pending')
 
     def test_identical_real_transactions_can_be_explicitly_confirmed_distinct(self):
         _,rows=self.save([bank_row(),bank_row()])
@@ -448,9 +511,10 @@ class SavedImportTests(unittest.TestCase):
             'file':(io.BytesIO(csv_bytes([bank_row()])),'SoFiChecking2695.csv')},content_type='multipart/form-data')
         self.assertEqual(response.status_code,303)
         batch_path=response.headers['Location']
-        self.assertIn(b'Example merchant',self.client.get(batch_path).data)
+        self.assertIn(b'Confirm the closing balance first',self.client.get(batch_path).data)
         with session_scope(self.engine) as db:
             saved=db.scalar(select(ImportRow))
+        self.confirm_export(saved)
         path=f'/imports/saved/{saved.batch_id}/rows/{saved.id}'
         token=self.token(path)
         with session_scope(self.engine) as db:
@@ -494,6 +558,7 @@ class SavedImportTests(unittest.TestCase):
         self.client.application.config["SANDBOX_WORKSPACE"] = workspace
         path = f"/imports/saved/{batch.id}/sheets"
         movement_path = f"/imports/saved/{batch.id}/rows/{rows[0].id}"
+        self.confirm_export(rows[0])
         movement_token = self.token(movement_path)
         self.assertIn(b"Confirm and choose Budget Name", self.client.get(movement_path).data)
         with session_scope(self.engine) as db:
@@ -550,6 +615,7 @@ class SavedImportTests(unittest.TestCase):
 
     def test_batch_and_roundup_pages_render_and_validate_tokens(self):
         batch,rows=self.save([bank_row()])
+        self.confirm_export(rows[0])
         path='/imports/saved/'+batch.id
         token=self.token(path)
         with session_scope(self.engine) as db:
@@ -567,6 +633,7 @@ class SavedImportTests(unittest.TestCase):
     def test_back_from_movement_restores_original_page_and_row(self):
         batch, rows = self.save([bank_row(f"Sample purchase {i}") for i in range(51)])
         path = f"/imports/saved/{batch.id}"
+        self.confirm_export(rows[0])
         last = rows[-1]
         view = self.client.get(f"{path}/rows/{last.id}")
         self.assertIn(f'{path}?focus_row={last.id}#csv-row-{last.id}'.encode(), view.data)
@@ -578,6 +645,7 @@ class SavedImportTests(unittest.TestCase):
 
     def test_counterparty_refresh_is_read_only_and_all_evidence_is_escaped(self):
         batch,rows=self.save([bank_row('To <Unknown>')])
+        self.confirm_export(rows[0])
         path=f'/imports/saved/{batch.id}/rows/{rows[0].id}'
         token=self.token(path)
         response=self.client.post(path,data={'token':token,'action':'new','resolve':'yes',
@@ -635,6 +703,87 @@ class SavedImportTests(unittest.TestCase):
         with session_scope(self.engine) as db:
             view = review_row(db, db.get(ImportRow, other[0].id))
             self.assertTrue(view['date_conflicts'])
+
+    def test_separate_posted_debits_seven_days_apart_need_no_duplicate_decision(self):
+        _,first = self.save([bank_row('To Savings')])
+        self.apply(first[0])
+        later = bank_row('To Savings', day='2026-01-18')
+        later[4] = '80.00'
+        batch, rows = self.save([later])
+        self.confirm_export(rows[0])
+        page = self.client.get(f'/imports/saved/{batch.id}/rows/{rows[0].id}')
+        self.assertNotIn(b'Same transfer as this record', page.data)
+        self.assertNotIn(b'name="distinct"', page.data)
+        self.apply(rows[0])
+        self.assertEqual(self.amounts()[self.savings.id], 4000)
+
+    def test_cross_date_review_links_same_bank_side_without_reapplying_it(self):
+        _, first = self.save([bank_row('To Savings')])
+        reviewed = self.apply(first[0])
+        before = self.amounts()
+        batch, repeated = self.save([bank_row('To Savings', day='2026-01-12')])
+        self.confirm_export(repeated[0])
+        path = f'/imports/saved/{batch.id}/rows/{repeated[0].id}'
+        page = self.client.get(path)
+        self.assertIn(b'2026-01-11', page.data)
+        self.assertIn(b'Different transfer. Keep both movements.', page.data)
+        self.assertIn(b'Same transfer', page.data)
+        self.assertNotRegex(page.data, b'name="action"[^>]*checked')
+        refreshed = self.client.post(path, data=dict(token=self.token(path), resolve='yes',
+            action=f'cross_date:movement:{reviewed.movement_id}'))
+        self.assertNotRegex(refreshed.data, b'name="action"[^>]*checked')
+        result = self.client.post(path, data=dict(
+            token=self.token(path), action=f'cross_date:movement:{reviewed.movement_id}', confirm_apply='yes'))
+        self.assertEqual(result.status_code, 303)
+        with session_scope(self.engine) as db:
+            saved = db.get(ImportRow, repeated[0].id)
+            self.assertEqual((saved.state, saved.duplicate_of_id, saved.movement_id),
+                             ('duplicate', first[0].id, reviewed.movement_id))
+        self.assertEqual(self.amounts(), before)
+
+    def test_correct_applied_credit_keeps_original_effect_and_debits_source_once(self):
+        batch,rows = self.save([bank_row('Miscellaneous Credit','10.00',kind='OTHER')])
+        original = self.apply(rows[0])
+        path = f'/imports/saved/{batch.id}/rows/{rows[0].id}'
+        page = self.client.post(path, data=dict(token=self.token(path), resolve='yes',
+            classification='transfer',counterparty_id=self.savings.id))
+        self.assertIn(b'will change from $20.00 to $10.00', page.data)
+        with session_scope(self.engine) as db:
+            before = latest_balances(db)
+        fields = {'token':self.token(path),'action':'correct_transfer','confirm_apply':'yes',
+                  'counterparty_id':self.savings.id,'balance_'+self.savings.id:before[self.savings.id].id}
+        self.assertEqual(self.client.post(path,data=fields).status_code,303)
+        with session_scope(self.engine) as db:
+            after = latest_balances(db)
+            self.assertEqual(after[self.account.id].id,before[self.account.id].id)
+            self.assertEqual(after[self.savings.id].amount_cents,1000)
+            movement = db.get(ImportMovement,original.movement_id)
+            self.assertEqual((movement.kind,movement.source_id,movement.destination_id),
+                             ('transfer',self.savings.id,self.account.id))
+        with self.assertRaises(ValueError):
+            self.apply(rows[0],action='correct_transfer',counterparty_id=self.savings.id)
+
+    def test_reopen_included_charge_and_prefill_bill_without_changing_balances(self):
+        batch, rows = self.save([bank_row('Example storage', '-63.00', day='2026-01-09')])
+        self.confirm_export(rows[0])
+        row_id = rows[0].id
+        path = f'/imports/saved/{batch.id}/rows/{row_id}'
+        self.assertIn(f'/bills?from_import={row_id}#bill-form'.encode(), self.client.get(path).data)
+        draft = self.client.get(f'/bills?from_import={row_id}')
+        self.assertEqual(draft.status_code, 200)
+        self.assertIn(b'value="Example storage"', draft.data)
+        self.assertIn(b'value="63.00"', draft.data)
+        self.assertIn(b'name="due_date" value=""', draft.data)
+        self.assertEqual(self.apply(rows[0]).state, 'included')
+        before = self.amounts()
+        fields = dict(token=self.token(path), action='reopen')
+        self.assertEqual(self.client.post(path, data=fields).status_code, 400)
+        self.assertEqual(self.client.post(path, data={**fields, 'confirm_reopen': 'yes'}).status_code, 303)
+        self.assertIn(b'Outcome: <strong>Pending', self.client.get(path).data)
+        with session_scope(self.engine) as db:
+            audit = db.scalar(select(ImportReviewReopen).where(ImportReviewReopen.row_id == row_id))
+            self.assertIn('"state": "included"', audit.previous_review_json)
+        self.assertEqual(self.amounts(), before)
 
     def test_same_bank_side_with_changed_posting_date_requires_distinct_confirmation(self):
         _, first = self.save([bank_row('To Savings')])

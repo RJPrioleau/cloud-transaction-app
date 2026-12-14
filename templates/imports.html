@@ -7,6 +7,45 @@
 <p>One UTF-8 CSV, up to 8 MiB / 10,000 rows. Importing the identical file for the same account resumes its saved review. Overlapping files are checked for possible duplicate evidence.</p>
 <label><input type="checkbox" name="confirm_save" value="yes" required> Save this private statement evidence locally for review.</label>
 <button type="submit">Save for review</button></form>
-<h2>Recent saved imports</h2><table><thead><tr><th>File</th><th>Account</th><th>Saved at (UTC)</th><th>Action</th></tr></thead><tbody>
-{% for saved in batches %}<tr><td>{{ saved.filename }}</td><td>{{ names[saved.account_id] }}</td><td>{{ saved.created_at }}</td><td><div class="import-links"><a href="{{ url_for('imports.batch',batch_id=saved.id) }}">Resume review</a><a href="{{ url_for('imports.sheet_review',batch_id=saved.id) }}">Review for Sheets</a></div></td></tr>{% else %}<tr><td colspan="4">No saved imports yet.</td></tr>{% endfor %}</tbody></table>
+{% macro import_groups(groups) %}
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>File</th><th>Account</th><th>Movement review</th><th>Actions</th></tr></thead>
+    {% for group in groups %}
+    <tbody>
+      {% if group.exported %}
+      <tr><th colspan="4" scope="rowgroup">Checking and savings exports · {{ group.exported.strftime('%b %d, %Y at %I:%M %p') }}</th></tr>
+      {% endif %}
+      {% for saved in group.members %}
+      {% set remaining = pending.get(saved.id, 0) %}
+      <tr>
+        <td>{{ saved.filename }}<br><small>Saved {{ saved.created_at.strftime('%b %d, %Y at %I:%M %p') }} UTC</small></td>
+        <td>{{ names[saved.account_id] }}</td>
+        <td>{% if remaining %}<span class="import-status review">{{ remaining }} need review</span>
+            {% else %}<span class="import-status posted">Reviewed</span>{% endif %}</td>
+        <td><div class="import-links">
+          {% if remaining and saved.id not in confirmed %}
+          <a href="{{ url_for('imports.statement_balance',batch_id=saved.id) }}">Confirm closing balance</a>
+          {% else %}
+          <a href="{{ url_for('imports.batch',batch_id=saved.id) }}">{{ 'Resume review' if remaining else 'View review' }}</a>
+          <a href="{{ url_for('imports.sheet_review',batch_id=saved.id) }}">Review for Sheets</a>
+          {% endif %}
+        </div></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    {% endfor %}
+  </table>
+</div>
+{% endmacro %}
+<h2>Recent saved imports</h2>
+{% if active %}{{ import_groups(active) }}
+{% elif reviewed %}<p>No saved imports need movement review.</p>
+{% else %}<p>No saved imports yet.</p>{% endif %}
+{% if reviewed %}
+<details>
+  <summary>Already reviewed ({{ reviewed | sum(attribute='members', start=[]) | length }} files)</summary>
+  {{ import_groups(reviewed) }}
+</details>
+{% endif %}
 {% endblock %}

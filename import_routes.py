@@ -1,20 +1,24 @@
 """Saved CSV review with explicit confirmation before balance effects."""
-from datetime import date
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+import re
+import json
 import secrets
 
 from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
 from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import aliased
 
 from account_models import PaymentAccount, AccountBalance
 from account_repository import list_accounts, latest_balances
 from category_rules import category_choices, load_rules
 from database import create_database_engine, session_scope
-from import_models import ImportBatch, ImportRow, ImportMovement, ImportEffect, RoundupRouting
+from import_models import ImportBatch, ImportRow, ImportMovement, ImportEffect, RoundupRouting, StatementBalance
 from import_repository import (save_import, evidence, review_row, manual_anchors, apply_row,
-                               apply_selected, add_roundup_routing)
+                               apply_selected, add_roundup_routing, cross_date_options,
+                               reopen_review, reopenable_effects, can_correct_transfer)
 from movement_review import MAX_BYTES, identify_file_account
 from income_deposits import assign_deposit, is_income_candidate, match_deposit_payday, payday_choices, update_deposit_tags
 from income_models import IncomeDeposit, IncomeSource
@@ -25,6 +29,123 @@ from transaction_processor import CATEGORY_RULES
 from upload_category_review import categorize_row
 
 imports = Blueprint('imports', __name__, url_prefix='/imports')
+SOFI_EXPORT = re.compile(
+    r"^sofi[- ]*(checking|savings)[- •]*\d{4}[- ]"
+    r"(\d{4}-\d{2}-\d{2}T\d{2}[_-]\d{2}[_-]\d{2})\.csv$",
+    re.IGNORECASE,
+)
+
+
+@imports.before_request
+def require_export_balance():
+    """Cover resume links, deep links and submissions from already-open tabs."""
+    if request.endpoint not in ('imports.batch', 'imports.row', 'imports.sheet_review'):
+        return
+    batch_id = request.view_args['batch_id']
+    engine = create_database_engine(current_app.config.get('DATABASE_URL'))
+    try:
+        with session_scope(engine) as db:
+            if db.scalar(select(StatementBalance.id).where(StatementBalance.batch_id == batch_id)):
+                return
+            pending = select(ImportRow.id).where(ImportRow.batch_id == batch_id,
+                ImportRow.bank_posted.is_(True), ImportRow.state == 'pending')
+            if request.endpoint == 'imports.row':
+                pending = pending.where(ImportRow.id == request.view_args['row_id'])
+            if db.scalar(pending.limit(1)):
+                return redirect(url_for('imports.statement_balance', batch_id=batch_id), code=303)
+    except SQLAlchemyError as error:
+        return unavailable(error)
+    finally:
+        engine.dispose()
+
+
+def group_saved_imports(batches, pending):
+    exports = {}
+    for batch in batches:
+        match = SOFI_EXPORT.fullmatch(batch.filename)
+        if match:
+            try:
+                clock = match[2][11:].replace("_", ":").replace("-", ":")
+                exported = datetime.fromisoformat(f"{match[2][:10]}T{clock}")
+            except ValueError:
+                continue
+            exports[batch.id] = (match[1].lower(), exported)
+
+    partners = {}
+    for batch in batches:
+        if batch.id not in exports:
+            continue
+        kind, stamp = exports[batch.id]
+        partners[batch.id] = [
+            other for other in batches if other.id in exports and other.account_id != batch.account_id
+            and exports[other.id][0] != kind
+            and abs(exports[other.id][1] - stamp) <= timedelta(minutes=5)
+        ]
+
+    active, reviewed, grouped = [], [], set()
+    for batch in batches:
+        if batch.id in grouped:
+            continue
+        members = [batch]
+        matches = partners.get(batch.id, [])
+        if len(matches) == 1 and len(partners[matches[0].id]) == 1:
+            members.append(matches[0])
+        grouped.update(member.id for member in members)
+        stamp = max(exports[member.id][1] for member in members) if len(members) == 2 else None
+        group = {"members": members, "exported": stamp}
+        (active if any(pending.get(member.id, 0) for member in members) else reviewed).append(group)
+    return active, reviewed
+
+
+def duplicate_comparison(view, original, saved, names):
+    item = view['item']
+    account = view['file_account']
+    fields = [
+        ('Date', item['date'], original['date']),
+        ('Description', item['description'], original['description']),
+        ('Type', item['type'], original['type']),
+        ('Signed amount', item['amount'], original['amount']),
+        ('Reported balance', item['reported_balance'], original['reported_balance']),
+        ('File account', account.id, account.id),  # Candidates are scoped to this account.
+    ]
+    if view['transfer'] or (saved and saved.kind == 'transfer'):
+        for side in ('source', 'destination'):
+            current = view[side] if view['transfer'] else None
+            previous = getattr(saved, side + '_id', None)
+            fields.append((side.title(), current.id if current else None, previous))
+
+    return comparison_rows(fields, names)
+
+
+def transfer_comparison(view, transfer, names):
+    item = view['item']
+    account = view['file_account']
+    incoming = item['amount'] > 0
+    other = (view['source'] if incoming else view['destination']) if view['transfer'] else None
+    source, destination = (other, account) if incoming else (account, other)
+    recorded_date = getattr(transfer, 'transfer_date', None) or transfer.movement_date
+    return comparison_rows([
+        ('Date', item['date'], recorded_date),
+        ('Signed amount', item['amount'], transfer.amount_cents if incoming else -transfer.amount_cents),
+        ('Source', source.id if source else None, transfer.source_id),
+        ('Destination', destination.id if destination else None, transfer.destination_id),
+    ], names)
+
+
+def comparison_rows(fields, names):
+    rows = []
+    for label, left, right in fields:
+        if label in ('File account', 'Source', 'Destination'):
+            display = names.get
+        elif label in ('Signed amount', 'Reported balance'):
+            display = money
+        else:
+            display = str
+        unknown = left in (None, '') or right in (None, '')
+        result = 'Unknown' if unknown else ('Match' if left == right else 'Different')
+        rows.append((label, display(left) if left is not None else None,
+                     display(right) if right is not None else None, result))
+    return rows
 
 
 def money(value):
@@ -92,8 +213,15 @@ def index():
             accounts = list_accounts(db)
             batches = list(db.scalars(select(ImportBatch).order_by(ImportBatch.created_at.desc()).limit(100)))
             names = {a.id:a.name for a in accounts}
-        return render_template('imports.html',accounts=accounts,batches=batches,names=names,
-                               error=error,token=token,values=request.form),status
+            pending = dict(db.execute(select(ImportRow.batch_id, func.count())
+                           .where(ImportRow.batch_id.in_([batch.id for batch in batches]),
+                                  ImportRow.bank_posted.is_(True), ImportRow.state == 'pending')
+                           .group_by(ImportRow.batch_id)).all())
+            active, reviewed = group_saved_imports(batches, pending)
+            confirmed = set(db.scalars(select(StatementBalance.batch_id).where(
+                StatementBalance.batch_id.in_(pending.keys()))))
+        return render_template('imports.html',accounts=accounts,names=names,active=active,reviewed=reviewed,pending=pending,
+                               error=error,token=token,values=request.form,confirmed=confirmed),status
     except SQLAlchemyError as error:
         return unavailable(error)
     finally:
@@ -144,6 +272,12 @@ def batch(batch_id):
             rows=list(db.scalars(select(ImportRow).where(ImportRow.batch_id==batch_id)
                       .order_by(ImportRow.row_number).offset((page-1)*50).limit(50)))
             entries=[dict(row=row,item=evidence(row)) for row in rows]
+            original_row = aliased(ImportRow)
+            duplicates = db.execute(select(ImportRow, original_row)
+                .join(original_row, original_row.id == ImportRow.duplicate_of_id)
+                .where(ImportRow.batch_id == batch_id).order_by(ImportRow.row_number))
+            skipped = [(row, evidence(row), original) for row, original in duplicates
+                       if json.loads(row.decision_json or '{}').get('automatic')]
             total=db.scalar(select(func.count()).select_from(ImportRow).where(ImportRow.batch_id==batch_id))
             pending=db.scalar(select(func.count()).select_from(ImportRow).where(
                 ImportRow.batch_id==batch_id, ImportRow.state=='pending', ImportRow.bank_posted.is_(True)))
@@ -157,7 +291,7 @@ def batch(batch_id):
             ready_ids = {entry['row'].id for entry in ready if entry['destination']}
             complete_numbers = {number for number, _ in complete}
             balances=latest_balances(db)
-        return render_template('import_batch.html',saved=saved,source=source,entries=entries,total=total,pending=pending,
+        return render_template('import_batch.html',saved=saved,source=source,entries=entries,total=total,pending=pending,skipped=skipped,
             ready_count=len(ready_ids), posted_count=len(complete), ready_ids=ready_ids,
             complete_numbers=complete_numbers, sheet_status_error=sheet_status_error, focus_row=focus_row,
             page=page,balances=balances,accounts=accounts,token=token,error=error,results=results,money=money),status
@@ -296,6 +430,7 @@ def statement_balance(batch_id):
                     confirm_statement_balance(db, batch_id, selected, previous,
                         confirmed=request.form.get('confirm') == 'yes',
                         latest_confirmed=request.form.get('latest_confirmed') == 'yes',
+                        historical=request.form.get('historical') == 'yes',
                         protected_ack=request.form.get('protected_ack') == 'yes')
                 session.pop('saved_import_token', None)
                 return redirect(url_for('imports.batch', batch_id=batch_id), code=303)
@@ -322,12 +457,17 @@ def row(batch_id,row_id):
     try:
         if request.method=='POST':
             action='resolve' if request.form.get('resolve')=='yes' else request.form.get('action','new')
+            cross_date_id = None
+            if action.startswith('cross_date:'):
+                action, cross_date_id = action.split(':', 1)
             try:
                 with session_scope(engine) as db:
                     saved_row=db.get(ImportRow,row_id)
                     if saved_row is None or saved_row.batch_id!=batch_id:
                         abort(404)
-                    if action == 'assign_income':
+                    if action == 'reopen':
+                        reopen_review(db, saved_row, confirmed=request.form.get('confirm_reopen') == 'yes')
+                    elif action == 'assign_income':
                         assign_deposit(db, saved_row, request.form.get('income_source_id'),
                             reimbursement=request.form.get('reimbursement') == 'yes',
                             one_time=request.form.get('one_time') == 'yes')
@@ -340,7 +480,8 @@ def row(batch_id,row_id):
                         match_deposit_payday(db, saved_row, request.form.get('payday_id'),
                                            request.form.get('previous_payday', ''))
                     elif action != 'resolve':
-                        target=request.form.get({'manual':'manual_id','movement':'movement_id','duplicate':'duplicate_id'}.get(action,''))
+                        target=cross_date_id or request.form.get({'manual':'manual_id','movement':'movement_id',
+                            'duplicate':'duplicate_id'}.get(action,''))
                         choices={key.removeprefix('same_day_'):value for key,value in request.form.items() if key.startswith('same_day_')}
                         apply_row(db,row_id,action=action,target_id=target,counterparty_id=counterpart,
                             same_day=choices,expected_versions=versions(),distinct=request.form.get('distinct')=='yes',
@@ -348,7 +489,7 @@ def row(batch_id,row_id):
                             classification=request.form.get('classification','auto'),external_confirm=request.form.get('external_confirm')=='yes')
                 if action != 'resolve':
                     session.pop('saved_import_token',None)
-                    if request.form.get('next') == 'sheets' and action in ('new', 'manual', 'movement', 'duplicate'):
+                    if request.form.get('next') == 'sheets' and action in ('new', 'manual', 'movement', 'duplicate', 'cross_date'):
                         return redirect(url_for('imports.sheet_review', batch_id=batch_id, focus_row=row_id), code=303)
                     return redirect(url_for('imports.row',batch_id=batch_id,row_id=row_id),code=303)
             except ValueError as invalid:
@@ -375,17 +516,38 @@ def row(batch_id,row_id):
             income_sources = list_income_sources(db) if income_candidate and assignment is None else []
             paydays, suggested = (payday_choices(db, assignment, movement)
                                   if assignment and not (assignment.reimbursement or assignment.one_time) else ([], None))
+            nearby = cross_date_options(db, view) if saved_row.state == 'pending' else []
+            names = {a.id:a.name for a in view['accounts']}
+            originals = {r.id:evidence(r) for r in view['duplicates']}
+            comparisons = {
+                r.id: duplicate_comparison(view, originals[r.id], db.get(ImportMovement, r.movement_id), names)
+                for r in view['duplicates'] if saved_row.state == 'pending'
+            }
+            can_reopen = bool(reopenable_effects(db, saved_row, movement))
+            can_correct = can_correct_transfer(db, saved_row, movement)
+            other = None
+            covered = False
+            if can_correct and counterpart and view['classification'] == 'transfer':
+                from statement_repository import covered_by_statement
+                other = view['source'] if view['item']['amount'] > 0 else view['destination']
+                if other and other.id == view['file_account'].id:
+                    other = None
+                anchor = anchors.get(other.id) if other else None
+                if anchor:
+                    day = view['item']['date']
+                    covered = day < anchor.balance_date or (day == anchor.balance_date and
+                        covered_by_statement(db, other.id, anchor.id, saved_row, view))
         values=request.form.to_dict()
         values.pop('confirm_apply',None)
         values.pop('protected_ack',None)
         values.pop('distinct',None)
         values.pop('external_confirm',None)
         return render_template('import_row.html',view=view,balances=balances,anchors=anchors,effects=effects,
-            movement=movement,names={a.id:a.name for a in view['accounts']},
-            duplicate_labels={r.id:evidence(r)['description'] for r in view['duplicates']},
+            movement=movement,names=names,comparisons=comparisons,duplicate_evidence=originals,
+            transfer_comparison=transfer_comparison,can_correct=can_correct,other=other,covered=covered,
             token=token,values=values,error=error,money=money,income_candidate=income_candidate,
             income_source=income_source,income_sources=income_sources,assignment=assignment,
-            paydays=paydays,suggested=suggested),status
+            paydays=paydays,suggested=suggested,nearby=nearby,can_reopen=can_reopen),status
     except SQLAlchemyError as error:
         return unavailable(error)
     finally:

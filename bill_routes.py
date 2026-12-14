@@ -24,6 +24,8 @@ from monthly_bill_repository import (
 from sqlalchemy import select, update
 from account_repository import latest_balances, list_accounts
 from account_models import PaymentAccount
+from import_models import ImportBatch, ImportMovement, ImportRow
+from import_repository import evidence
 from account_summary_sheet import opening_balance_changes, opening_balance_rows
 from database import create_database_engine, session_scope
 from debt_bill_repository import save_debt_bill_link
@@ -285,6 +287,7 @@ def index(bill_id=None):
     error = None
     status = 200
     engine = create_database_engine(current_app.config.get("DATABASE_URL"))
+    imported_values = {}
     try:
         try:
             with session_scope(engine) as db:
@@ -319,6 +322,18 @@ def index(bill_id=None):
                             else:
                                 configure_schedule(db, created, recurrence, amount, due, confirmed=True)
                 else:
+                    from_import = request.args.get("from_import", type=int)
+                    if not editing and from_import is not None:
+                        bank_row = db.get(ImportRow, from_import)
+                        if bank_row is None or not bank_row.bank_posted:
+                            abort(404)
+                        item = evidence(bank_row)
+                        movement = db.get(ImportMovement, bank_row.movement_id) if bank_row.movement_id else None
+                        if item["amount"] is None or item["amount"] >= 0 or (movement and movement.kind != "transaction"):
+                            abort(404)
+                        imported_values = dict(name=item["description"][:200],
+                                               amount=net_amount_text(-item["amount"]),
+                                               payment_account_id=db.get(ImportBatch, bank_row.batch_id).account_id)
                     records = list_bills(db)
                     accounts = list_accounts(db)
                     schedules = list(db.scalars(select(SubscriptionSchedule).order_by(SubscriptionSchedule.name)))
@@ -333,7 +348,7 @@ def index(bill_id=None):
                 accounts = list_accounts(db)
                 schedules = list(db.scalars(select(SubscriptionSchedule).order_by(SubscriptionSchedule.name)))
                 representatives = {r.subscription_schedule_id: r.id for r in records if r.subscription_schedule_id}
-        values = request.form
+        values = request.form if request.method == "POST" else imported_values
         if editing and request.method == "GET":
             values = dict(name=editing.name, amount=net_amount_text(editing.amount_cents),
                           due_date=editing.due_date.isoformat(), funding_buffer_days=str(editing.funding_buffer_days),

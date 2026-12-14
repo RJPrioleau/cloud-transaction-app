@@ -102,7 +102,8 @@ class StatementBalanceTests(unittest.TestCase):
         self.confirm(other, repeated[1])
         with session_scope(self.engine) as db:
             reviewed = db.get(ImportRow, rows[0].id)
-        self.apply(repeated[0], action='movement', target_id=reviewed.movement_id)
+        self.assertEqual(repeated[0].state, 'duplicate')
+        self.assertEqual(repeated[0].movement_id, reviewed.movement_id)
         self.assertEqual(self.amounts()[vault.id], 7000)
 
     def test_two_export_balances_cover_both_transfer_legs_on_same_date(self):
@@ -205,6 +206,82 @@ class StatementBalanceTests(unittest.TestCase):
                 self.assertEqual(latest_balances(db)[self.account.id].amount_cents, 9000)
         finally:
             restored.dispose()
+
+    def test_next_export_and_overlapping_export_reconcile_to_same_close(self):
+        prior = bank_row('Previous', '10.00', day='2026-01-10')
+        prior[4] = '100.00'
+        debit = bank_row()
+        credit = bank_row('Deposit', '15.00', day='2026-01-12')
+        credit[4] = '105.00'
+        for data in ([debit, credit], [credit, debit, prior]):
+            batch, rows = self.save(data)
+            path = f'/imports/saved/{batch.id}/balance'
+            html = self.client.get(path).get_data(as_text=True)
+            self.assertIn('Balances reconcile', html)
+            self.assertIn('2026-01-13', html)
+            self.assertIn('View 2 transactions', html)
+            self.assertEqual('Excluded 1 posted' in html, len(data) == 3)
+            self.assertIn('$105.00', html)
+            self.assertNotIn('type="radio"', html)
+            self.assertIn(b'type="radio"', self.client.get(path+'?manual=1').data)
+
+    def test_difference_and_uncertain_overlap_do_not_claim_reconciliation(self):
+        for day, message in [('2026-01-11', 'balances differ'), ('2026-01-10', 'overlaps')]:
+            row = bank_row(day=day)
+            row[4] = '91.00'
+            batch, _ = self.save([row])
+            html = self.client.get(f'/imports/saved/{batch.id}/balance').get_data(as_text=True)
+            self.assertIn(message, html)
+            self.assertNotIn('Balances reconcile', html)
+
+    def test_confirm_rechecks_previously_loaded_export_for_exact_duplicates(self):
+        _,original = self.save([bank_row()])
+        batch,rows = self.save([bank_row('Other', day='2026-01-12'),bank_row()])
+        self.apply(original[0], distinct=True)
+        self.confirm(batch,rows[0])
+        with session_scope(self.engine) as db:
+            duplicate = db.get(ImportRow,rows[1].id)
+            self.assertEqual(duplicate.duplicate_of_id,original[0].id)
+            self.assertEqual(duplicate.movement_id,db.get(ImportRow,original[0].id).movement_id)
+
+    def test_review_requires_close_and_then_allows_large_debit_first(self):
+        deposit = bank_row('Funding', '150.00')
+        deposit[4] = '250.00'
+        debit = bank_row('Purchase', '-160.00')
+        batch, rows = self.save([debit, deposit])
+        path = f'/imports/saved/{batch.id}'
+        close = path + '/balance'
+        token = self.token(close)
+        self.assertIn(b'Confirm closing balance', self.client.get('/imports/saved').data)
+        for target in (path, path + f'/rows/{rows[0].id}', path + '/sheets'):
+            for method in ('GET','POST'):
+                response = self.client.open(target, method=method, data=dict(
+                    token=token, row_ids=rows[0].id, confirm_apply='yes', action='new'))
+                self.assertEqual(response.status_code,303)
+                self.assertEqual(response.location,close)
+        self.assertEqual(self.amounts()[self.account.id],10000)
+        self.confirm(batch,rows[0])
+        for row in rows:
+            self.assertEqual(self.apply(row).state,'included')
+            self.assertEqual(self.amounts()[self.account.id],9000)
+
+    def test_partial_review_reconciles_from_original_baseline(self):
+        deposit = bank_row('Funding','50.00')
+        deposit[4] = '150.00'
+        batch, rows = self.save([deposit,bank_row('Purchase','-60.00')])
+        self.apply(rows[0])
+        page = self.client.get(f'/imports/saved/{batch.id}/balance')
+        self.assertIn(b'Balances reconcile',page.data)
+        self.assertIn(b'partial total',page.data)
+        self.confirm(batch,rows[1])
+        self.assertEqual(self.apply(rows[1]).state,'included')
+        self.assertEqual(self.amounts()[self.account.id],9000)
+
+    def test_historical_close_preserves_newer_balance(self):
+        batch, rows = self.save([bank_row(day='2026-01-09')])
+        self.confirm(batch,rows[0],historical=True)
+        self.assertEqual(self.apply(rows[0]).state,'included')
+        self.assertEqual(self.amounts()[self.account.id],10000)
 
     def test_balance_route_shows_difference_requires_token_and_consumes_confirmation(self):
         batch, rows = self.save([bank_row()])

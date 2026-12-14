@@ -1,12 +1,50 @@
 """Explicit reconciliation of a file account to its reported posted balance."""
-from datetime import date
+from datetime import date, timedelta
 
 from sqlalchemy import select
 
 from account_models import PaymentAccount
 from account_repository import latest_balances, record_balance
 from import_models import ImportBatch, ImportRow, StatementBalance
-from import_repository import evidence, lock_reviews, review_row
+from import_repository import evidence, lock_reviews, review_row, skip_exact_duplicates, manual_anchors
+
+
+def reconciliation(posted, current, suggested):
+    """Explain the proposed close without changing transaction review state."""
+    if suggested is None:
+        return None
+    closing = next(item for row, item in posted if row.id == suggested)
+    end = closing['date']
+    result = dict(start=min(item['date'] for _, item in posted), end=end,
+                  closing=closing['reported_balance'], next_start=end + timedelta(days=1),
+                  activity=None, warning=None)
+    if not current or current.balance_date > end:
+        return result
+    result['gap'] = result['start'] > current.balance_date + timedelta(days=1)
+    if any(item['amount'] is None or item['reported_balance'] is None for _, item in posted):
+        result['warning'] = 'A posted amount or balance is missing. Check the export before confirming.'
+        return result
+    ordered = posted if posted[-1][0].id == suggested else posted[::-1]
+    if ordered[-1][0].id != suggested or any(
+            a['date'] > b['date'] or a['reported_balance'] + b['amount'] != b['reported_balance']
+            for (_, a), (_, b) in zip(ordered, ordered[1:])):
+        result['warning'] = 'The running balances do not form a clear sequence. Check for missing or out-of-order rows.'
+        return result
+    offset = 0
+    if result['start'] <= current.balance_date:
+        matches = [i + 1 for i, (_, item) in enumerate(ordered)
+                   if item['date'] == current.balance_date and item['reported_balance'] == current.amount_cents]
+        if len(matches) != 1:
+            result['warning'] = 'The export overlaps your records. We could not uniquely locate your previous balance on that date.'
+            return result
+        offset = matches[0]
+    activity = ordered[offset:]
+    credits = sum(item['amount'] for _, item in activity if item['amount'] > 0)
+    debits = sum(item['amount'] for _, item in activity if item['amount'] < 0)
+    expected = current.amount_cents + credits + debits
+    result.update(activity=activity, excluded=offset, credits=credits, debits=debits,
+                  expected=expected, difference=result['closing'] - expected)
+    return result
 
 
 def balance_proposal(db, batch_id):
@@ -47,12 +85,18 @@ def balance_proposal(db, batch_id):
                     reason = 'Several balances share the latest date and their order is unclear. Choose the closing Posted balance after checking your export.'
     current = latest_balances(db).get(account.id)
     saved = db.scalar(select(StatementBalance).where(StatementBalance.batch_id == batch_id))
+    historical = bool(candidates and current and current.balance_date > candidates[0][1]['date'])
+    baseline = current
+    if not historical and any(row.state == 'applied' for row, _ in posted):
+        baseline = manual_anchors(db).get(account.id) or current
     return dict(batch=batch, account=account, candidates=candidates, suggested=suggested,
-                reason=reason, current=current, saved=saved)
+                historical=historical, baseline=baseline,
+                reason=reason, current=current, saved=saved,
+                summary=reconciliation(posted, baseline, suggested))
 
 
 def confirm_statement_balance(db, batch_id, row_id, expected_version, *, confirmed=False,
-                              latest_confirmed=False, protected_ack=False):
+                              latest_confirmed=False, protected_ack=False, historical=False):
     if not confirmed or not latest_confirmed:
         raise ValueError('Confirm the latest Posted balance and that all Posted rows in this export are included in it.')
     lock_reviews(db)
@@ -68,18 +112,19 @@ def confirm_statement_balance(db, batch_id, row_id, expected_version, *, confirm
     if selected is None:
         raise ValueError('Choose a valid reported balance from the latest Posted date.')
     row, item = selected
-    if before and before.balance_date > item['date']:
+    if historical != proposal['historical']:
         raise ValueError('A newer balance is already recorded. This older export cannot replace it.')
-    if before and item['reported_balance'] < before.amount_cents and account.funding_policy == 'protected' and not protected_ack:
+    if not historical and before and item['reported_balance'] < before.amount_cents and account.funding_policy == 'protected' and not protected_ack:
         raise ValueError('Acknowledge the decrease in protected funds before confirming.')
     after = record_balance(db, account, item['reported_balance'], item['date'], 'Confirmed CSV posted balance')
     saved = StatementBalance(batch_id=batch_id, row_id=row.id,
                              before_balance_id=before.id if before else None, after_balance_id=after.id,
-                             protected_override=bool(before and item['reported_balance'] < before.amount_cents
+                             protected_override=bool(not historical and before and item['reported_balance'] < before.amount_cents
                                                      and account.funding_policy == 'protected'),
                              protected_purpose=account.purpose if account.funding_policy == 'protected' else None)
     db.add(saved)
     db.flush()
+    skip_exact_duplicates(db, proposal['batch'])
     return saved
 
 

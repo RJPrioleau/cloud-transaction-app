@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Closing balance confirmation is required before reviewing pending CSV transactions. Review them in any order afterward. Older exports can be confirmed for history without replacing newer balances.
+
+- Correct an unlinked applied CSV transaction to a transfer with a preview. The original account keeps its recorded balance effect.
+
+- Separate posted debits or credits on the same account with different dates and running balances no longer trigger seven-day transfer matching. Uncertain cross-date matches require an explicit selection.
+
+- Saving a CSV or confirming its closing balance now skips unique exact matches to previously reviewed posted rows. Expand the skipped count to inspect original records.
+
+- The CSV balance review shows the proposed closing balance, posted money in and out, unexplained differences and a suggested next export date. A unique matching date and running balance exclude overlap from the calculation only. You can still select a closing row manually.
+
+- CSV reviews compare manual and imported transfer candidates by date, signed amount, source and destination. Missing counterparties stay unknown.
+
+- Saved CSV reviews now compare the selected possible duplicate side by side with the current row. The comparison highlights matching, different and unknown values. You still choose the outcome.
+
 - Added optional remembered Sheets categories for recurring bills and subscriptions. Future cleared payments reuse the schedule default, and a one-time override leaves it intact.
 
 - Added Undo clearance for unposted bill payments, with restored set-asides, correction history, and protection against stale or uncertain Sheets posts. The sandbox includes two same-amount withdrawals for rehearsing a correction.

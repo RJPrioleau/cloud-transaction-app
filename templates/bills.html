@@ -108,7 +108,7 @@
 </section>
 {% endfor %}
 {% endif %}
-<h2>{{ 'Edit ' + editing.name if editing else 'Add one bill or subscription occurrence' }}</h2>
+<h2 id="bill-form">{{ 'Edit ' + editing.name if editing else 'Add one bill or subscription occurrence' }}</h2>
 <p>{{ 'Changes update this existing obligation and recalculate its funding deadline.' if editing else 'Choose Monthly, Yearly, or One-time.' }} Deletion is not available yet.</p>
 <form method="post">
 <input type="hidden" name="token" value="{{ token }}">
