@@ -1,15 +1,17 @@
 {% extends 'import_base.html' %}{% block body %}
-<h1>{{ proposal.account.name }} · Check your closing balance</h1>
+<h1>{{ proposal.account.name }} · Posted balance at export time</h1>
 {% set s = proposal.summary %}
 {% set current = proposal.current %}
 {% set manual = not s or request.args.get('manual') == '1' %}
-{% if s %}<p>Posted activity from {{ s.start }} through {{ s.end }} · Pending transactions excluded</p>{% endif %}
+{% if s %}<p>Posted activity from {{ s.start }} through {{ s.end }}</p>{% endif %}
 <small>{{ proposal.batch.filename }}</small>
+<p>Previously reviewed duplicates · {{ proposal.duplicates }} &nbsp; | &nbsp; Posted rows needing review · {{ proposal.needs_review }} &nbsp; | &nbsp; Pending bank rows excluded · {{ proposal.pending_bank }}</p>
+{% if proposal.excluded_bank > proposal.pending_bank %}<p>Other unrecognized bank statuses excluded · {{ proposal.excluded_bank - proposal.pending_bank }}</p>{% endif %}
 {% if proposal.saved %}
 <p>This export's balance was already confirmed. It cannot replace your balance again.</p>
 <a href="{{ url_for('imports.batch',batch_id=proposal.batch.id) }}">Continue to transaction review</a>
 {% else %}
-<p><strong>Confirm the closing balance first.</strong> Then review transactions in any order. Transfers can still affect the other account.</p>
+<p><strong>Confirm the posted balance first.</strong> You can import again later today. New posted activity will appear in the next overlapping export.</p>
 {% if proposal.baseline != current %}
 <p>Some transactions have already updated this account to {{ money(current.amount_cents) }}. The calculation starts from the last confirmed balance. Saving the bank balance replaces the partial total and keeps your reviews.</p>
 {% endif %}
@@ -18,7 +20,7 @@
 {% if proposal.candidates and proposal.account.kind=='account' %}
 <form method="post"><input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="previous" value="{{ proposal.current.id if proposal.current else '' }}">
 {% if proposal.historical %}
-<p>This is an older export. Confirm its closing balance for history only. The newer balance of {{ money(current.amount_cents) }} on {{ current.balance_date }} will stay unchanged.</p>
+<p>This is an older export. Confirm its posted balance for history only. The newer balance of {{ money(current.amount_cents) }} on {{ current.balance_date }} will stay unchanged.</p>
 <input type="hidden" name="historical" value="yes">
 {% endif %}
 {% if not manual and not proposal.historical %}
@@ -33,9 +35,9 @@
 {% if s.activity is not none %}
 <tr><th scope="row">Money in</th><td>{{ money(s.credits) }}</td></tr>
 <tr><th scope="row">Money out</th><td>{{ money(s.debits) }}</td></tr>
-<tr><th scope="row">Expected closing balance</th><td>{{ money(s.expected) }}</td></tr>
+<tr><th scope="row">Expected posted balance</th><td>{{ money(s.expected) }}</td></tr>
 {% endif %}
-<tr><th scope="row">Bank closing balance · {{ s.end }}</th><td><strong>{{ money(s.closing) }}</strong></td></tr>
+<tr><th scope="row">Latest bank-reported posted balance · {{ s.end }}</th><td><strong>{{ money(s.closing) }}</strong></td></tr>
 {% if s.activity is not none %}
 <tr><th scope="row">Unexplained difference</th><td>{{ money(s.difference) }}</td></tr>
 {% endif %}
@@ -46,8 +48,8 @@
 <div class="table-wrap"><table><thead><tr><th>Date</th><th>Description</th><th>Amount</th><th>Balance</th></tr></thead>
 <tbody>{% for row,item in s.activity %}<tr><td>{{ item.date }}</td><td>{{ item.description }}</td><td>{{ money(item.amount) }}</td><td>{{ money(item.reported_balance) }}</td></tr>{% endfor %}</tbody></table></div></details>
 {% endif %}
-<p>For your next export, start on <strong>{{ s.next_start }}</strong> and end the day before you download it. Include any dates you only partially exported.</p>
-<a href="?manual=1">Choose a different closing balance</a>
+<p>After confirmation, start your next export on <strong>{{ s.next_start }}</strong> and include the day you download it. This gives you a three-day overlap.</p>
+<a href="?manual=1">Choose a different posted balance</a>
 {% else %}
 {% if s and not proposal.historical %}<p><a href="{{ request.path }}">Return to the suggested balance</a></p>{% endif %}
 <table><thead><tr><th>Use</th><th>Posted date / CSV row</th><th>Description / bank type</th><th>Reported balance</th><th>Difference from recorded balance</th></tr></thead><tbody>
@@ -55,7 +57,7 @@
 </tbody></table>
 {% endif %}
 <p>Saving the balance keeps your history. Reviewing these transactions next won’t count them twice in this account.</p>
-<label><input type="checkbox" name="latest_confirmed" value="yes" required> I verified that this closing balance includes all posted transactions in the export and excludes pending ones.</label>
+<label><input type="checkbox" name="latest_confirmed" value="yes" required> I verified that the balance at export time includes all posted transactions in the export and excludes pending ones.</label>
 {% if not proposal.historical and proposal.account.funding_policy=='protected' %}<label><input type="checkbox" name="protected_ack" value="yes"> I acknowledge any decrease in protected funds. Keep the protection policy.</label>{% endif %}
 <button type="submit" name="confirm" value="yes">Confirm balance and continue to transaction review</button></form>
 {% endif %}{% endif %}

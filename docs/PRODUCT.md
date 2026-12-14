@@ -203,6 +203,8 @@ User approved: retain imported rows and review decisions so unfinished reviews r
 
 ### Implemented Saved Reviews And Balance Effects
 
+Saved CSV Imports recommends exporting through today with a three-calendar-day overlap for each account. Start two days before the latest confirmed CSV posted date, counting that date as the third day. A midday balance covers posted activity in that file only. Later posted rows can arrive in another export on the same date. The review counts previously reviewed duplicates, outstanding posted rows and excluded pending bank rows separately. Running-balance overlap affects reconciliation arithmetic only. A late posting with an older date may still require review.
+
 An applied standalone CSV transaction can be corrected to an internal transfer before Sheets posting, income assignment or other links. Select the other account and preview the correction. Confirmation preserves the original movement ID, prior decision and file-account balance history. Only the other account goes through balance coverage, same-day, protection and stale-balance checks. Potential matches require review before correction.
 
 Saving or resubmitting a CSV and confirming its closing balance check pending posted rows against reviewed rows from other exports of the same account. A unique one-to-one match on all saved bank fields including running balance, ignoring only CSV row number, links to the original movement as an automatic duplicate. The batch summary links to each original. No extra balance effect or Sheets entry is created. Reopened, ambiguous, incomplete and changed rows remain subject to normal review. Exclusion from closing balance arithmetic alone never establishes a duplicate.

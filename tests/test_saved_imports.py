@@ -511,7 +511,7 @@ class SavedImportTests(unittest.TestCase):
             'file':(io.BytesIO(csv_bytes([bank_row()])),'SoFiChecking2695.csv')},content_type='multipart/form-data')
         self.assertEqual(response.status_code,303)
         batch_path=response.headers['Location']
-        self.assertIn(b'Confirm the closing balance first',self.client.get(batch_path).data)
+        self.assertIn(b'Confirm the posted balance first',self.client.get(batch_path).data)
         with session_scope(self.engine) as db:
             saved=db.scalar(select(ImportRow))
         self.confirm_export(saved)

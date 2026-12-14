@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Saved CSV Imports suggests a three-day overlap through today for each account. The balance screen separates reviewed duplicates, posted rows awaiting review and pending bank rows.
+
 - Closing balance confirmation is required before reviewing pending CSV transactions. Review them in any order afterward. Older exports can be confirmed for history without replacing newer balances.
 
 - Correct an unlinked applied CSV transaction to a transfer with a preview. The original account keeps its recorded balance effect.

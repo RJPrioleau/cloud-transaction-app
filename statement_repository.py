@@ -1,12 +1,24 @@
 """Explicit reconciliation of a file account to its reported posted balance."""
 from datetime import date, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from account_models import PaymentAccount
+from account_models import AccountBalance, PaymentAccount
 from account_repository import latest_balances, record_balance
 from import_models import ImportBatch, ImportRow, StatementBalance
 from import_repository import evidence, lock_reviews, review_row, skip_exact_duplicates, manual_anchors
+
+
+def overlap_start(last_posted):
+    """The last posted day is one of the three overlapping calendar days."""
+    return date.fromordinal(max(1, last_posted.toordinal() - 2))
+
+
+def export_starts(db):
+    latest = db.execute(select(AccountBalance.account_id, func.max(AccountBalance.balance_date))
+        .join(StatementBalance, StatementBalance.after_balance_id == AccountBalance.id)
+        .group_by(AccountBalance.account_id))
+    return {account_id: overlap_start(day) for account_id, day in latest}
 
 
 def reconciliation(posted, current, suggested):
@@ -16,7 +28,7 @@ def reconciliation(posted, current, suggested):
     closing = next(item for row, item in posted if row.id == suggested)
     end = closing['date']
     result = dict(start=min(item['date'] for _, item in posted), end=end,
-                  closing=closing['reported_balance'], next_start=end + timedelta(days=1),
+                  closing=closing['reported_balance'], next_start=overlap_start(end),
                   activity=None, warning=None)
     if not current or current.balance_date > end:
         return result
@@ -82,7 +94,7 @@ def balance_proposal(db, batch_id):
                 elif len({item['reported_balance'] for _, item in latest}) == 1:
                     suggested = latest[0][0].id
                 else:
-                    reason = 'Several balances share the latest date and their order is unclear. Choose the closing Posted balance after checking your export.'
+                    reason = 'Several balances share the latest date and their order is unclear. Choose the latest posted balance after checking your export.'
     current = latest_balances(db).get(account.id)
     saved = db.scalar(select(StatementBalance).where(StatementBalance.batch_id == batch_id))
     historical = bool(candidates and current and current.balance_date > candidates[0][1]['date'])
@@ -90,6 +102,11 @@ def balance_proposal(db, batch_id):
     if not historical and any(row.state == 'applied' for row, _ in posted):
         baseline = manual_anchors(db).get(account.id) or current
     return dict(batch=batch, account=account, candidates=candidates, suggested=suggested,
+                duplicates=sum(row.state == 'duplicate' for row, _ in posted),
+                needs_review=sum(row.state == 'pending' for row, _ in posted),
+                pending_bank=sum(not row.bank_posted and evidence(row)['status'].strip().lower() == 'pending'
+                                 for row in rows),
+                excluded_bank=len(rows) - len(posted),
                 historical=historical, baseline=baseline,
                 reason=reason, current=current, saved=saved,
                 summary=reconciliation(posted, baseline, suggested))

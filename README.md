@@ -2,6 +2,8 @@
 
 Cloud Transaction App is a local Flask application for importing personal bank transaction exports into a Google Sheets budget workbook.
 
+For routine imports, use the date range shown for each account on Saved CSV Imports. Export through today, starting two days before the last confirmed posted date for three days of overlap. For example, after confirming December 14, start on December 12. Confirm the posted balance at download time, even during the day. Exact reviewed duplicates are skipped and pending bank charges wait until they post.
+
 The current app processes CSV/XLSX files, detects duplicate transactions, assigns basic budget categories, routes new rows to the workbook and month for their posted date, and produces local upload reports.
 
 ## Expense budgets

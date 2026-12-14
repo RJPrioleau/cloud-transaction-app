@@ -1,10 +1,20 @@
 {% extends 'import_base.html' %}{% block body %}
 <h1>Saved CSV Imports</h1>
-<p>Save an export, review its movements, then post the rows you choose to Sheets.</p>
+<h2>Export through today · {{ today }}</h2>
+<p>For each account, include the last confirmed posted date and the two days before it. This three-day overlap catches later activity, even if you export twice today.</p>
+{% if starts %}
+<table style="max-width:46rem">
+  <thead><tr><th>Account</th><th>Start date</th><th>End date</th></tr></thead>
+  <tbody>{% for account in accounts if account.id in starts %}
+    <tr><th scope="row">{{ account.name }}</th><td>{{ starts[account.id] }}</td><td>{{ today }}</td></tr>
+  {% endfor %}</tbody>
+</table>
+{% endif %}
+<p>Save the CSV, confirm the posted balance at export time, then review transactions in any order.</p>
 <form method="post" enctype="multipart/form-data"><input type="hidden" name="token" value="{{ token }}">
 <label>CSV export <input type="file" name="file" accept=".csv" required></label>
 <label>File's account <select name="file_account_id"><option value="">Identify checking or savings from filename</option>{% for account in accounts %}<option value="{{ account.id }}" {% if values.get('file_account_id')==account.id %}selected{% endif %}>{{ account.name }}</option>{% endfor %}</select></label>
-<p>One UTF-8 CSV, up to 8 MiB / 10,000 rows. Importing the identical file for the same account resumes its saved review. Overlapping files are checked for possible duplicate evidence.</p>
+<p>One UTF-8 CSV, up to 8 MiB / 10,000 rows. An identical file resumes its saved review. Unique exact matches to reviewed transactions are skipped. Pending bank transactions are excluded.</p>
 <label><input type="checkbox" name="confirm_save" value="yes" required> Save this private statement evidence locally for review.</label>
 <button type="submit">Save for review</button></form>
 {% macro import_groups(groups) %}
@@ -25,7 +35,7 @@
             {% else %}<span class="import-status posted">Reviewed</span>{% endif %}</td>
         <td><div class="import-links">
           {% if remaining and saved.id not in confirmed %}
-          <a href="{{ url_for('imports.statement_balance',batch_id=saved.id) }}">Confirm closing balance</a>
+          <a href="{{ url_for('imports.statement_balance',batch_id=saved.id) }}">Confirm posted balance</a>
           {% else %}
           <a href="{{ url_for('imports.batch',batch_id=saved.id) }}">{{ 'Resume review' if remaining else 'View review' }}</a>
           <a href="{{ url_for('imports.sheet_review',batch_id=saved.id) }}">Review for Sheets</a>

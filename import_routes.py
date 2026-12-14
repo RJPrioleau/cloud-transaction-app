@@ -23,7 +23,7 @@ from movement_review import MAX_BYTES, identify_file_account
 from income_deposits import assign_deposit, is_income_candidate, match_deposit_payday, payday_choices, update_deposit_tags
 from income_models import IncomeDeposit, IncomeSource
 from income_repository import list_income_sources, net_amount_text
-from statement_repository import balance_proposal, confirm_statement_balance
+from statement_repository import balance_proposal, confirm_statement_balance, export_starts
 from saved_import_sheets import TRANSFER_TRACKER, destination_categories, saved_sheet_lock, sheet_entries, write_saved_entries
 from transaction_processor import CATEGORY_RULES
 from upload_category_review import categorize_row
@@ -218,10 +218,12 @@ def index():
                                   ImportRow.bank_posted.is_(True), ImportRow.state == 'pending')
                            .group_by(ImportRow.batch_id)).all())
             active, reviewed = group_saved_imports(batches, pending)
+            starts = export_starts(db)
             confirmed = set(db.scalars(select(StatementBalance.batch_id).where(
                 StatementBalance.batch_id.in_(pending.keys()))))
         return render_template('imports.html',accounts=accounts,names=names,active=active,reviewed=reviewed,pending=pending,
-                               error=error,token=token,values=request.form,confirmed=confirmed),status
+                               error=error,token=token,values=request.form,confirmed=confirmed,
+                               starts=starts,today=date.today()),status
     except SQLAlchemyError as error:
         return unavailable(error)
     finally:

@@ -13,7 +13,7 @@
 {% endif %}
 <p><a href="{{ url_for('imports.statement_balance',batch_id=saved.id) }}">Review / confirm this export's Posted account balance</a></p>
 <p><a href="{{ url_for('imports.sheet_review',batch_id=saved.id) }}">Review for Sheets</a> · Post reviewed rows from this saved CSV.</p>
-{% if pending %}<p>Closing balance confirmed. Review transactions in any order. Transfers can still affect the other account.</p>{% endif %}
+{% if pending %}<p>Posted balance confirmed. Review transactions in any order. Transfers can still affect the other account.</p>{% endif %}
 {% if results %}<div role="status"><h2>Selected-row results</h2><ul>{% for id,result in results %}<li><a href="{{ url_for('imports.row',batch_id=saved.id,row_id=id) }}">Movement review</a>: {{ result }}</li>{% endfor %}</ul></div>{% endif %}
 <form id="movements" method="post" action="{{ url_for('imports.batch', batch_id=saved.id, page=page, _anchor='movements') }}"><input type="hidden" name="token" value="{{ token }}">
 <p><button type="button" onclick="this.form.querySelectorAll('input[name=row_ids]').forEach(function(input){input.checked=true})">Select Posted rows on this page</button> <button type="button" onclick="this.form.querySelectorAll('input[name=row_ids]').forEach(function(input){input.checked=false})">Clear selection</button></p>

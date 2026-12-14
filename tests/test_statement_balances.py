@@ -207,6 +207,30 @@ class StatementBalanceTests(unittest.TestCase):
         finally:
             restored.dispose()
 
+    def test_intraday_overlap_keeps_later_purchase_and_excludes_pending(self):
+        morning = bank_row('Breakfast')
+        first, rows = self.save([morning])
+        self.confirm(first, rows[0])
+        self.apply(rows[0])
+        later = bank_row('Lunch', '-5.00')
+        later[4] = '85.00'
+        batch, rows = self.save([bank_row('Dinner', status='Pending'), later, morning])
+        self.assertEqual(rows[2].state, 'duplicate')
+        page = self.client.get(f'/imports/saved/{batch.id}/balance').get_data(as_text=True)
+        for text in ('Previously reviewed duplicates · 1', 'Posted rows needing review · 1',
+                     'Pending bank rows excluded · 1', 'Balances reconcile', 'View 1 transactions',
+                     '2026-01-09', '$85.00'):
+            self.assertIn(text, page)
+        self.confirm(batch, rows[1])
+        self.assertEqual(self.apply(rows[1]).state, 'included')
+        self.assertEqual(self.amounts()[self.account.id], 8500)
+        index = self.client.get('/imports/saved').get_data(as_text=True)
+        self.assertIn(f'<td>2026-01-09</td><td>{date.today()}</td>', index)
+
+    def test_three_day_overlap_crosses_year_boundary(self):
+        from statement_repository import overlap_start
+        self.assertEqual(overlap_start(date(2026,1,1)),date(2025,12,30))
+
     def test_next_export_and_overlapping_export_reconcile_to_same_close(self):
         prior = bank_row('Previous', '10.00', day='2026-01-10')
         prior[4] = '100.00'
@@ -218,7 +242,7 @@ class StatementBalanceTests(unittest.TestCase):
             path = f'/imports/saved/{batch.id}/balance'
             html = self.client.get(path).get_data(as_text=True)
             self.assertIn('Balances reconcile', html)
-            self.assertIn('2026-01-13', html)
+            self.assertIn('start your next export on <strong>2026-01-10</strong>', html)
             self.assertIn('View 2 transactions', html)
             self.assertEqual('Excluded 1 posted' in html, len(data) == 3)
             self.assertIn('$105.00', html)
@@ -252,7 +276,7 @@ class StatementBalanceTests(unittest.TestCase):
         path = f'/imports/saved/{batch.id}'
         close = path + '/balance'
         token = self.token(close)
-        self.assertIn(b'Confirm closing balance', self.client.get('/imports/saved').data)
+        self.assertIn(b'Confirm posted balance', self.client.get('/imports/saved').data)
         for target in (path, path + f'/rows/{rows[0].id}', path + '/sheets'):
             for method in ('GET','POST'):
                 response = self.client.open(target, method=method, data=dict(
