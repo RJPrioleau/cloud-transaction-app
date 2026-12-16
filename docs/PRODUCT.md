@@ -114,6 +114,10 @@ Results compare interest, total payments, relative months to payoff, per-debt pr
 
 Use stored statement confirmations and existing balance effects to identify covered file-account rows. Recheck coverage on submission. Keep the counterpart, duplicate, protected outflow and stale balance checks independent. Current-cycle completion requires a valid pay period, at least one payment, all current obligations cleared with successful CSV or bill payment receipts, and no earlier open items in the cycle view. Future annual saving targets are excluded.
 
+#### Account exceptions
+
+An exact-amount withdrawal in the due month can be matched across accounts with explicit confirmation. Lab suggestions require a matching posted CSV receipt and category. Reuse the receipt and record the actual account without reapplying the bank movement. Future schedule changes are opt-in and preserve prior occurrences, sent payments and existing reservations.
+
 #### CSV bill clearance before posting
 
 Saved CSV Sheets review offers an optional collapsed bill selector for eligible reviewed external withdrawals. The current Lab provides same-account bills in the withdrawal month and outstanding Sent payments from the sent date forward. Revalidate the Lab version, available movement and bill at confirmation. A full settlement uses the actual withdrawal, releases eligible reservations and sets the suggested Budget Name without another account movement or a Sheets write. Category learning and inclusion in monthly estimates require separate selections. Annual and split payments keep dedicated Lab reviews. Fee-bearing and linked debt obligations require exact amounts.

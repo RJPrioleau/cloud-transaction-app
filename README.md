@@ -36,6 +36,10 @@ In Review saved CSV for Sheets, expand **Apply to a bill** on a reviewed withdra
 
 Choices use the current Lab’s matching account and open billing month or an outstanding Sent payment. Annual renewals and split payments stay in the Lab. Linked debts and payments with fees require the expected amount.
 
+## Payments from a different account
+
+For the same monthly amount, confirm the actual payment account in CSV review. If already in Sheets, use **Review payment from** on the bill in Bill Pay Lab. A matching posted receipt clears the payment locally without reposting. Changing the future account is optional. The dashboard links earlier open bills directly to their Lab rows. Autopay appears under the bill name separately from funding status.
+
 ## One-time bill credits
 
 Post the withdrawal to Sheets under the bill name. In Bill Pay Lab, open Payments awaiting clearance for a sent bill or Actions for autopay. Choose **Use this payment** only if the withdrawal settled the whole bill. Confirmation releases set-asides and preserves the regular estimate. You can also remember the description prefix.

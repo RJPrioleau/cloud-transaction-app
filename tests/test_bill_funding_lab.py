@@ -100,6 +100,34 @@ class BillFundingLabTests(unittest.TestCase):
             self.assertIsNotNone(db.scalar(select(BillSetAside)).released_at)
             self.assertEqual(latest_balances(db)[self.destination].id, balance_id)
 
+    def test_posted_other_account_requires_confirmation_and_updates_future_schedule(self):
+        with session_scope(self.engine) as db:
+            bill=create_bill(db,"Example policy",1800,self.today,0,payment_account_id=self.destination)
+            schedule=enable_monthly_bill(db,bill,1800,confirmed=True)
+            key=f"monthly:{schedule.id}:{self.today.replace(day=1)}"
+            batch,_=save_import(db,db.get(PaymentAccount,self.checking),"checking.csv",csv_bytes([
+                [str(self.today),"Example insurer","WITHDRAWAL","-18.00","2.00","Posted"]]))
+            bank=db.scalar(select(ImportRow).where(ImportRow.batch_id==batch.id))
+            balance=latest_balances(db)[self.checking].id
+            reviewed=apply_row(db,bank.id,confirmed=True,today=self.today,
+                same_day={self.checking:"included"},expected_versions={self.checking:balance})
+            mid=reviewed.movement_id
+            db.add(SavedImportSheetPost(movement_id=mid,row_id=bank.id,workbook_id="example",
+                worksheet="DEC 26",category=bill.name,outcome="added"))
+        self.assertIn(b"Review payment from Example checking",self.client.get(self.path).data)
+        fields=dict(token=self.token(),version=self.plan()["version"],action="clear_other_account",
+                    bill_key=key,movement_id=mid,change_default="yes")
+        self.assertEqual(self.client.post(self.path,data=fields).status_code,400)
+        fields['other_account']='yes'
+        self.assertEqual(self.client.post(self.path,data=fields).status_code,303)
+        self.assertEqual(self.client.post(self.path,data=fields).status_code,400)
+        with session_scope(self.engine) as db:
+            self.assertEqual(latest_balances(db)[self.checking].id,balance)
+            self.assertEqual(db.get(type(schedule),schedule.id).payment_account_id,self.checking)
+        payment,receipt=self.plan()["posted_sheets"][0]
+        self.assertEqual(payment.account_id,self.checking)
+        self.assertEqual(receipt.category,'Example policy')
+
     def test_adjusted_amount_requires_fresh_match(self):
         from bill_funding_lab import apply_adjustment
         payment = Mock(amount_cents=1800)

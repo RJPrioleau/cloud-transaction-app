@@ -13,7 +13,7 @@ from database import create_database_engine, session_scope
 from budget_sheet import WorksheetConflict, open_budget_worksheet, post_cleared_payment
 from bill_funding_models import BillPaymentSheetReceipt, SentBillPayment, SplitBillWithdrawal
 from bill_funding_lab import (
-    autopay_suggestions, bill_amount_review_rows, clear_autopay, clear_posted_split, clear_sent_payment,
+    clear_other_account, other_account_matches, autopay_suggestions, bill_amount_review_rows, clear_autopay, clear_posted_split, clear_sent_payment,
     confirm_cycle_bill_amounts, confirm_funding,
     cycle_progress, debt_extra_options, funding_plan, mark_payment_sent, release_funding,
     release_debt_excess, reserve_annual_renewal, save_annual_savings_account, save_debt_cycle_plan, save_payment_fee_override,
@@ -338,6 +338,12 @@ def lab():
                             bill_key=request.form.get('bill_key'), movement_ids=request.form.getlist('split_movement'),
                             confirmed=request.form.get('confirm_split') == 'yes', **review)
                         message = 'Bill cleared using withdrawals already in Sheets. The set-aside was released.'
+                    elif action == 'clear_other_account':
+                        clear_other_account(db, bill_key=request.form.get('bill_key'),
+                            movement_id=request.form.get('movement_id'),
+                            confirmed=request.form.get('other_account') == 'yes',
+                            change_default=request.form.get('change_default') == 'yes', **review)
+                        message = 'Bill cleared using the existing CSV payment. Balances and Sheets were unchanged.'
                     elif action == 'clear_autopay':
                         clear_autopay(db, destination=request.form.get('destination'), bill_key=request.form.get('bill_key'),
                                       movement_id=request.form.get('movement_id'),
@@ -376,10 +382,11 @@ def lab():
                 error = str(invalid)
         with session_scope(engine) as db:
             plan = funding_plan(db, cycle, default_id)
+            other_matches = other_account_matches(db, plan)
             withdrawals = withdrawal_suggestions(db, plan)
             split_options = split_withdrawal_options(db, plan)
             autopay_matches = autopay_suggestions(db, plan) if cycle == 'current' else {}
-        return render_template('bill_funding_lab.html', plan=plan, progress=cycle_progress(plan), cycle=cycle, default_id=default_id,
+        return render_template('bill_funding_lab.html', plan=plan, other_matches=other_matches, progress=cycle_progress(plan), cycle=cycle, default_id=default_id,
                                token=token, error=error, message=session.pop('bill_lab_message', None),
                                withdrawals=withdrawals, split_options=split_options,
                                autopay_matches=autopay_matches, money=net_amount_text), 400 if error else 200

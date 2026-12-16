@@ -9,7 +9,7 @@ from sqlalchemy import select, update, union
 
 from account_models import PaymentAccount
 from account_repository import latest_balances
-from bill_models import BillSchedule
+from bill_models import BillSchedule, BillOccurrence, SubscriptionSchedule
 from bill_funding_models import (
     AnnualFundingSettings, BillClearanceUndo, BillPaymentFeeOverride, BillPaymentSheetReceipt,
     BillSetAside, SentBillPayment, SplitBillWithdrawal,
@@ -168,6 +168,7 @@ def apply_hybrid_minimum(row, debt_id, settings):
 def cycle_progress(plan):
     counts = dict(needs_action=0, sent=0, autopay=0, posted=0, earlier=0, needs_funding=0)
     synced = 0
+    counts['earlier_bills'] = []
     for row in [*plan['unassigned'], *(row for group in plan['groups'].values() for row in group)]:
         payment = row['sent']
         monthly_target = row['annual_target']
@@ -176,7 +177,9 @@ def cycle_progress(plan):
         if not payment and not row['amount_cents']:
             continue
         if row['earlier']:
-            counts['earlier'] += int(payment is None or payment.cleared_at is None)
+            if payment is None or payment.cleared_at is None:
+                counts['earlier'] += 1
+                counts['earlier_bills'].append(row)
         elif (payment is None and row.get('autopay') and not row['remaining']
               and not row['conflict'] and not row['past_due']):
             counts['autopay'] += 1
@@ -648,7 +651,7 @@ def clear_sent_payment(db, *, cycle, default_id, version, payment_id, movement_i
     confirm_payment_withdrawal(db, plan, payment, movement_id)
 
 
-def confirm_payment_withdrawal(db, plan, payment, movement_id):
+def confirm_payment_withdrawal(db, plan, payment, movement_id, *, reserved_account=None):
     match = db.execute(withdrawal_query(payment).where(ImportMovement.id == movement_id)).first()
     if match is None:
         raise ValueError("Choose an unused confirmed posted withdrawal with the same account and amount.")
@@ -667,7 +670,7 @@ def confirm_payment_withdrawal(db, plan, payment, movement_id):
                         db.get(DebtBillLink, link_id).debt_id in minimums.get(month[:7], {})):
             to_release = payment.amount_cents
     for allocation in plan["active"]:
-        if allocation.account_id == payment.account_id and allocation.bill_key in keys:
+        if allocation.account_id == (reserved_account or payment.account_id) and allocation.bill_key in keys:
             if to_release is None:
                 allocation.released_at = now
             elif to_release >= allocation.amount_cents:
@@ -706,7 +709,7 @@ def undo_clearance(db, *, cycle, default_id, version, payment_id):
 
 
 def csv_bill_choices(db, plan, movement):
-    """Use the same account, bill keys and reservations as the current Lab."""
+    """Require an explicit override when the payment account differs."""
     if (not movement or movement.kind != "transaction" or movement.amount_cents >= 0
             or movement.movement_date > plan["today"]
             or db.get(SavedImportSheetPost, movement.id)
@@ -714,7 +717,8 @@ def csv_bill_choices(db, plan, movement):
                                                          ImportMovement.id.in_(used_withdrawals())))):
         return []
     choices = []
-    for row in plan["groups"].get(movement.account_id, []):
+    for account_id, row in ((a,r) for a,rows in plan["groups"].items() for r in rows):
+        different = account_id != movement.account_id
         sent = row["sent"]
         if (row["conflict"] or row["requires_two_withdrawals"] or row["annual"]
                 or (sent and (sent.cleared_at or sent.sent_date > movement.movement_date))
@@ -724,7 +728,12 @@ def csv_bill_choices(db, plan, movement):
         fee = sent.fee_cents if sent else row["fee_cents"]
         if (row["debt_link_id"] or fee) and expected != -movement.amount_cents:
             continue
-        choices.append(dict(row=row, expected=expected, difference=-movement.amount_cents-expected,
+        if different and (expected != -movement.amount_cents or
+                          row["due_date"].replace(day=1) != movement.movement_date.replace(day=1)):
+            continue
+        choices.append(dict(row=row, expected=expected, different=different, planned=account_id,
+                            recurring=row["key"].startswith(("monthly:", "subscription:")),
+                            account=plan["accounts"][account_id].name, difference=-movement.amount_cents-expected,
                             estimate=bool(row["bill_schedule_id"] and not row["debt_link_id"]
                                           and not fee and not row["statement_confirmed"])))
     return choices
@@ -762,6 +771,88 @@ def apply_csv_bill(db, entry, form):
         if not prefix or len(prefix) > 200:
             raise ValueError("Use Category options to choose a shorter description.")
         persist_review_choices(db, {prefix: category}, {})
-    confirm_payment_withdrawal(db, plan, payment, movement.id)
+    if choice["different"]:
+        if form.get("other_account_"+suffix) != "yes":
+            raise ValueError("Confirm the different payment account.")
+        payment.account_id = movement.account_id
+        if form.get("change_default_"+suffix) == "yes":
+            change_future_account(db, plan, row, movement.account_id)
+    confirm_payment_withdrawal(db, plan, payment, movement.id, reserved_account=choice["planned"])
     db.add(payment)
     return payment.bill_name
+
+
+def change_future_account(db, plan, row, account_id):
+    kind, schedule_id, *_ = row["key"].split(":")
+    if kind not in ("monthly", "subscription"):
+        raise ValueError("Only a recurring bill can change its default account.")
+    monthly = kind == "monthly"
+    schedule = db.get(BillSchedule if monthly else SubscriptionSchedule, schedule_id)
+    if not schedule or schedule.payment_account_id != row["account_id"]:
+        raise ValueError("Review the updated recurring payment account.")
+    link = BillOccurrence.bill_schedule_id if monthly else BillOccurrence.subscription_schedule_id
+    protected = {item.bill_key for item in plan["active"]}
+    protected.update(db.scalars(select(SentBillPayment.bill_key).where(SentBillPayment.voided_at.is_(None))))
+    for charge in db.scalars(select(BillOccurrence).where(link == schedule_id,
+            BillOccurrence.due_date > max(plan["today"], row["due_date"]))):
+        key = f"{kind}:{schedule_id}:{charge.bill_month if monthly else charge.due_date}"
+        if key not in protected and f"bill:{charge.id}" not in protected and charge.payment_account_id == schedule.payment_account_id:
+            charge.payment_account_id = account_id
+    schedule.payment_account_id = account_id
+
+
+def other_account_matches(db, plan):
+    from cleared_payment_sheet import payment_schedule
+    receipts = db.execute(select(ImportMovement, SavedImportSheetPost)
+        .join(SavedImportSheetPost, SavedImportSheetPost.movement_id == ImportMovement.id)
+        .join(ImportRow, ImportRow.id == SavedImportSheetPost.row_id)
+        .where(ImportMovement.kind == "transaction", ImportMovement.amount_cents < 0,
+               ImportRow.movement_id == ImportMovement.id, ImportRow.bank_posted.is_(True),
+               ImportRow.state.in_(("included","applied")), ImportMovement.movement_date <= plan["today"],
+               SavedImportSheetPost.outcome.in_(("added","existing")),
+               ImportMovement.id.not_in(used_withdrawals()))).all()
+    matches = {}
+    for account_id, rows in plan["groups"].items():
+        for row in rows:
+            sent = row["sent"]
+            if (row["conflict"] or row["annual"] or row["requires_two_withdrawals"]
+                    or (sent and sent.cleared_at)):
+                continue
+            payment = sent or SentBillPayment(bill_key=row["key"], occurrence_id=row["occurrence_id"])
+            schedule = payment_schedule(db, payment)
+            category = (schedule.sheets_category if schedule else None) or row["name"]
+            amount = sent.amount_cents if sent else row["amount_cents"]
+            for movement, receipt in receipts:
+                if (movement.account_id != account_id and movement.account_id in plan["accounts"]
+                        and -movement.amount_cents == amount
+                        and movement.movement_date.replace(day=1) == row["due_date"].replace(day=1)
+                        and (not sent or movement.movement_date >= sent.sent_date)
+                        and receipt.category.strip().casefold() == category.strip().casefold()):
+                    matches.setdefault(row["key"], []).append(dict(row=row, movement=movement, receipt=receipt,
+                        actual=plan["accounts"][movement.account_id], expected=plan["accounts"][account_id],
+                        recurring=schedule is not None))
+    return matches
+
+
+def clear_other_account(db, *, cycle, default_id, version, bill_key, movement_id, confirmed, change_default):
+    if not confirmed:
+        raise ValueError("Confirm the account that actually paid this bill.")
+    plan = locked_plan(db, cycle, default_id, version)
+    match = next((m for m in other_account_matches(db, plan).get(bill_key, [])
+                  if m["movement"].id == movement_id), None)
+    if not match:
+        raise ValueError("This payment is no longer available. Review the current bill.")
+    row, movement, receipt = match["row"], match["movement"], match["receipt"]
+    payment = row["sent"] or SentBillPayment(bill_key=bill_key, active_key=bill_key,
+        occurrence_id=row["occurrence_id"], bill_name=row["name"], amount_cents=-movement.amount_cents,
+        fee_cents=row["fee_cents"], sent_date=movement.movement_date)
+    if change_default:
+        change_future_account(db, plan, row, movement.account_id)
+    payment.account_id = movement.account_id
+    payment.sheets_workbook_id = receipt.workbook_id
+    confirm_payment_withdrawal(db, plan, payment, movement_id, reserved_account=match["expected"].id)
+    db.add(payment)
+    db.flush()
+    year = 2027 if receipt.worksheet == "DEC 26" else movement.movement_date.year
+    db.add(BillPaymentSheetReceipt(payment_id=payment.id, workbook=f"{year} budget workbook",
+                                   worksheet=receipt.worksheet, category=receipt.category))

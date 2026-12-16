@@ -37,6 +37,9 @@
     .adjusted-payment input[type=checkbox] {margin:.25rem 0}
     .adjusted-payment button {justify-self:start}
     button[value="undo_sent"] {white-space:nowrap;background:transparent;color:var(--accent);border:1px solid var(--border)}
+    tr:target,li:target {outline:2px solid var(--accent);outline-offset:-2px;scroll-margin:2rem}
+    .autopay-label {color:#a8cdbc;font-size:.8rem;font-weight:600}
+    td.date {white-space:nowrap}
   </style>
 </head>
 <body>
@@ -273,7 +276,7 @@
     {% endmacro %}
     {% if plan.unassigned %}
     <ul>{% for row in plan.unassigned %}
-      <li>{{ row.name }} · ${{ money(row.remaining) }} · due {{ row.due_date }}
+      <li id="bill-{{ row.key }}">{{ row.name }} · ${{ money(row.remaining) }} · due {{ row.due_date }}
         {{ bill_actions(row) }}
       </li>
     {% endfor %}</ul>
@@ -286,12 +289,28 @@
         <thead><tr><th>Include bill</th><th>Due</th><th>Funding deadline</th><th>Needed</th><th>Set aside</th><th>Still needed</th></tr></thead>
         <tbody>
         {% for row in rows %}
-        <tr>
+        <tr id="bill-{{ row.key }}">
           <td><label>
             {% if row.remaining and not row.conflict and not row.sent %}<input type="checkbox" form="funding-{{ id }}" name="bill" value="{{ row.key }}" data-cents="{{ row.remaining }}" {% if not row.needs_review %}checked{% endif %}>{% endif %}
             {{ row.name }}</label>
+            {% if row.autopay %}<small class="autopay-label">{{ 'Autopay' if row.sent else 'Autopay expected' }}</small>{% endif %}
+            {% for match in other_matches.get(row.key,[]) %}
+            <details class="bill-actions"><summary>Review payment from {{ match.actual.name }}</summary>
+              <form method="post" class="adjusted-payment">
+                <input type="hidden" name="token" value="{{ token }}">
+                <input type="hidden" name="version" value="{{ plan.version }}">
+                <input type="hidden" name="bill_key" value="{{ row.key }}">
+                <input type="hidden" name="movement_id" value="{{ match.movement.id }}">
+                <strong>${{ money(-match.movement.amount_cents) }} · {{ match.movement.movement_date }} · Already in Sheets</strong>
+                <span>Planned from {{ match.expected.name }}</span>
+                <label><input type="checkbox" name="other_account" value="yes" required> {{ match.actual.name }} paid this bill in full. Release its set-asides.</label>
+                {% if match.recurring %}<label><input type="checkbox" name="change_default" value="yes"> Use {{ match.actual.name }} for future payments</label>{% endif %}
+                <button name="action" value="clear_other_account">Confirm payment</button>
+              </form>
+            </details>
+            {% endfor %}
             {% if row.earlier %}<small>Earlier cycle deadline</small>{% endif %}
-            {% if row.past_due %}<small>Past due. Include if it still needs funding.</small>{% endif %}
+            {% if row.past_due and not row.sent %}<small>Past due. Include if it still needs funding.</small>{% endif %}
             {% if row.conflict %}<small>Release the set-aside in the former destination before funding here.</small>{% endif %}
             {% if row.virtual %}<small>Projected occurrence</small>{% endif %}
             {% if row.confirmed_amount is not none %}<small>Confirmed amount</small>{% endif %}
@@ -310,14 +329,14 @@
             {% endif %}
             {{ bill_actions(row, id) }}
           </td>
-          <td>{{ row.due_date }}</td><td>{{ row.deadline }}</td>
+          <td class="date">{{ row.due_date }}</td><td class="date">{{ row.deadline }}</td>
           <td class="amount">
             {% if row.annual_target and not row.sent %}
               ${{ money(row.annual_target.target) }}
               <small>{{ 'Renewal funding due this cycle' if row.annual_target.due_now else row.annual_target.month.strftime('%b %Y') + ' target' }}</small>
             {% else %}${{ money(row.amount_cents) }}{% endif %}
           </td><td class="amount">${{ money(row.assigned) }}</td>
-          <td class="amount">{% if row.sent and row.sent.cleared_at %}Cleared{% elif row.sent %}Sent{% elif row.remaining %}${{ money(row.remaining) }}{% elif row.annual_target and row.renewal_remaining %}Monthly target met{% elif row.debt_plan and not row.amount_cents %}No payment planned{% elif row.autopay and row.amount_cents %}Autopay expected{% else %}Funded{% endif %}
+          <td class="amount">{% if row.sent and row.sent.cleared_at %}Cleared{% elif row.sent %}Sent{% elif row.remaining %}${{ money(row.remaining) }}{% elif row.annual_target and row.renewal_remaining %}Monthly target met{% elif row.debt_plan and not row.amount_cents %}No payment planned{% else %}Funded{% endif %}
           {% if row.autopay and row.amount_cents and not row.sent %}
             {% if row.adjusted %}
               <small>Different amount · ${{ money(-row.adjusted.movement.amount_cents) }} in Sheets. Review in Actions.</small>
@@ -327,8 +346,7 @@
               <small>Autopay overdue for bank review</small>
             {% elif row.key in autopay_matches %}
               <small>Waiting for a reviewed withdrawal</small>
-            {% elif row.remaining %}
-              <small>Autopay</small>
+
             {% endif %}
           {% endif %}
             {% if row.annual_target and row.remaining and not row.conflict and not row.sent %}

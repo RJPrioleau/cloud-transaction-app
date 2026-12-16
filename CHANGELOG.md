@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Review payments from another account and optionally update the future payment account. Earlier open bills link directly to the Lab, where autopay and funding status appear separately.
+
 - Confirmed statements carry through movement review, Sheets and Lab withdrawal matching. Dashboard and Bill Pay Lab show a compact completion message for cleared and posted cycles.
 
 - CSV review can clear a bill before posting to Sheets. Bill Pay Lab shows expected and actual withdrawals with separate confirmation controls.

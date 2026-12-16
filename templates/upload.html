@@ -86,7 +86,8 @@
             {% if progress.autopay %}<li><strong class="sent-count">{{ progress.autopay }}</strong> Autopay expected</li>{% endif %}
             <li><strong class="posted-count">{{ progress.posted }}</strong> Posted · matched to bank</li>
         </ul>
-        {% if progress.earlier %}<p>{{ progress.earlier }} still open from earlier funding deadlines in the Lab.</p>{% endif %}
+        {% if progress.earlier %}<p>{{ progress.earlier }} still open from earlier funding deadlines in the Lab.
+        {% for bill in progress.earlier_bills %}<a href="{{ url_for('funding.lab',_anchor='bill-' ~ bill.key) }}">{{ bill.name }} · {{ bill.due_date }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
         {% else %}
         <p><strong>{{ progress.total }}</strong> planned {{ 'payment' if progress.total == 1 else 'payments' }} ·
             <strong>{{ progress.needs_funding }}</strong> expected to need funding</p>

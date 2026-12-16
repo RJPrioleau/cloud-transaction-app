@@ -60,13 +60,15 @@
             <select name="bill_{{ id }}">
               <option value="">Choose a bill</option>
               {% for choice in entry.bills %}
-              <option value="{{ choice.row.key }}" data-estimate="{{ 1 if choice.estimate else 0 }}"
+              <option value="{{ choice.row.key }}" data-estimate="{{ 1 if choice.estimate else 0 }}" data-other="{{ 1 if choice.different else 0 }}" data-recurring="{{ 1 if choice.recurring else 0 }}"
                 data-summary="Expected ${{ money(choice.expected) }} · Paid ${{ '%.2f'|format(transaction.amount) }} · {% if choice.difference %}${{ money(choice.difference|abs) }} {{ 'less' if choice.difference < 0 else 'more' }}{% else %}Exact match{% endif %}">
-                {{ choice.row.name }} · Due {{ choice.row.due_date }} · ${{ money(choice.expected) }}</option>
+                {{ choice.row.name }}{% if choice.different %} · Planned from {{ choice.account }}{% endif %} · Due {{ choice.row.due_date }} · ${{ money(choice.expected) }}</option>
               {% endfor %}
             </select>
           </label>
           <output aria-live="polite"></output>
+          <label hidden class="other-account"><input type="checkbox" name="other_account_{{ id }}" value="yes"> Confirm payment from {{ transaction.account }} instead of the planned account</label>
+          <label hidden class="change-default"><input type="checkbox" name="change_default_{{ id }}" value="yes"> Use this account for future payments</label>
           <label><input type="checkbox" name="learn_bill_{{ id }}" value="yes"> Remember “{{ transaction.description }}” as a description prefix for this category</label>
           <label hidden class="estimate-option"><input type="checkbox" name="estimate_{{ id }}" value="yes"> Include this amount in future monthly estimates</label>
           <label><input type="checkbox" name="settled_{{ id }}" value="yes"> This withdrawal paid the entire bill. Release its set-asides.</label>
@@ -99,6 +101,11 @@
     const update = () => {
       const option = select.selectedOptions[0];
       panel.querySelector('output').textContent = option.dataset.summary || '';
+      for (const [selector, show] of [['.other-account',option.dataset.other === '1'],['.change-default',option.dataset.other === '1' && option.dataset.recurring === '1']]) {
+        const label = panel.querySelector(selector);
+        label.hidden = !show;
+        label.querySelector('input').disabled = !show;
+      }
       estimate.hidden = option.dataset.estimate !== '1';
       estimate.querySelector('input').disabled = estimate.hidden;
     };
