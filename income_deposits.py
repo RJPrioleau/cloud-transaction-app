@@ -16,15 +16,20 @@ def is_income_candidate(row, movement):
     )
 
 
-def assign_deposit(db, row, source_id, *, reimbursement=False, one_time=False):
+def assign_deposit(db, row, source_id, *, reimbursement=False, one_time=False, label=""):
     movement = db.get(ImportMovement, row.movement_id) if row.movement_id else None
     if not is_income_candidate(row, movement):
         raise ValueError("Only a confirmed incoming external movement can be assigned as income.")
-    if not source_id or db.get(IncomeSource, source_id) is None:
+    if not source_id and one_time:
+        label = label.strip()
+        if not label or len(label) > 200:
+            raise ValueError("Enter a one-time income description up to 200 characters.")
+    elif not source_id or db.get(IncomeSource, source_id) is None:
         raise ValueError("Choose an existing income source.")
     if db.get(IncomeDeposit, movement.id) is not None:
         raise ValueError("This deposit already has an income source.")
-    db.add(IncomeDeposit(movement_id=movement.id, income_source_id=source_id,
+    db.add(IncomeDeposit(movement_id=movement.id, income_source_id=source_id or None,
+                         one_time_label=None if source_id else label,
                          reimbursement=reimbursement, one_time=one_time))
 
 
@@ -33,6 +38,8 @@ def update_deposit_tags(db, row, *, reimbursement, one_time):
     assignment = db.get(IncomeDeposit, movement.id) if is_income_candidate(row, movement) else None
     if assignment is None:
         raise ValueError("Assign the confirmed deposit to an income source before editing its tags.")
+    if not assignment.income_source_id and not one_time:
+        raise ValueError("A deposit without a source must stay marked one-time.")
     if assignment.payday_id and (reimbursement or one_time):
         raise ValueError("Remove the paycheck match before marking this deposit as reimbursement or one-time income.")
     assignment.reimbursement = reimbursement

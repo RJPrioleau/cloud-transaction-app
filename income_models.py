@@ -62,9 +62,10 @@ class IncomeDeposit(Base):
     movement_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("import_movements.id", ondelete="RESTRICT"), primary_key=True
     )
-    income_source_id: Mapped[str] = mapped_column(
+    income_source_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("income_sources.id", ondelete="RESTRICT"), index=True
     )
+    one_time_label: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_timestamp)
     reimbursement: Mapped[bool] = mapped_column(default=False, server_default=false())
     one_time: Mapped[bool] = mapped_column(default=False, server_default=false())

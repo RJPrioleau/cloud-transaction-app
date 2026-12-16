@@ -13,7 +13,7 @@
 {% endif %}
 <p><a href="{{ url_for('imports.statement_balance',batch_id=saved.id) }}">Review / confirm this export's Posted account balance</a></p>
 <p><a href="{{ url_for('imports.sheet_review',batch_id=saved.id) }}">Review for Sheets</a> · Post reviewed rows from this saved CSV.</p>
-{% if pending %}<p>Posted balance confirmed. Review transactions in any order. Transfers can still affect the other account.</p>{% endif %}
+{% if pending and statement_confirmed %}<p>Posted balance confirmed. Review transactions in any order. The file account already includes these posted transactions. Transfers can still affect the other account.</p>{% endif %}
 {% if results %}<div role="status"><h2>Selected-row results</h2><ul>{% for id,result in results %}<li><a href="{{ url_for('imports.row',batch_id=saved.id,row_id=id) }}">Movement review</a>: {{ result }}</li>{% endfor %}</ul></div>{% endif %}
 <form id="movements" method="post" action="{{ url_for('imports.batch', batch_id=saved.id, page=page, _anchor='movements') }}"><input type="hidden" name="token" value="{{ token }}">
 <p><button type="button" onclick="this.form.querySelectorAll('input[name=row_ids]').forEach(function(input){input.checked=true})">Select Posted rows on this page</button> <button type="button" onclick="this.form.querySelectorAll('input[name=row_ids]').forEach(function(input){input.checked=false})">Clear selection</button></p>
@@ -36,7 +36,11 @@
 {% else %}<tr><td colspan="6">No rows on this page.</td></tr>{% endfor %}</tbody></table></div>
 <p>Confirm selected clear rows together. Rows needing a same-date choice, identity resolution, duplicate decision, or balance correction stay pending with an explanation. Matching decisions are made in individual movement reviews. Reported CSV balances replace the file account balance only through the separate balance confirmation above.</p>
 <label><input type="checkbox" name="protected_ack" value="yes"> I explicitly acknowledge any selected Posted outflows from protected funds. Keep each account's protection policy.</label>
+{% if statement_confirmed %}
+<p>Confirm the selected movements once. Any transfer can still update the other account.</p>
+<button type="submit" name="confirm_apply" value="yes">Confirm selected clear rows</button>
+{% else %}
 <label><input type="checkbox" name="confirm_apply" value="yes" required> Confirm selected clear Posted movements and their balance effects. Leave unresolved rows pending.</label>
-<button type="submit">Confirm selected clear rows</button></form>
+<button type="submit">Confirm selected clear rows</button>{% endif %}</form>
 <p>{% if page>1 %}<a href="{{ url_for('imports.batch',batch_id=saved.id,page=page-1) }}">Previous</a> | {% endif %}Page {{ page }}{% if page*50<total %} | <a href="{{ url_for('imports.batch',batch_id=saved.id,page=page+1) }}">Next</a>{% endif %}</p>
 {% endblock %}

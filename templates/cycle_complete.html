@@ -1,0 +1,6 @@
+{% if cycle == 'current' and progress and progress.complete %}
+<p role="status" style="display:flex;align-items:center;gap:.65rem;width:fit-content;margin:.75rem 0;padding:.45rem .8rem;border-left:3px solid #72ad91;background:#14241e;color:#dbeee5;border-radius:.25rem">
+  <span aria-hidden="true" style="color:#91c9ad">✓</span>
+  <span><strong>Cycle complete</strong> · {{ progress.total }} {{ 'bill' if progress.total == 1 else 'bills' }} cleared and posted to Sheets.</span>
+</p>
+{% endif %}

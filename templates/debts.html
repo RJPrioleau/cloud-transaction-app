@@ -4,6 +4,13 @@
 <title>Debt inventory</title><style>body{font-family:Arial,sans-serif;max-width:1100px;margin:2rem auto;padding:1rem}label{display:block;margin:1rem 0}input,select,textarea,button{padding:.5rem;max-width:100%}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.6rem;border-bottom:1px solid var(--border)}.table-wrap{overflow-x:auto}[role=alert]{color:var(--error-text)}dt{font-weight:bold;margin-top:.75rem}dd{white-space:pre-wrap}</style></head><body>
 {% include 'workspace_nav.html' %}
 <h1>{{ debt.name if debt else 'Debt inventory' }}</h1>
+{% if newly_added %}
+<section role="status"><h2>Debt added to the payoff plan</h2>
+<p>Check the balance, APR and regular payment before publishing.
+<a href="{{ url_for('debts.hybrid', _anchor='sync') }}">Preview the updated Debt Snowball worksheet</a>.
+Use Monthly Summaries for monthly tabs.</p></section>
+{% endif %}
+<p><a href="{{ url_for('debts.hybrid') }}">Hybrid payoff plan · Monthly payments and Sheets</a></p>
 <p><a href="{{ url_for('debts.compare') }}">Compare snowball and avalanche scenarios</a></p>
 {% if not config.get('SANDBOX_WORKSPACE') %}<p><a href="{{ url_for('debts.snowball_sheet') }}">Preview Debt Snowball worksheet updates</a></p>{% endif %}
 {% if debt %}<p><a href="{{ url_for('debts.bill_link',debt_id=debt.id) }}">Link a recurring bill / regular payment baseline</a></p>{% endif %}
@@ -86,6 +93,21 @@
 <label>Interest calculation method (optional, from your agreement) <input name="interest_method" maxlength="200" value="{{ values.get('interest_method','') }}"></label>
 <label>Prepayment restrictions or penalties (optional) <textarea name="prepayment_notes" maxlength="2000">{{ values.get('prepayment_notes','') }}</textarea></label>
 <label>For credit cards: new purchases expected <select name="new_purchases_expected"><option value="no">No — current planning assumption</option><option value="yes" {% if values.get('new_purchases_expected')=='yes' %}selected{% endif %}>Yes</option><option value="unknown" {% if values.get('new_purchases_expected')=='unknown' %}selected{% endif %}>Unknown</option></select></label>
+<fieldset><legend>Payoff plan and Bill Pay Lab</legend>
+<label>Payoff position (blank puts this debt last) <input type="number" min="1" name="priority_position" value="{{ values.get('priority_position','') }}"></label>
+<label>Saved monthly base budget
+<select name="increase_base">
+<option value="yes" {% if values.get('increase_base','yes')=='yes' %}selected{% endif %}>Increase by the new monthly minimum</option>
+<option value="no" {% if values.get('increase_base')=='no' %}selected{% endif %}>Keep the current budget</option>
+</select></label>
+<p>Only a monthly minimum entered now increases the saved budget. Biweekly payments and unknown minimums leave it unchanged. Your extra payment settings stay the same.</p>
+<label>Monthly bill <select name="lab_bill">
+<option value="">No link for now (also use for biweekly payments)</option>
+<option value="new" {% if values.get('lab_bill')=='new' %}selected{% endif %}>Create a monthly bill using the next due date and a 3-day funding buffer</option>
+{% for bill in available_bills %}<option value="{{ bill.id }}" {% if values.get('lab_bill')==bill.id %}selected{% endif %}>Link existing · {{ bill.name }}</option>{% endfor %}
+</select></label>
+<p>Linking uses the monthly minimum as the regular bill amount. Choose the payment account in Bills. Review the Sheets preview before publishing.</p>
+</fieldset>
 {% else %}<input type="hidden" name="previous" value="{{ current.id if current else '' }}">{% endif %}
 <label>Outstanding balance ($) {{ '(required)' if debt else '(optional)' }} <input name="balance" inputmode="decimal" value="{{ values.get('balance','') }}" {% if debt %}required{% endif %}></label>
 <label>Balance as-of date <input type="date" name="balance_date" max="{{ today }}" value="{{ values.get('balance_date',today) }}" {% if debt %}required{% endif %}></label>

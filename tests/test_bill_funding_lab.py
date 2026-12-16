@@ -100,6 +100,18 @@ class BillFundingLabTests(unittest.TestCase):
             self.assertIsNotNone(db.scalar(select(BillSetAside)).released_at)
             self.assertEqual(latest_balances(db)[self.destination].id, balance_id)
 
+    def test_adjusted_amount_requires_fresh_match(self):
+        from bill_funding_lab import apply_adjustment
+        payment = Mock(amount_cents=1800)
+        match = dict(movement=Mock(id="bank", amount_cents=-500))
+        with patch("bill_funding_lab.adjusted_withdrawal", return_value=match):
+            for movement, amount in [("bank", "501"), ("other", "500")]:
+                with self.assertRaises(ValueError):
+                    apply_adjustment(None, self.plan(), {}, payment, movement, amount, False)
+                self.assertEqual(payment.amount_cents, 1800)
+            apply_adjustment(None, self.plan(), {}, payment, "bank", "500", False)
+            self.assertEqual(payment.amount_cents, 500)
+
     def test_clear_bill_with_two_withdrawals_already_in_sheets(self):
         with session_scope(self.engine) as db:
             bill = create_bill(db, "Example split", 4400, self.today, 0, kind="subscription",
@@ -375,7 +387,7 @@ class BillFundingLabTests(unittest.TestCase):
         self.assertIn(b"<dd>JAN</dd>", response.data)
         with self.client.session_transaction() as cookie:
             token = cookie["payment_sheet_token"]
-        payload = dict(token=token, confirm="yes", category="Adobe", workbook_id=workbook_ids["2027"],
+        payload = dict(token=token, confirm="yes", category="Adobe", workbook_id=workbook_ids["2027"], worksheet="JAN",
                        clearance=f"{payment.cleared_movement_id}:{payment.cleared_at.isoformat()}")
         sheet = Mock(spreadsheet_id=workbook_ids["2027"])
         sheet.get_all_values.return_value = []
@@ -438,6 +450,40 @@ class BillFundingLabTests(unittest.TestCase):
         sheets = self.client.get(f"{self.path}/payments/{payment.id}/sheets")
         self.assertIn(b"$20.00 payment + $2.50 fee", sheets.data)
         self.assertIn(b"$22.50", sheets.data)
+
+    def test_hybrid_minimum_respects_posted_fees_extras_and_existing_reservations(self):
+        import json
+        from debt_models import HybridPlan
+        from debt_routes import debts
+        self.client.application.register_blueprint(debts)
+        month=self.today.replace(day=1)
+        period=month.isoformat()[:7]
+        with session_scope(self.engine) as db:
+            debt=create_debt(db,dict(name="Test vehicle",debt_type="vehicle_loan"))
+            bill=create_bill(db,"Test vehicle",20000,self.today,0,payment_account_id=self.destination)
+            schedule=enable_monthly_bill(db,bill,20000,confirmed=True,today=self.today)
+            schedule.default_fee_cents=500
+            link=save_debt_bill_link(db,debt.id,schedule.id,20000,expected_revision=0,
+                request_key="hybrid-test",note="Regular payment",confirmed=True)
+            key=f"monthly:{schedule.id}:{month}"
+            db.add(BillSetAside(bill_key=key,bill_name=bill.name,account_id=self.destination,
+                                amount_cents=7500,kept_cents=7500))
+            db.add(DebtCyclePlan(link_id=link.id,bill_month=month,remaining_cents=20000,extra_cents=1000))
+            settings=dict(minimums={period:{debt.id:15000}},
+                          posted={debt.id:[dict(day=str(month),amount=5000)]})
+            db.add(HybridPlan(id=1,revision=1,settings=json.dumps(settings)))
+        def row():
+            return next(r for r in self.plan()["groups"][self.destination] if r["key"]==key)
+        self.assertEqual(row()["remaining"],4000)
+        self.assertIn(b'Edit minimum in Hybrid payoff',self.client.get(self.path).data)
+        with session_scope(self.engine) as db:
+            settings['minimums'][period][debt.id]=0
+            db.get(HybridPlan,1).settings=json.dumps(settings)
+        self.assertEqual((row()['amount_cents'],row()['excess']),(1500,6000))
+        with session_scope(self.engine) as db:
+            settings['minimums']={}
+            db.get(HybridPlan,1).settings=json.dumps(settings)
+        self.assertEqual(row()['remaining'],14000)
 
     def test_debt_plan_keeps_set_aside_until_excess_is_explicitly_released(self):
         with session_scope(self.engine) as db:

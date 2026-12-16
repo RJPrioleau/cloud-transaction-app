@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- Confirmed statements carry through movement review, Sheets and Lab withdrawal matching. Dashboard and Bill Pay Lab show a compact completion message for cleared and posted cycles.
+
+- CSV review can clear a bill before posting to Sheets. Bill Pay Lab shows expected and actual withdrawals with separate confirmation controls.
+
+- Bill Pay Lab offers a different-amount Sheets withdrawal for explicit confirmation on sent and autopay bills.
+
+- Saved CSV transfers recognize named SoFi Vault worksheet labels and reject ambiguous matches.
+
+- Select all in the Post column checks or clears eligible rows on the current Sheets review page. Posting still requires a separate click.
+
+- Added payoff order, budget and monthly bill choices to debt creation. Hybrid worksheet preview now assigns new debts to unused template slots.
+
+- Linked unsent bills in Bill Pay Lab now use confirmed hybrid minimums less posted payments. Standalone one-time deposits can be labeled without a recurring source (migration 0043).
+
+- Added monthly minimum review and automatic reallocation to the hybrid payoff plan and its Debt Snowball projection.
+
+- The hybrid plan automatically counts posted Sheets payments against the monthly budget without deducting them again from recorded balances.
+
+- The Hybrid plan shows monthly rollover by debt, added cash, payoff milestones, balance progress and projected savings over regular payments alone.
+
+- Added a saved hybrid payoff plan with variable monthly extras, balance-based recalculation, posted-payment review and a reviewed Debt Snowball worksheet update. Migration 0042 adds the local plan table.
+
+- Exclude the blocked cryptography 51.0.1 wheel on Windows ARM64 and report the Application Control import failure directly at startup.
+
+- Payment review and monthly previews offer to remember a changed Sheets tracker category for a recurring bill or subscription. Approval updates the local default, including suggestions for linked pending Sheets posts, and preserves prior receipts.
+
 - Saved CSV Imports suggests a three-day overlap through today for each account. The balance screen separates reviewed duplicates, posted rows awaiting review and pending bank rows.
 
 - Closing balance confirmation is required before reviewing pending CSV transactions. Review them in any order afterward. Older exports can be confirmed for history without replacing newer balances.

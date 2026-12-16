@@ -86,7 +86,9 @@
     {% else %}
     <p>No debts are linked to this worksheet yet.</p>
     {% endfor %}
-    {% if preview.changes %}
+    {% if preview.hybrid %}
+    <p><a href="{{ url_for('debts.hybrid', _anchor='sync') }}">Update the schedule from the Hybrid payoff plan</a> to keep priorities and payments together.</p>
+    {% elif preview.changes %}
     <form method="post">
       {{ form_fields() }}
       <label><input type="checkbox" name="confirm" value="yes" required> I reviewed these {{ preview.changes | length }} cell updates.</label>

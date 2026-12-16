@@ -1,6 +1,8 @@
 Flask>=3.0,<4
 gspread>=6.0,<7
 google-auth>=2.0,<3
+# Windows Application Control blocked the 51.0.1 ARM64 native module on the development laptop.
+cryptography!=51.0.1; sys_platform == "win32" and platform_machine == "ARM64"
 openpyxl>=3.1,<4
 SQLAlchemy>=2.0,<2.2
 alembic>=1.16,<2

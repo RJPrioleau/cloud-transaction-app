@@ -2,6 +2,7 @@
 from contextlib import nullcontext
 from datetime import date
 import secrets
+import json
 
 from flask import Blueprint, abort, current_app, redirect, render_template, request, send_file, session, url_for
 from google.auth.exceptions import GoogleAuthError
@@ -12,8 +13,12 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from budget_sheet import worksheet_write_lock
 from database import create_database_engine, session_scope
-from debt_models import DebtAccount, DebtBillLink, DebtBillChange
+from debt_models import DebtAccount, DebtBillLink, DebtBillChange, HybridPlan
+from hybrid_plan import load_plan, edited_settings, project, month_after
+from hybrid_sheet import posted_payments, snapshot, publish
 from bill_models import BillSchedule
+from bill_repository import create_bill
+from monthly_bill_repository import enable_monthly_bill
 from debt_bill_repository import save_debt_bill_link
 from debt_repository import (DEBT_TYPES, apr_text, cleared_debt_payments, create_debt, debt_history,
     latest_debt_balances, loan_terms, optional_date, payment_terms, record_debt_balance, parse_apr)
@@ -25,6 +30,80 @@ from paycheck_preview import debt_funding_window, forecast_extra_limit
 from income_repository import parse_net_cents, net_amount_text
 
 debts = Blueprint('debts', __name__)
+
+
+@debts.route('/debts/hybrid', methods=['GET', 'POST'])
+def hybrid():
+    token = session.setdefault('hybrid_token', secrets.token_urlsafe(32))
+    action = request.form.get('action') if request.method == 'POST' else None
+    if request.method == 'POST' and (not secrets.compare_digest(token, request.form.get('token', ''))
+                                     or action not in ('save', 'refresh', 'preview', 'publish')):
+        abort(400)
+    config = current_app.config
+    if config.get('SANDBOX_WORKSPACE') and action in ('refresh', 'preview', 'publish'):
+        abort(400)
+    engine = create_database_engine(config.get('DATABASE_URL'))
+    result = preview = error = None
+    status = 200
+    try:
+        with worksheet_write_lock if action == 'publish' else nullcontext(), session_scope(engine) as db:
+            if action:
+                db.execute(update(HybridPlan).values(revision=HybridPlan.revision))
+            plan, settings, records, version = load_plan(db, date.today())
+            if action and version != request.form.get('version'):
+                raise ValueError('Balances or plan changed. Reload the plan before saving.')
+            if action == 'save':
+                settings = edited_settings(request.form, records, settings)
+                records.sort(key=lambda d: settings['order'].index(d['id']))
+            start = date.fromisoformat(settings['start'] + '-01')
+            if any(d['as_of'] and d['as_of'] >= month_after(start, 1) for d in records):
+                raise ValueError('Move the first projection month forward to cover the latest balance dates.')
+            if action == 'refresh':
+                fresh = posted_payments(config, start, records)
+                for key, payments in settings.get("posted", {}).items():
+                    older = [p for p in payments if p["day"][:7] != settings["start"]]
+                    if older:
+                        fresh.setdefault(key, []).extend(older)
+                settings["posted"] = fresh
+            result = project(records, settings)
+            if action in ('save', 'refresh'):
+                if not plan:
+                    plan = HybridPlan(id=1, revision=0)
+                    db.add(plan)
+                plan.settings = json.dumps(settings)
+                plan.revision += 1
+                session['hybrid_message'] = ('Plan saved. Projection recalculated.' if action == 'save'
+                                             else 'Sheets payments refreshed. Posted amounts count toward this month’s budget once.')
+            if action in ('preview', 'publish'):
+                book = config.get('BUDGET_WORKBOOK_IDS', {}).get(request.form.get('year'))
+                if not book or not plan:
+                    raise ValueError('Save the plan and choose a configured workbook.')
+                title, sheet = open_snowball_sheet(config['BUDGET_CREDENTIALS_FILE'], book, None,
+                                                  write=action == 'publish')
+                if action == 'preview':
+                    data, digest, links = snapshot(db, sheet, records)
+                    preview = dict(title=title, year=request.form['year'], url=sheet.url,
+                                   digest=digest, slots=data['links'],
+                                   adjustments=[(n,a[4]) for n,a in enumerate(data['grid'],1)
+                                                if n>=26 and len(a)>4 and a[4] != ''])
+                elif request.form.get('confirm') == 'yes':
+                    publish(db, sheet, records, settings, result, request.form.get('digest'))
+                    session['hybrid_message'] = 'Debt Snowball updated. The worksheet now follows the saved plan.'
+                else:
+                    raise ValueError('Confirm the reviewed worksheet update first.')
+        if action and action != 'preview':
+            session.pop('hybrid_token', None)
+            return redirect(url_for('debts.hybrid'), code=303)
+    except ValueError as invalid:
+        error, status = str(invalid), 400
+    except (GoogleAuthError, GSpreadException, RequestException, OSError, SQLAlchemyError) as exc:
+        current_app.logger.error('Hybrid plan unavailable (%s)', type(exc).__name__)
+        return 'Could not verify the plan or worksheet. Check the database and Sheets before retrying.', 503
+    finally:
+        engine.dispose()
+    return render_template('hybrid.html', records=records, settings=settings, result=result,
+        token=token, version=version, error=error, preview=preview, money=net_amount_text, apr=apr_text,
+        message=session.pop('hybrid_message', None), saved=bool(plan)), status
 
 
 @debts.route('/debts/snowball-sheet', methods=['GET', 'POST'])
@@ -60,6 +139,12 @@ def snowball_sheet():
                 db.execute(update(DebtAccount).values(name=DebtAccount.name))
             title, sheet = open_snowball_sheet(credentials, workbook_id, workbook_name, write=action == 'update')
             preview = snowball_preview(db, title, sheet)
+            plan = db.get(HybridPlan, 1)
+            if plan and set(json.loads(plan.settings)['order']) & {
+                    slot['debt']['id'] for slot in preview['slots'] if slot['debt']}:
+                preview['hybrid'] = True
+                if action == 'update':
+                    raise ValueError('Use the Hybrid payoff plan to update these linked debts and their formulas together.')
             if action and request.form.get('version') != preview['version']:
                 raise ValueError('Debt facts, links, or worksheet cells changed. Review the refreshed preview.')
             if action == 'update':
@@ -297,7 +382,11 @@ def inventory(debt_id=None):
                             request.form.get('note', ''), request_key=token,
                             expected_version=previous, check_version=bool(debt_id),
                             mark_paid_off=mark_paid_off)
+                    if debt_id is None:
+                        integrate_new_debt(db, debt, request.form, token)
                     destination = debt.id
+                if debt_id is None:
+                    session['new_debt'] = destination
                 session.pop(key, None)
                 return redirect(url_for('debts.inventory', debt_id=destination), code=303)
             except ValueError as invalid:
@@ -308,9 +397,13 @@ def inventory(debt_id=None):
                 abort(404)
             records = list(db.scalars(select(DebtAccount).order_by(DebtAccount.name, DebtAccount.id)))
             balances = latest_debt_balances(db)
+            available_bills = list(db.scalars(select(BillSchedule).where(
+                BillSchedule.frequency == 'monthly',
+                ~BillSchedule.id.in_(select(DebtBillLink.bill_schedule_id))).order_by(BillSchedule.name))) if not debt else []
             history = debt_history(db, debt_id) if debt_id else []
             payments = cleared_debt_payments(db, debt_id) if debt_id else []
-        return render_template('debts.html', debt=debt, debts=records, balances=balances, history=history, payments=payments,
+        return render_template('debts.html', available_bills=available_bills,
+            newly_added=bool(debt_id and session.pop('new_debt', None) == debt_id), debt=debt, debts=records, balances=balances, history=history, payments=payments,
             kinds=DEBT_TYPES, token=token, error=error, values=request.form,
             today=date.today().isoformat(), money=net_amount_text, apr_text=apr_text), status
     except SQLAlchemyError as unavailable:
@@ -318,3 +411,38 @@ def inventory(debt_id=None):
         return 'Debt inventory unavailable. Check migration/connection status after backing up your data.', 503
     finally:
         engine.dispose()
+
+
+def integrate_new_debt(db, debt, form, token):
+    bill = form.get('lab_bill')
+    if bill:
+        if debt.minimum_payment_cents is None:
+            raise ValueError('A monthly Lab bill requires a monthly minimum.')
+        if bill == 'new':
+            if not debt.next_due_date:
+                raise ValueError('Enter the first due date to create a monthly bill.')
+            if db.scalar(select(BillSchedule.id).where(BillSchedule.name == debt.name)):
+                raise ValueError('A schedule with this name exists. Review the existing bill before creating another.')
+            charge = create_bill(db, debt.name, debt.minimum_payment_cents, debt.next_due_date)
+            bill = enable_monthly_bill(db, charge, debt.minimum_payment_cents, confirmed=True).id
+        save_debt_bill_link(db, debt.id, bill, debt.minimum_payment_cents, expected_revision=0,
+                            request_key=token, note='Monthly minimum at debt creation', confirmed=True)
+    db.flush()
+    plan, settings, records, _ = load_plan(db, date.today())
+    position = form.get('priority_position', '').strip()
+    increase = form.get('increase_base', 'yes') == 'yes'
+    if not plan and not position:
+        return
+    order = [d['id'] for d in records if d['id'] != debt.id]
+    if position and (not position.isdecimal() or len(position)>6 or not 1 <= int(position) <= len(order)+1):
+        raise ValueError('Choose an available payoff position or leave it blank for last.')
+    order.insert(int(position)-1 if position else len(order), debt.id)
+    settings['order'] = order
+    # An initial plan already includes this debt in its calculated base.
+    if plan and increase and debt.minimum_payment_cents is not None:
+        settings['base'] += debt.minimum_payment_cents
+    if not plan:
+        plan = HybridPlan(id=1, revision=0)
+        db.add(plan)
+    plan.settings = json.dumps(settings)
+    plan.revision += 1

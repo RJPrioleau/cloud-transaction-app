@@ -30,11 +30,19 @@
       border: 1px solid var(--border); border-radius: .4rem; background: var(--surface); }
     .bill-action-list summary { cursor: pointer; }
     .bill-action-list form { display: grid; gap: .55rem; margin-top: .55rem; }
+    .adjusted-payment {display:grid;gap:.85rem;min-width:17rem;padding:1rem;border:1px solid var(--border);background:var(--surface-raised);border-radius:.7rem}
+    .adjusted-payment .comparison {display:flex;gap:.9rem;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+    .adjusted-payment .comparison b {display:block;font-size:1.1rem}
+    .adjusted-payment label {display:grid;grid-template-columns:auto 1fr;gap:.55rem;align-items:start;line-height:1.4}
+    .adjusted-payment input[type=checkbox] {margin:.25rem 0}
+    .adjusted-payment button {justify-self:start}
+    button[value="undo_sent"] {white-space:nowrap;background:transparent;color:var(--accent);border:1px solid var(--border)}
   </style>
 </head>
 <body>
   {% include 'workspace_nav.html' %}
   <h1>Bill Pay Lab</h1>
+  {% include 'cycle_complete.html' %}
   <p><a href="{{ url_for('funding.paycheck_preview_page') }}">Paycheck funding preview</a> ·
     <a href="{{ url_for('funding.confirm_amounts', cycle=cycle, default=default_id) }}">Confirm bill amounts</a></p>
   <nav aria-label="Pay cycle">
@@ -102,12 +110,16 @@
     {% macro debt_plan_form(row) %}
     <details>
       <summary>Plan this payment for {{ row.name }}</summary>
+      {% if row.debt_plan and row.debt_plan.hybrid %}
+      <p>Hybrid minimum ${{ money(row.debt_plan.minimum) }} · Posted ${{ money(row.debt_plan.posted) }}.
+      <a href="{{ url_for('debts.hybrid', _anchor='minimums') }}">Edit minimum in Hybrid payoff</a></p>
+      {% endif %}
       <form method="post" class="controls">
         <input type="hidden" name="token" value="{{ token }}">
         <input type="hidden" name="version" value="{{ plan.version }}">
         <input type="hidden" name="bill_key" value="{{ row.key }}">
         <label class="field">Lender remaining due ($)
-          <input name="remaining_due" inputmode="decimal" value="{{ money(row.debt_plan.remaining) if row.debt_plan else '' }}" required>
+          <input name="remaining_due" {% if row.debt_plan and row.debt_plan.hybrid %}readonly{% endif %} inputmode="decimal" value="{{ money(row.debt_plan.remaining) if row.debt_plan else '' }}" required>
         </label>
         <label class="field">Optional extra ($)
           <input name="optional_extra" inputmode="decimal" value="{{ money(row.debt_plan.extra) if row.debt_plan else '' }}">
@@ -137,11 +149,36 @@
     <small>${{ money(payment.payment_cents) }} payment + ${{ money(payment.fee_cents) }} fee</small>
     {% endif %}
     {% endmacro %}
+    {% macro adjusted_form(row, adjusted, account_id, sent=false) %}
+        {% if adjusted %}
+        {% set match=adjusted %}
+        <form method="post" class="adjusted-payment">
+          <input type="hidden" name="token" value="{{ token }}">
+          <input type="hidden" name="version" value="{{ plan.version }}">
+          {% if sent %}<input type="hidden" name="payment_id" value="{{ row.id }}">{% else %}
+          <input type="hidden" name="destination" value="{{ account_id }}">
+          <input type="hidden" name="bill_key" value="{{ row.key }}">{% endif %}
+          <input type="hidden" name="movement_id" value="{{ match.movement.id }}">
+          <input type="hidden" name="adjusted_amount" value="{{ -match.movement.amount_cents }}">
+          <div><strong>Different amount in Sheets</strong><small>{{ match.description }} · {{ match.movement.movement_date }}</small></div>
+          {% if match.included %}<small>✓ Included in statement balance</small>{% endif %}
+          <div class="comparison">
+            <span>Expected<b>${{ money(row.amount_cents) }}</b></span>
+            <span>Paid<b>${{ money(-match.movement.amount_cents) }}</b></span>
+            <span>Difference<b>${{ money((row.amount_cents + match.movement.amount_cents)|abs) }}</b></span>
+          </div>
+          <label><input type="checkbox" name="remember_adjusted" value="yes"> Remember descriptions starting with “{{ match.description }}” as {{ match.category }} regardless of amount</label>
+          <label><input type="checkbox" name="{{ "confirm_adjusted" if sent else "confirm_autopay" }}" value="yes" required> This paid the full bill. Release set-asides and keep the regular estimate.</label>
+          <button name="action" value="{{ "clear" if sent else "clear_autopay" }}">Use this payment</button>
+        </form>
+        {% endif %}
+    {% endmacro %}
     {% macro bill_actions(row, id=none) %}
     {% if not row.sent %}
     <details class="bill-actions">
       <summary aria-label="Actions for {{ row.name }}">Actions</summary>
       <div class="bill-action-list">
+        {{ adjusted_form(row, row.adjusted, id) }}
         {% if row.key in autopay_matches and autopay_matches[row.key] %}
         <details>
           <summary>Confirm autopay withdrawal</summary>
@@ -154,7 +191,7 @@
               <select name="movement_id" required>
                 <option value="">Choose the bank withdrawal</option>
                 {% for match in autopay_matches[row.key] %}
-                <option value="{{ match.movement.id }}">{{ match.movement.movement_date }} · {{ match.description }} · ${{ money(-match.movement.amount_cents) }}</option>
+                <option value="{{ match.movement.id }}">{{ match.movement.movement_date }} · {{ match.description }} · ${{ money(-match.movement.amount_cents) }}{% if match.included %} · Included in statement balance{% endif %}</option>
                 {% endfor %}
               </select>
             </label>
@@ -282,7 +319,9 @@
           </td><td class="amount">${{ money(row.assigned) }}</td>
           <td class="amount">{% if row.sent and row.sent.cleared_at %}Cleared{% elif row.sent %}Sent{% elif row.remaining %}${{ money(row.remaining) }}{% elif row.annual_target and row.renewal_remaining %}Monthly target met{% elif row.debt_plan and not row.amount_cents %}No payment planned{% elif row.autopay and row.amount_cents %}Autopay expected{% else %}Funded{% endif %}
           {% if row.autopay and row.amount_cents and not row.sent %}
-            {% if row.key in autopay_matches and autopay_matches[row.key] %}
+            {% if row.adjusted %}
+              <small>Different amount · ${{ money(-row.adjusted.movement.amount_cents) }} in Sheets. Review in Actions.</small>
+            {% elif row.key in autopay_matches and autopay_matches[row.key] %}
               <small>Withdrawal ready to confirm</small>
             {% elif row.past_due %}
               <small>Autopay overdue for bank review</small>
@@ -334,7 +373,7 @@
 
   {% if plan.pending %}
   <section>
-    <h2>Payments awaiting clearance</h2>
+    <h2 id="awaiting-clearance">Payments awaiting clearance</h2>
     <p>Confirm the posted withdrawal in <a href="/imports/saved">Saved CSV Imports</a> first. Review its bank description before matching it here.</p>
     <div class="table-wrap"><table>
       <thead><tr><th>Bill</th><th>Account</th><th>Amount sent</th><th>Date sent</th><th>Bank withdrawal</th><th></th></tr></thead>
@@ -343,6 +382,7 @@
       <tr><td>{{ payment.bill_name }}</td><td>{{ plan.accounts[payment.account_id].name }}</td>
         <td class="amount">${{ money(payment.amount_cents) }}{{ payment_fee_breakdown(payment) }}</td><td>{{ payment.sent_date }}</td>
         <td>
+          {{ adjusted_form(payment, payment.adjusted, payment.account_id, true) }}
           {% if withdrawals[payment.id] %}
           <form method="post">
             <input type="hidden" name="token" value="{{ token }}">
@@ -352,13 +392,13 @@
               <select name="movement_id" required>
                 <option value="">Choose a withdrawal</option>
                 {% for candidate in withdrawals[payment.id] %}
-                <option value="{{ candidate.movement.id }}">{{ candidate.movement.movement_date }} · {{ candidate.description }} · CSV row {{ candidate.row.id }}</option>
+                <option value="{{ candidate.movement.id }}">{{ candidate.movement.movement_date }} · {{ candidate.description }} · CSV row {{ candidate.row.row_number }}{% if candidate.included %} · Included in statement balance{% endif %}</option>
                 {% endfor %}
               </select>
             </label>
             <button name="action" value="clear">Confirm match and clear</button>
           </form>
-          {% else %}No matching confirmed withdrawal yet.{% endif %}
+          {% elif not payment.adjusted %}No matching confirmed withdrawal yet.{% endif %}
         </td>
         <td><form method="post">
           <input type="hidden" name="token" value="{{ token }}">
@@ -374,7 +414,7 @@
   {% endif %}
   {% if plan.needs_sheets %}
   <section>
-    <h2>Needs Sheets posting</h2>
+    <h2>{{ 'Sheets receipt review' if plan.needs_sheets|selectattr('id', 'in', plan.posted_ids)|list else 'Needs Sheets posting' }}</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>Bill</th><th>Account</th><th>Amount sent</th><th>Date sent</th><th>Match confirmed</th><th></th></tr></thead>
       <tbody>
@@ -382,6 +422,7 @@
       <tr><td>{{ payment.bill_name }}</td><td>{{ plan.accounts[payment.account_id].name }}</td>
         <td class="amount">${{ money(payment.amount_cents) }}{{ payment_fee_breakdown(payment) }}</td><td>{{ payment.sent_date }}</td><td>{{ payment.cleared_at.date() }}</td>
         <td>
+          {% if payment.id in plan.posted_ids %}<small>Already posted via CSV</small>{% endif %}
           <a href="{{ url_for('funding.payment_sheet', payment_id=payment.id) }}">Review for Sheets</a>
           {% if payment.sheet_check_pending %}
           <small>Check the previous Sheets attempt before undoing clearance.</small>

@@ -292,7 +292,7 @@ def calendar(source_id=None):
                 else:
                     sources = list_income_sources(db)
                     dates = list_official_pay_dates(db, source_id) if source else []
-                    deposits = received_deposits(db, source_id) if source else []
+                    deposits = received_deposits(db, source_id)
                     plans = project_plans(db, source_id) if source else []
             if request.method == "POST":
                 return redirect(url_for("income.calendar", source_id=destination), code=303)
@@ -302,7 +302,7 @@ def calendar(source_id=None):
                 source = db.get(IncomeSource, source_id) if source_id else None
                 sources = list_income_sources(db)
                 dates = list_official_pay_dates(db, source_id) if source else []
-                deposits = received_deposits(db, source_id) if source else []
+                deposits = received_deposits(db, source_id)
                 plans = project_plans(db, source_id) if source else []
         return render_template(
             "income_calendar.html", sources=sources, source=source, dates=dates, deposits=deposits,

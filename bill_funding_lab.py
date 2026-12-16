@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import secrets
+import json
 
 from sqlalchemy import select, update, union
 
@@ -13,11 +14,11 @@ from bill_funding_models import (
     AnnualFundingSettings, BillClearanceUndo, BillPaymentFeeOverride, BillPaymentSheetReceipt,
     BillSetAside, SentBillPayment, SplitBillWithdrawal,
 )
-from debt_models import DebtAccount, DebtBillLink, DebtCyclePlan
+from debt_models import DebtAccount, DebtBillLink, DebtCyclePlan, HybridPlan
 from funding_checklist import checklist
 from income_models import OfficialPayDate
 from income_repository import net_amount_text
-from import_models import ImportMovement, ImportRow, SavedImportSheetPost
+from import_models import ImportMovement, ImportRow, SavedImportSheetPost, StatementBalance
 from import_repository import evidence
 from movement_review import MAX_CENTS
 from monthly_bill_repository import confirm_month_amount
@@ -82,6 +83,9 @@ def funding_plan(db, cycle, default_id, today=None):
         by_bill[item.bill_key].append(item)
         reserved[item.account_id] += item.amount_cents
 
+    hybrid = db.get(HybridPlan, 1)
+    settings = json.loads(hybrid.settings) if hybrid else {}
+    links = {link.id: link.debt_id for link in db.scalars(select(DebtBillLink))}
     groups, unassigned = {}, []
     for row in preview["rows"]:
         earlier = row["deadline"] <= payday
@@ -91,6 +95,8 @@ def funding_plan(db, cycle, default_id, today=None):
         if row["occurrence_id"] and not row["key"].startswith("bill:"):
             saved.extend(by_bill[f"bill:{row['occurrence_id']}"])
         row["sent"] = by_key.get(row["key"]) or by_occurrence.get(row["occurrence_id"])
+        if not row["sent"] and row["debt_link_id"]:
+            apply_hybrid_minimum(row, links[row["debt_link_id"]], settings)
         target = row["account_id"] or (saved[0].account_id if saved else
                                       row["sent"].account_id if row["sent"] else default_id)
         if row["annual"] and annual_account_id:
@@ -124,19 +130,68 @@ def funding_plan(db, cycle, default_id, today=None):
         else:
             unassigned.append(row)
 
+    csv_posted = set(db.scalars(select(SavedImportSheetPost.movement_id).where(
+        SavedImportSheetPost.outcome.in_(("added", "existing")),
+        SavedImportSheetPost.movement_id.in_([p.cleared_movement_id for p in cleared]))))
+    posted_ids = set(receipts) | {p.id for p in cleared if p.cleared_movement_id in csv_posted}
     fingerprint = (
-        preview["version"], today, cycle, default_id, annual_account_id,
+        preview["version"], hybrid.revision if hybrid else None, today, cycle, default_id, annual_account_id,
         [(account.id, account.funding_policy, account.purpose) for account in accounts.values()],
         [(key, balance.id) for key, balance in sorted(balances.items())],
         [item.id for item in active],
         [(payment.id, payment.cleared_movement_id, payment.cleared_at) for payment in payments],
     )
-    return dict(payday=payday, cutoff=preview["cutoff"], today=today, accounts=accounts,
+    return dict(posted_ids=posted_ids, payday=payday, cutoff=preview["cutoff"], today=today, accounts=accounts,
                 balances=balances, active=active, reserved=reserved, groups=groups,
                 unassigned=unassigned, pending=pending, locked_keys=locked_keys, annual_account_id=annual_account_id,
                 needs_sheets=[payment for payment in cleared if payment.id not in receipts],
                 posted_sheets=[(payment, receipts[payment.id]) for payment in cleared if payment.id in receipts][:20],
                 version=sha256(repr(fingerprint).encode()).hexdigest())
+
+
+def apply_hybrid_minimum(row, debt_id, settings):
+    period = row["bill_month"].isoformat()[:7]
+    minimum = settings.get("minimums", {}).get(period, {}).get(debt_id)
+    if minimum is None:
+        return
+    posted = sum(p["amount"] for p in settings.get("posted", {}).get(debt_id, [])
+                 if p["day"][:7] == period)
+    remaining = max(0, minimum - posted)
+    plan = row["debt_plan"] or dict(extra=0, revision=0)
+    plan.update(remaining=remaining, hybrid=True, minimum=minimum, posted=posted)
+    amount = remaining + plan["extra"]
+    fee = row["default_fee"] if row["fee_override"] is None else row["fee_override"]
+    row.update(debt_plan=plan, confirmed_amount=None, amount_cents=amount + fee if amount else 0,
+               fee_cents=fee if amount else 0, basis="Hybrid minimum less posted payments plus Lab extra")
+
+
+def cycle_progress(plan):
+    counts = dict(needs_action=0, sent=0, autopay=0, posted=0, earlier=0, needs_funding=0)
+    synced = 0
+    for row in [*plan['unassigned'], *(row for group in plan['groups'].values() for row in group)]:
+        payment = row['sent']
+        monthly_target = row['annual_target']
+        if monthly_target and not monthly_target['due_now']:
+            continue
+        if not payment and not row['amount_cents']:
+            continue
+        if row['earlier']:
+            counts['earlier'] += int(payment is None or payment.cleared_at is None)
+        elif (payment is None and row.get('autopay') and not row['remaining']
+              and not row['conflict'] and not row['past_due']):
+            counts['autopay'] += 1
+        elif payment is None:
+            counts['needs_action'] += 1
+            counts['needs_funding'] += int(row['remaining'] > 0)
+        elif payment.cleared_at is None:
+            counts['sent'] += 1
+        else:
+            counts['posted'] += 1
+            synced += int(getattr(payment, 'id', None) in plan.get('posted_ids', ()))
+    counts['total'] = counts['needs_action'] + counts['sent'] + counts['autopay'] + counts['posted']
+    counts['complete'] = bool(plan.get('payday') and plan.get('cutoff') and synced
+                              and synced == counts['total'] and not counts['earlier'])
+    return counts
 
 
 def confirm_funding(db, *, cycle, default_id, version, destination, selected, kept, transfer_amount,
@@ -280,6 +335,8 @@ def save_debt_cycle_plan(db, *, cycle, default_id, version, bill_key, remaining,
     if (remaining is None or remaining < 0 or extra < 0 or
             (remaining + extra and remaining + extra + fee > 9223372036854775807)):
         raise ValueError("Enter the lender's remaining due, including zero, and a valid optional extra.")
+    if (row["debt_plan"] or {}).get("hybrid") and remaining != row["debt_plan"]["remaining"]:
+        raise ValueError("Update this month's confirmed minimum in the Hybrid payoff plan.")
     identity = (row["debt_link_id"], row["bill_month"])
     entry = db.get(DebtCyclePlan, identity)
     if entry is None:
@@ -481,13 +538,19 @@ def clear_posted_split(db, *, cycle, default_id, version, destination, bill_key,
 
 def payment_matches(db, payment):
     return [
-        dict(movement=movement, row=row, description=evidence(row)["description"])
+        dict(movement=movement, row=row, description=evidence(row)["description"],
+             included=db.scalar(select(StatementBalance.id).where(StatementBalance.batch_id == row.batch_id)) is not None)
         for movement, row in db.execute(withdrawal_query(payment).order_by(
             ImportMovement.movement_date, ImportRow.id))
     ]
 
 
 def withdrawal_suggestions(db, plan):
+    for rows in plan["groups"].values():
+        for row in rows:
+            payment = row["sent"]
+            if payment and not payment.cleared_at:
+                payment.adjusted = adjusted_withdrawal(db, row, payment, plan["today"])
     return {
         payment.id: payment_matches(db, payment) for payment in plan["pending"]
     }
@@ -504,7 +567,37 @@ def expected_autopay(row, account_id, today):
     )
 
 
+def adjusted_withdrawal(db, row, payment, today):
+    """Only a single unused receipt for this bill can suggest a different amount."""
+    if row["annual"] or row["debt_link_id"] or row["requires_two_withdrawals"] or payment.fee_cents:
+        return None
+    query = (select(ImportMovement, ImportRow, SavedImportSheetPost)
+             .join(SavedImportSheetPost, SavedImportSheetPost.movement_id == ImportMovement.id)
+             .join(ImportRow, ImportRow.id == SavedImportSheetPost.row_id)
+             .where(ImportMovement.kind == "transaction", ImportMovement.account_id == payment.account_id,
+                    ImportMovement.amount_cents < 0, ImportMovement.id.not_in(used_withdrawals()),
+                    ImportMovement.movement_date >= row["due_date"].replace(day=1),
+                    ImportMovement.movement_date <= today, ImportRow.bank_posted.is_(True),
+                    ImportRow.movement_id == ImportMovement.id, ImportRow.state.in_(("included", "applied")),
+                    SavedImportSheetPost.outcome.in_(("added", "existing"))))
+    matches = [(m, r, p) for m, r, p in db.execute(query)
+               if m.movement_date.replace(day=1) == row["due_date"].replace(day=1)
+               and (p.category or "").strip().casefold() == row["name"].strip().casefold()]
+    if len(matches) != 1:
+        return None
+    movement, bank_row, receipt = matches[0]
+    if movement.movement_date < payment.sent_date or -movement.amount_cents == payment.amount_cents:
+        return None
+    return dict(movement=movement, description=evidence(bank_row)["description"], category=receipt.category,
+                included=db.scalar(select(StatementBalance.id).where(StatementBalance.batch_id == bank_row.batch_id)) is not None)
+
+
 def autopay_suggestions(db, plan):
+    for account_id, rows in plan["groups"].items():
+        for row in rows:
+            payment = expected_autopay(row, account_id, plan["today"])
+            if payment:
+                row["adjusted"] = adjusted_withdrawal(db, row, payment, plan["today"])
     return {
         row["key"]: payment_matches(db, payment)
         for account_id, rows in plan["groups"].items()
@@ -513,7 +606,7 @@ def autopay_suggestions(db, plan):
     }
 
 
-def clear_autopay(db, *, cycle, default_id, version, destination, bill_key, movement_id, confirmed):
+def clear_autopay(db, *, cycle, default_id, version, destination, bill_key, movement_id, confirmed, adjusted_amount=None, remember=False):
     if not confirmed or cycle != "current":
         raise ValueError("Confirm the bank withdrawal for an autopay bill in the current cycle.")
     plan = locked_plan(db, cycle, default_id, version)
@@ -521,15 +614,37 @@ def clear_autopay(db, *, cycle, default_id, version, destination, bill_key, move
     payment = expected_autopay(row, destination, plan["today"]) if row else None
     if payment is None:
         raise ValueError("Choose an autopay bill awaiting bank confirmation.")
+    apply_adjustment(db, plan, row, payment, movement_id, adjusted_amount, remember)
     confirm_payment_withdrawal(db, plan, payment, movement_id)
     db.add(payment)
 
 
-def clear_sent_payment(db, *, cycle, default_id, version, payment_id, movement_id):
+def apply_adjustment(db, plan, row, payment, movement_id, adjusted_amount, remember):
+    if adjusted_amount is not None:
+        match = adjusted_withdrawal(db, row, payment, plan["today"])
+        if (not match or str(match["movement"].id) != movement_id or
+                str(-match["movement"].amount_cents) != adjusted_amount):
+            raise ValueError("Review the updated withdrawal amount before confirming.")
+        payment.amount_cents = -match["movement"].amount_cents
+        if remember:
+            from category_rules import normalized_description, persist_review_choices
+            prefix = normalized_description(match["description"])
+            if not prefix or len(prefix) > 200:
+                raise ValueError("Choose a valid description before remembering a category.")
+            persist_review_choices(db, {prefix: match["category"]}, {})
+
+
+def clear_sent_payment(db, *, cycle, default_id, version, payment_id, movement_id,
+                       adjusted_amount=None, confirmed=False, remember=False):
     plan = locked_plan(db, cycle, default_id, version)
     payment = next((payment for payment in plan["pending"] if str(payment.id) == payment_id), None)
     if payment is None:
         raise ValueError("Choose a payment awaiting clearance.")
+    if adjusted_amount is not None:
+        row = next((r for rows in plan["groups"].values() for r in rows if r["sent"] is payment), None)
+        if not confirmed or not row:
+            raise ValueError("Confirm that the different amount fully paid this bill.")
+        apply_adjustment(db, plan, row, payment, movement_id, adjusted_amount, remember)
     confirm_payment_withdrawal(db, plan, payment, movement_id)
 
 
@@ -546,7 +661,10 @@ def confirm_payment_withdrawal(db, plan, payment, movement_id):
     if payment.bill_key.startswith("monthly:"):
         _, schedule_id, month = payment.bill_key.split(":")
         link_id = db.scalar(select(DebtBillLink.id).where(DebtBillLink.bill_schedule_id == schedule_id))
-        if link_id and db.get(DebtCyclePlan, (link_id, date.fromisoformat(month))):
+        hybrid = db.get(HybridPlan, 1)
+        minimums = json.loads(hybrid.settings).get("minimums", {}) if hybrid else {}
+        if link_id and (db.get(DebtCyclePlan, (link_id, date.fromisoformat(month))) or
+                        db.get(DebtBillLink, link_id).debt_id in minimums.get(month[:7], {})):
             to_release = payment.amount_cents
     for allocation in plan["active"]:
         if allocation.account_id == payment.account_id and allocation.bill_key in keys:
@@ -585,3 +703,65 @@ def undo_clearance(db, *, cycle, default_id, version, payment_id):
     payment.cleared_movement_id = None
     payment.cleared_at = None
     payment.sheets_workbook_id = None
+
+
+def csv_bill_choices(db, plan, movement):
+    """Use the same account, bill keys and reservations as the current Lab."""
+    if (not movement or movement.kind != "transaction" or movement.amount_cents >= 0
+            or movement.movement_date > plan["today"]
+            or db.get(SavedImportSheetPost, movement.id)
+            or db.scalar(select(ImportMovement.id).where(ImportMovement.id == movement.id,
+                                                         ImportMovement.id.in_(used_withdrawals())))):
+        return []
+    choices = []
+    for row in plan["groups"].get(movement.account_id, []):
+        sent = row["sent"]
+        if (row["conflict"] or row["requires_two_withdrawals"] or row["annual"]
+                or (sent and (sent.cleared_at or sent.sent_date > movement.movement_date))
+                or (not sent and row["due_date"].replace(day=1) != movement.movement_date.replace(day=1))):
+            continue
+        expected = sent.amount_cents if sent else row["amount_cents"]
+        fee = sent.fee_cents if sent else row["fee_cents"]
+        if (row["debt_link_id"] or fee) and expected != -movement.amount_cents:
+            continue
+        choices.append(dict(row=row, expected=expected, difference=-movement.amount_cents-expected,
+                            estimate=bool(row["bill_schedule_id"] and not row["debt_link_id"]
+                                          and not fee and not row["statement_confirmed"])))
+    return choices
+
+
+def apply_csv_bill(db, entry, form):
+    from category_rules import normalized_description, persist_review_choices
+    from cleared_payment_sheet import payment_schedule
+    bank = entry["row"]
+    suffix = str(bank.id)
+    if not entry["can_apply_bill"] or form.get("settled_"+suffix) != "yes":
+        raise ValueError("Confirm that the withdrawal paid the entire bill.")
+    plan = locked_plan(db, "current", "", form.get("lab_version"))
+    movement = db.get(ImportMovement, bank.movement_id)
+    choice = next((c for c in csv_bill_choices(db, plan, movement)
+                   if c["row"]["key"] == form.get("bill_"+suffix)), None)
+    if not choice:
+        raise ValueError("Select an available bill on the withdrawal account.")
+    row = choice["row"]
+    amount = -movement.amount_cents
+    payment = row["sent"] or SentBillPayment(
+        bill_key=row["key"], active_key=row["key"], occurrence_id=row["occurrence_id"],
+        bill_name=row["name"], account_id=movement.account_id, fee_cents=row["fee_cents"],
+        sent_date=movement.movement_date)
+    payment.amount_cents = amount
+    if form.get("estimate_"+suffix) == "yes":
+        if not choice["estimate"]:
+            raise ValueError("This bill cannot use the withdrawal for future estimates.")
+        confirm_month_amount(db, db.get(BillSchedule, row["bill_schedule_id"]),
+                             row["bill_month"], amount, confirmed=True, today=plan["today"])
+    schedule = payment_schedule(db, payment)
+    category = (schedule.sheets_category if schedule else None) or payment.bill_name
+    if form.get("learn_bill_"+suffix) == "yes":
+        prefix = normalized_description(evidence(bank)["description"])
+        if not prefix or len(prefix) > 200:
+            raise ValueError("Use Category options to choose a shorter description.")
+        persist_review_choices(db, {prefix: category}, {})
+    confirm_payment_withdrawal(db, plan, payment, movement.id)
+    db.add(payment)
+    return payment.bill_name

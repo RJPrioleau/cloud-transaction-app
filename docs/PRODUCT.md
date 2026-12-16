@@ -34,6 +34,8 @@ The Sheets test workspace uses port 5002, its own database per test workbook, an
 
 ### Bill Pay Lab Funding
 
+The Dashboard shows Current and Next pay cycles using Bill Pay Lab funding deadlines. The current view counts unpaid, sent, and bank-matched payments once each. Open items from earlier deadlines visible in the Lab are listed separately. Monthly savings targets for later annual renewals are outside the payment count. The next view previews how many planned payments still need funding. Viewing either cycle does not save funding, payment, or Sheets changes.
+
 #### Annual bill savings
 
 Choose **Yearly** for annual bills such as registration. Yearly subscriptions use the same funding workflow. Select the main savings account in Bill Pay Lab's **Annual bill savings** settings to see monthly targets for annual renewals alongside regular bills. Historical due dates and recorded payments stay available. A regular yearly bill uses its last confirmed renewal amount or the starting estimate.
@@ -63,6 +65,8 @@ Accounts shows the recorded balance, active bill set-asides, and uncommitted amo
 - The Lab, checklist, and paycheck preview include an applicable fee in the funding amount. Sent records retain the fee alongside the full amount so later settings changes leave payment history intact. Migration `0025_bill_payment_fees` starts saved defaults and historical payment fees at zero and creates an empty override table.
 
 Bill Pay Lab at `/bills/lab` is the workflow for reviewing recorded balances and funding a pay cycle. Current cycle begins with the latest saved payday on or before today. Next cycle begins with the first saved payday after today. Each uses the following distinct payday as its inclusive funding-deadline cutoff. Earlier deadlines still due during the current cycle and past-due rows shown in that cycle are unchecked for review. The Lab uses confirmed charge amounts where available, otherwise planning amounts and projected occurrences. Unassigned bills use an explicitly chosen destination. Existing set-asides retain their destination until released.
+
+Cleared payment review uses the same workbook and month routing as saved CSV posting, including the December cutover. A completed CSV posting receipt for the same movement and destination preselects its category.
 
 The Lab shows one funding action per destination with a bill breakdown. The amount still needed subtracts set-asides for those specific bills. Existing balances reduce the move only when the operator explicitly chooses to keep part of the destination balance for those bills. That portion is assigned in funding-deadline order. Confirming a completed transfer uses the selected source, approved balance review, and existing transfer protection rules. A transfer and its set-asides save or roll back together. Set-asides alone never change balances. Active set-asides across cycles limit use of both source and destination balances inside the Lab. Older or external account activity may leave a shortfall, which the Lab flags.
 
@@ -105,6 +109,34 @@ Both strategies use exactly the sum of opening positive-balance debts' regular s
 Results compare interest, total payments, relative months to payoff, per-debt priority/payoff month, monthly allocations, and eliminated/rolled regular contributions. No calendar payoff dates are invented without an approved payment-date model. An incomplete scenario (nonprogress, range limits, or the 1,200-month limit) shows remaining debt and window-only totals; lifetime interest-savings differences are suppressed unless both scenarios reach payoff. At most 50 debt scenarios are supported. No chosen strategy, inputs, allocations, balances, bill amounts, or payments are saved. No migration, new dependency, or Sheets change is introduced. Persistent strategy selection, verified lender models, income/commitment integration, and automatic available-money recommendations remain later slices.
 
 ### Explicit Debt / Bill Links And Regular Payment Baselines
+
+#### Statement coverage and cycle status
+
+Use stored statement confirmations and existing balance effects to identify covered file-account rows. Recheck coverage on submission. Keep the counterpart, duplicate, protected outflow and stale balance checks independent. Current-cycle completion requires a valid pay period, at least one payment, all current obligations cleared with successful CSV or bill payment receipts, and no earlier open items in the cycle view. Future annual saving targets are excluded.
+
+#### CSV bill clearance before posting
+
+Saved CSV Sheets review offers an optional collapsed bill selector for eligible reviewed external withdrawals. The current Lab provides same-account bills in the withdrawal month and outstanding Sent payments from the sent date forward. Revalidate the Lab version, available movement and bill at confirmation. A full settlement uses the actual withdrawal, releases eligible reservations and sets the suggested Budget Name without another account movement or a Sheets write. Category learning and inclusion in monthly estimates require separate selections. Annual and split payments keep dedicated Lab reviews. Fee-bearing and linked debt obligations require exact amounts.
+
+#### Standalone one-time income
+
+A reviewed positive external deposit may be assigned without a source when tagged one-time. Store a label on its income deposit record and list it on Income. Source-free deposits cannot be matched to a payday or used as scheduled income. No source, payday or new balance movement is created.
+
+#### Adding debts
+
+Creating a debt updates the existing saved hybrid order in the same transaction. Default to last priority and add the entered monthly minimum once to the saved base budget. The user may specify a position, keep the existing base and link or create a monthly schedule. New schedules use the regular minimum and the standard three-day buffer. Payment accounts are configured via Bills. Hybrid publication may extend consecutive links into intact, unused template slots after preview. Monthly tabs remain separately reviewed.
+
+#### Saved hybrid projection
+
+Monthly rollover shows how the remaining base budget and added cash reach each debt. It attributes base money first, counts only dollars used and shows unused money separately. Savings compare the hybrid schedule against scheduled regular payments alone with identical posted payment choices. Balance progress uses the first recorded balance, while payoff milestones are projections.
+
+The Hybrid payoff plan stores one local scenario by stable debt ID with a starting month, a fixed base budget, a default monthly extra and dated overrides. Reloading uses the latest balance per debt and advances the first projection month if a newer snapshot requires it. It projects monthly APR/12 interest rounded to cents, reserves linked regular baselines or debt minimums and counts scheduled biweekly installments through their end date. It then distributes surplus in priority order, caps each payment at the amount owed and rolls the remainder forward immediately. A shortfall shows required payments above budget. No projection creates a payment or changes lender balances.
+
+Hybrid minimums are stored by debt and projection month. A confirmed full minimum overrides the automatic estimate for that month only. Posted cash counts once toward both the budget and minimum. Only the unpaid portion reduces the recorded balance. Required payments consume base and then extra cash before priority rollover. Shortfalls are flagged. Linked confirmed bill amounts are references because fees may be included. Bill Pay Lab reads the confirmed minimum for each linked, unsent billing month, subtracts posted amounts for that month (floor zero), then adds the Lab optional extra and applicable fee before crediting existing set-asides. Hybrid rollover is a projection and does not commit extra funds. Clearing the confirmation restores the Lab calculation. Sent and cleared bills are unchanged. Unlinked debts have no Lab funding target. Reviewed worksheet publication uses the same minimums.
+
+Refreshing Sheets reads first-month DEBT tracker entries with unique matching debt names. Posted amounts are always treated as included in recorded balances regardless of snapshot date. Their sum replaces the regular estimate for that month. Biweekly installments retain any scheduled remainder. Included payments use budget without reducing the snapshot again or adding a second month's interest. Next months retain regular terms.
+
+The reviewed Debt Snowball update requires consecutive linked slots, checks the saved plan and sheet version, backs up the worksheet values/formulas and links privately and reorders linked inputs on the existing tab. It updates payment, interest, balance and summary formulas while preserving styles and charts. D22 holds the default extra and column E holds differences from that default. A confirmed publish replaces any direct worksheet adjustments. Google Sheets and SQLite cannot commit atomically. Check both before retrying a failed write.
 
 User approved one explicit link between a debt and an existing recurring monthly Bill, with a regular monthly planning baseline. `/debts/<id>/bill` creates the link or confirms a baseline change with a source/reason, consumed form token, database-unique submission key, stale revision check after the local write lock, and before/after UTC decision history. Debt and bill identities are unique on both sides. Names never create links automatically. No duplicate bill or second outgoing debt obligation is generated. Relinking/unlinking and automated paid-off handling remain outside this slice.
 
@@ -199,15 +231,17 @@ No schema migration, dependency, balance update, or bank/Sheets call is introduc
 
 ### Approved Saved Import And Balance-Update Baseline (2026-11-08)
 
+An applied standalone CSV transaction can be corrected to an internal transfer before Sheets posting, income assignment or other links. Select the other account and preview the correction. Confirmation preserves the original movement ID, prior decision and file-account balance history. Only the other account goes through balance coverage, same-day, protection and stale-balance checks. Potential matches require review before correction.
+
+Saving or resubmitting a CSV and confirming its closing balance check pending posted rows against reviewed rows from other exports of the same account. A unique one-to-one match on all saved bank fields including running balance, ignoring only CSV row number, links to the original movement as an automatic duplicate. The batch summary links to each original. No extra balance effect or Sheets entry is created. Reopened, ambiguous, incomplete and changed rows remain subject to normal review. Exclusion from closing balance arithmetic alone never establishes a duplicate.
+
 User approved: retain imported rows and review decisions so unfinished reviews resume; apply only confirmed Posted purchases, deposits, fees, and transfers; retain movements before each account's recorded balance date as history without applying them again; explicitly ask whether same-date movements are already included. Identified transfers update both saved accounts/vaults, respecting each side's snapshot boundary. Confirm matches to existing manual transfers or already-imported opposite sides without changing balances twice. Clear rows may be confirmed while uncertain identities, possible duplicates, and other conflicts remain pending. Protected outflows require explicit acknowledgment without changing protection policy. Use effective-dated roundup destinations when configured; unresolved destinations remain pending. Balance conflicts stop the affected update for review. Sheets importing and expected-income estimates remain unchanged.
 
 ### Implemented Saved Reviews And Balance Effects
 
+Monthly setup and cleared payment review check the latest eligible receipt for each relevant recurring schedule against its recorded worksheet. Only a unique tracker match on date, amount, account and description can suggest a changed category. A summary-only edit cannot identify a transaction reliably. Remember rechecks the match and changes only the schedule default. Keep for now dismisses that suggestion for the browser session. Prior receipts, existing Sheets rows and general description rules remain unchanged. Future payment reviews, monthly planning and unposted saved CSV withdrawals linked to the schedule use the approved default.
+
 Saved CSV Imports recommends exporting through today with a three-calendar-day overlap for each account. Start two days before the latest confirmed CSV posted date, counting that date as the third day. A midday balance covers posted activity in that file only. Later posted rows can arrive in another export on the same date. The review counts previously reviewed duplicates, outstanding posted rows and excluded pending bank rows separately. Running-balance overlap affects reconciliation arithmetic only. A late posting with an older date may still require review.
-
-An applied standalone CSV transaction can be corrected to an internal transfer before Sheets posting, income assignment or other links. Select the other account and preview the correction. Confirmation preserves the original movement ID, prior decision and file-account balance history. Only the other account goes through balance coverage, same-day, protection and stale-balance checks. Potential matches require review before correction.
-
-Saving or resubmitting a CSV and confirming its closing balance check pending posted rows against reviewed rows from other exports of the same account. A unique one-to-one match on all saved bank fields including running balance, ignoring only CSV row number, links to the original movement as an automatic duplicate. The batch summary links to each original. No extra balance effect or Sheets entry is created. Reopened, ambiguous, incomplete and changed rows remain subject to normal review. Exclusion from closing balance arithmetic alone never establishes a duplicate.
 
 Confirm the closing posted balance before reviewing pending posted rows. Resume links, individual and bulk reviews, and Sheets review for unfinished exports enforce this step. Previously reviewed records remain accessible. Confirmation covers the file account in any review order. Transfers still check the other account independently. For a partially reviewed export, reconcile from the last manual or confirmed baseline and replace the partial total once. Older exports require a history-only confirmation that preserves the newer current balance.
 

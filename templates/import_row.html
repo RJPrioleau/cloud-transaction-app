@@ -1,5 +1,11 @@
 {% extends 'import_base.html' %}{% block body %}{% set row=view.row %}{% set item=view.item %}
 <p><a href="{{ url_for('imports.batch',batch_id=row.batch_id,focus_row=row.id,_anchor='csv-row-' ~ row.id) }}">Back to CSV row {{ row.row_number }}</a></p>
+{% if movement and movement.kind == 'transaction' and movement.amount_cents < 0 and row.state in ('included','applied') %}
+<p><a href="{{ url_for('imports.sheet_review', batch_id=row.batch_id, focus_row=row.id, _anchor='sheets-rows') }}">Apply to a bill before posting</a> · Already posted? <a href="/bills/lab#awaiting-clearance">Review in Bill Pay Lab</a></p>
+{% endif %}
+{% if in_statement %}
+<p role="status">✓ Already included in the confirmed statement balance for <strong>{{ view.file_account.name }}</strong>. No further adjustment to this account.</p>
+{% endif %}
 <h1>CSV row {{ row.row_number }} — {{ item.description }}</h1>
 <p>{{ item.date or item.raw_date }} | {{ item.type }} | {{ item.status }} | Signed amount {{ money(item.amount) }} | Reported balance {{ money(item.reported_balance) }}</p>
 <p>File account: {{ view.file_account.name }}. Recognition: {{ item.kind }}. Outcome: <strong>{{ row.state | capitalize }}</strong>.</p>
@@ -82,19 +88,25 @@
 {% if income_source %}
 <p>Assigned to <a href="{{ url_for('income.calendar', source_id=income_source.id) }}">{{ income_source.name }}</a>.</p>
 {% endif %}
-{% if income_source or income_sources %}
+{% if assignment and not income_source %}
+<p>One-time income · <strong>{{ assignment.one_time_label }}</strong>{% if assignment.reimbursement %} · Reimbursement{% endif %}. Excluded from scheduled paychecks.</p>
+{% else %}
 <form method="post">
 <input type="hidden" name="token" value="{{ token }}">
 <input type="hidden" name="action" value="{{ 'update_income_tags' if income_source else 'assign_income' }}">
 {% if not income_source %}
-<label>Assign this deposit to <select name="income_source_id" required>
-<option value="">Choose an income source</option>
+<label>Assign this deposit to <select name="income_source_id">
+<option value="">No source · one-time only</option>
 {% for source in income_sources %}<option value="{{ source.id }}">{{ source.name }}</option>{% endfor %}
 </select></label>
 {% endif %}
 <fieldset>
 <legend>Optional tags</legend>
 {% set reimbursement_checked = assignment.reimbursement if assignment else values.get('reimbursement') == 'yes' %}
+{% if not assignment %}
+<p>For a one-time deposit, leave the source blank and check One-time. No paycheck schedule will be created.</p>
+<label>One-time description <input name="one_time_label" maxlength="200" value="{{ values.get('one_time_label',item.description[:200]) }}"></label>
+{% endif %}
 {% set one_time_checked = assignment.one_time if assignment else values.get('one_time') == 'yes' %}
 <label><input type="checkbox" name="reimbursement" value="yes" {% if reimbursement_checked %}checked{% endif %}> Reimbursement</label>
 <label><input type="checkbox" name="one_time" value="yes" {% if one_time_checked %}checked{% endif %}> One-time</label>
@@ -118,8 +130,7 @@
 <button>Save paycheck match</button>
 </form>
 {% endif %}
-{% else %}
-<p><a href="{{ url_for('income.calendar') }}">Add an income source</a> before assigning this deposit.</p>
+{% if not income_sources and not assignment %}<p><a href="{{ url_for('income.calendar') }}">Add an income source</a> for recurring pay.</p>{% endif %}
 {% endif %}
 {% endif %}
 {% if effects %}<table><thead><tr><th>Affected account</th><th>Signed movement</th><th>Decision</th></tr></thead><tbody>{% for effect in effects %}<tr><td>{{ names[effect.account_id] }}</td><td>{{ money(effect.delta_cents) }}</td><td>{{ 'Updated recorded balance' if effect.outcome=='applied' else 'Already included / no additional balance effect' }}</td></tr>{% endfor %}</tbody></table>{% endif %}
@@ -245,14 +256,19 @@
 {% if view.movements %}<label><input type="radio" name="action" value="movement" {% if values.get('action')=='movement' %}checked{% endif %}> Match an already confirmed imported transfer (including its other bank side); change no balances.</label><label>Imported transfer <select name="movement_id">{% for movement in view.movements %}<option value="{{ movement.id }}" {% if values.get('movement_id')==movement.id %}selected{% endif %}>{{ movement.movement_date }} — {{ names[movement.source_id] }} to {{ names[movement.destination_id] }} — {{ money(movement.amount_cents) }} — {{ loop.index }}</option>{% endfor %}</select></label>
 {{ compare_transfers(view.movements, 'movement_id') }}
 {% endif %}
+{% if in_statement and not view.transfer %}
+<input type="hidden" name="balance_{{ view.file_account.id }}" value="{{ balances[view.file_account.id].id }}">
+<input type="hidden" name="statement_only" value="yes">
+{% else %}
 <h2>Recorded balances and same-date choices</h2>
 <p>Review the affected account(s). A manual or confirmed export balance covers older movements. Rows covered by that export are already included on its latest date; other same-day movements need your choice. Balances calculated by transfers/import movements do not silently extend coverage. Vaults/CDs need an initial recorded balance.</p>
 <div class="table-wrap"><table><thead><tr><th>Account</th><th>Latest recorded balance</th><th>Latest manual / confirmed export baseline</th><th>If not already covered by the export</th></tr></thead><tbody>
 {% for account in view.accounts %}{% set balance=balances.get(account.id) %}{% set anchor=anchors.get(account.id) %}
-<tr><td>{{ account.name }}<br>{{ account.funding_policy | capitalize }}</td><td>{% if balance %}{{ money(balance.amount_cents) }} as of {{ balance.balance_date }}<input type="hidden" name="balance_{{ account.id }}" value="{{ balance.id }}">{% else %}Unknown{% endif %}</td><td>{{ anchor.balance_date if anchor else 'Unknown' }}</td><td>{% if anchor and anchor.balance_date==item.date %}<select name="same_day_{{ account.id }}"><option value="">Choose for this account if affected</option><option value="included" {% if values.get('same_day_'+account.id)=='included' %}selected{% endif %}>Already included in that balance</option><option value="apply" {% if values.get('same_day_'+account.id)=='apply' %}selected{% endif %}>Add/subtract this movement</option></select>{% else %}Not a same-date choice{% endif %}</td></tr>{% endfor %}
+<tr><td>{{ account.name }}<br>{{ account.funding_policy | capitalize }}</td><td>{% if balance %}{{ money(balance.amount_cents) }} as of {{ balance.balance_date }}<input type="hidden" name="balance_{{ account.id }}" value="{{ balance.id }}">{% else %}Unknown{% endif %}</td><td>{{ anchor.balance_date if anchor else 'Unknown' }}</td><td>{% if in_statement and account.id == view.file_account.id %}Included in statement{% elif anchor and anchor.balance_date==item.date %}<select name="same_day_{{ account.id }}"><option value="">Choose for this account if affected</option><option value="included" {% if values.get('same_day_'+account.id)=='included' %}selected{% endif %}>Already included in that balance</option><option value="apply" {% if values.get('same_day_'+account.id)=='apply' %}selected{% endif %}>Add/subtract this movement</option></select>{% else %}Not a same-date choice{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
 <label><input type="checkbox" name="protected_ack" value="yes"> I explicitly acknowledge any new outflow from protected funds. Preserve the protection policy.</label>
 <label><input type="checkbox" name="confirm_apply" value="yes" required> I confirm this review outcome and any eligible balance changes. This does not mark a bill paid or change expected income.</label>
+{% endif %}
 <button type="submit">Confirm review outcome</button>
 <button type="submit" name="next" value="sheets">Confirm and choose Budget Name</button></form>
 {% endif %}{% endif %}{% endblock %}

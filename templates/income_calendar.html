@@ -22,6 +22,12 @@
 <p role="alert">Income calendar database unavailable. Complete database setup with <code>python -m alembic upgrade head</code> from the project folder, or check your database connection. The upload page remains available.</p>
 {% else %}
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if not source and deposits %}
+<h2>One-time deposits without a scheduled source</h2>
+<ul>{% for movement, entry in deposits %}
+<li>{{ movement.movement_date }} · {{ entry.one_time_label }} · ${{ net_amount_text(movement.amount_cents) }}{% if entry.reimbursement %} · Reimbursement{% endif %}</li>
+{% endfor %}</ul>
+{% endif %}
 <h2>Income sources</h2>
 <ul>
 {% for item in sources %}

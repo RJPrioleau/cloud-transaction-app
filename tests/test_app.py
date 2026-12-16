@@ -1,11 +1,12 @@
 import csv
-from datetime import date
+from datetime import date, datetime
 import io
 import os
 import re
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from app import app
@@ -27,6 +28,43 @@ class UploadRouteTests(unittest.TestCase):
         self.assertIn(b'action="/upload"', response.data)
         self.assertIn(b'multipart/form-data', response.data)
 
+    def test_cycle_completion_requires_every_clearance_and_receipt(self):
+        row = dict(annual_target=None, earlier=False, amount_cents=1000, remaining=0,
+                   sent=SimpleNamespace(id=12, cleared_at=datetime(2026,12,7)))
+        plan = dict(payday=date(2026,12,4),cutoff=date(2026,12,18),groups={"checking":[row]},
+                    unassigned=[],posted_ids=set())
+        with patch("app.funding_plan",return_value=plan):
+            self.assertNotIn(b"Cycle complete",self.client.get("/").data)
+            plan["posted_ids"].add(12)
+            self.assertIn(b"Cycle complete",self.client.get("/").data)
+            self.assertNotIn(b"Cycle complete",self.client.get("/?cycle=next").data)
+            plan["unassigned"].append(dict(row,sent=None))
+            self.assertNotIn(b"Cycle complete",self.client.get("/").data)
+            plan["unassigned"].clear()
+            plan["groups"].clear()
+            self.assertNotIn(b"Cycle complete",self.client.get("/").data)
+
+    def test_dashboard_shows_cycle_progress_and_next_funding(self):
+        due = dict(annual_target=None, earlier=False, amount_cents=1000, remaining=500, sent=None)
+        sent = dict(due, sent=SimpleNamespace(cleared_at=None))
+        posted = dict(due, sent=SimpleNamespace(cleared_at=datetime(2026, 12, 7)))
+        plan = dict(payday=date(2026, 12, 4), cutoff=date(2026, 12, 18),
+                    groups={"checking": [due, sent, posted]}, unassigned=[
+                        dict(due, earlier=True), dict(due, annual_target={"due_now": False}),
+                    ])
+        with patch("app.funding_plan", return_value=plan) as build:
+            current = self.client.get("/").data
+            self.assertEqual(build.call_args.args[1], "current")
+            self.assertIn(b"<strong>3</strong> payments in this cycle", current)
+            for css_class in (b"action-count", b"sent-count", b"posted-count"):
+                self.assertIn(b'class="' + css_class + b'">1</strong>', current)
+            self.assertIn(b"1 still open from earlier funding deadlines", current)
+
+            upcoming = self.client.get("/?cycle=next").data
+            self.assertEqual(build.call_args.args[1], "next")
+            self.assertIn(b"Next pay cycle preview", upcoming)
+            self.assertIn(b"<strong>1</strong> expected to need funding", upcoming)
+
     def test_december_cutover_routes_to_the_next_workbook_and_keeps_earlier_dates(self):
         config = dict(BUDGET_WORKBOOK_IDS={"2026": "december-test-workbook-id", "2027": "january-test-workbook-id"},
                       BUDGET_DEC_2026_CUTOVER="2026-12-05")
@@ -35,6 +73,7 @@ class UploadRouteTests(unittest.TestCase):
         january = annual_destination(config, date(2027, 1, 1))
         self.assertEqual((earlier.workbook_id, earlier.month), ("december-test-workbook-id", "DEC"))
         self.assertEqual((cutover.workbook_id, cutover.month), (january.workbook_id, "DEC 26"))
+        self.assertEqual(annual_destination(config, datetime(2026, 12, 5, 12)), cutover)
         self.assertEqual(destination_workbook_year(cutover, date(2026, 12, 5)), 2027)
 
     def test_unmatched_upload_reviews_only_new_rows_and_can_remember_one_rule(self):
@@ -109,7 +148,8 @@ class UploadRouteTests(unittest.TestCase):
                 os.chdir(temporary_directory)
                 Path("credentials.json").write_text("{}", encoding="utf-8")
                 with patch("app.CREDENTIALS_FILE", "credentials.json"), patch.dict(
-                        app.config, BUDGET_WORKBOOK_IDS=workbook_ids), patch("app.open_budget_worksheet") as open_sheet:
+                        app.config, BUDGET_WORKBOOK_IDS=workbook_ids, BUDGET_DEC_2026_CUTOVER=None
+                ), patch("app.open_budget_worksheet") as open_sheet:
                     open_sheet.side_effect = [december, RuntimeError("Month unavailable")]
                     self.assertIn(b"Could not open 2027 budget workbook / JAN", upload().data)
                     december.batch_update.assert_not_called()

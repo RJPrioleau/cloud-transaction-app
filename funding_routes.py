@@ -15,13 +15,14 @@ from bill_funding_models import BillPaymentSheetReceipt, SentBillPayment, SplitB
 from bill_funding_lab import (
     autopay_suggestions, bill_amount_review_rows, clear_autopay, clear_posted_split, clear_sent_payment,
     confirm_cycle_bill_amounts, confirm_funding,
-    debt_extra_options, funding_plan, mark_payment_sent, release_funding,
+    cycle_progress, debt_extra_options, funding_plan, mark_payment_sent, release_funding,
     release_debt_excess, reserve_annual_renewal, save_annual_savings_account, save_debt_cycle_plan, save_payment_fee_override,
     undo_clearance, undo_payment_sent,
     split_withdrawal_options, withdrawal_suggestions,
 )
 from funding_checklist import checklist, transfer_totals
 from income_repository import net_amount_text, parse_net_cents
+from import_models import SavedImportSheetPost
 from paycheck_preview import paycheck_preview
 from cleared_payment_sheet import cleared_sheet_entry
 from transaction_processor import CATEGORY_RULES
@@ -129,24 +130,33 @@ def payment_sheet(payment_id):
                 return redirect(url_for('funding.lab', _anchor='posted-sheets'), code=303)
             entry = cleared_sheet_entry(db, payment_id)
             receipt = db.get(BillPaymentSheetReceipt, payment_id)
+            csv_receipt = db.get(SavedImportSheetPost, entry['payment'].cleared_movement_id) if entry else None
     except ValueError as invalid:
         return str(invalid), 409
     except SQLAlchemyError as unavailable:
         current_app.logger.error('Cleared payment unavailable (%s)', type(unavailable).__name__)
         return 'The cleared payment could not be loaded. Check the database connection.', 503
     else:
-        return review_payment_sheet(engine, entry, receipt, token)
+        return review_payment_sheet(engine, entry, receipt, token, csv_receipt=csv_receipt)
     finally:
         engine.dispose()
 
 
-def review_payment_sheet(engine, entry, receipt, token):
+def review_payment_sheet(engine, entry, receipt, token, *, csv_receipt=None):
     if entry is None:
         abort(404)
     credentials = current_app.config.get('BUDGET_CREDENTIALS_FILE')
     sandbox = current_app.config.get('SANDBOX_WORKSPACE')
     test_workbook = current_app.config.get('SHEETS_TEST_WORKBOOK')
     transaction = entry['transaction']
+    renames, rename_error = [], False
+    if request.method == 'GET' and entry['schedule'] and entry['schedule'].sheets_category:
+        from category_renames import category_changes
+        try:
+            with session_scope(engine) as db:
+                renames = category_changes(db, current_app.config, schedule_id=entry['schedule'].id)
+        except Exception:
+            rename_error = True
     if receipt is not None:
         transaction['budget_name'] = receipt.category
     result, error, status = None, None, 200
@@ -157,6 +167,12 @@ def review_payment_sheet(engine, entry, receipt, token):
     except ValueError as invalid:
         error, status = str(invalid), 400 if request.method == 'POST' else 200
     workbook = destination.workbook if destination else None
+    if destination:
+        entry['worksheet'] = destination.month
+        if (receipt is None and csv_receipt and csv_receipt.outcome
+                and csv_receipt.workbook_id == destination.workbook_id
+                and csv_receipt.worksheet == destination.month):
+            transaction['budget_name'] = csv_receipt.category
     remember = request.form.get('remember_category') == 'yes'
     if request.method == 'POST' and destination:
         transaction['budget_name'] = category = request.form.get('category', '').strip()
@@ -168,8 +184,9 @@ def review_payment_sheet(engine, entry, receipt, token):
             error, status = 'Enter the exact budget category from your workbook.', 400
         elif request.form.get('confirm') != 'yes':
             error, status = 'Confirm the workbook, worksheet, and category before posting.', 400
-        elif destination.workbook_id and request.form.get('workbook_id') != destination.workbook_id:
-            error, status = 'The workbook destination changed. Review it again before posting.', 409
+        elif destination.workbook_id and (request.form.get('workbook_id') != destination.workbook_id
+                                         or request.form.get('worksheet') != destination.month):
+            error, status = 'The workbook or worksheet destination changed. Review it again before posting.', 409
         elif not sandbox and (not workbook or not credentials or not Path(credentials).is_file()):
             error, status = 'Configure Google Sheets service-account credentials before posting.', 400
         else:
@@ -188,9 +205,11 @@ def review_payment_sheet(engine, entry, receipt, token):
             except Exception as unavailable:
                 current_app.logger.error('Payment Sheets posting unavailable (%s)', type(unavailable).__name__)
                 error, status = 'Sheets could not confirm the result. Review or retry the same payment.', 502
-    categories = sorted({name for _, name in CATEGORY_RULES} | {'Apple Music', 'iCloud +', 'MISC'})
+    categories = sorted({name for _, name in CATEGORY_RULES} | {'Apple Music', 'iCloud +', 'MISC'}
+                        | ({transaction['budget_name']} if transaction['budget_name'] else set()))
     return render_template('bill_payment_sheet.html', entry=entry, workbook=workbook, destination=destination, token=token,
                            receipt=receipt, result=result, error=error, categories=categories, remember=remember,
+                           renames=renames, rename_error=rename_error,
                            money=net_amount_text), status
 
 
@@ -322,10 +341,15 @@ def lab():
                     elif action == 'clear_autopay':
                         clear_autopay(db, destination=request.form.get('destination'), bill_key=request.form.get('bill_key'),
                                       movement_id=request.form.get('movement_id'),
-                                      confirmed=request.form.get('confirm_autopay') == 'yes', **review)
+                                      confirmed=request.form.get('confirm_autopay') == 'yes',
+                                      adjusted_amount=request.form.get('adjusted_amount'),
+                                      remember=request.form.get('remember_adjusted') == 'yes', **review)
                         message = 'Autopay matched to the posted withdrawal. The account balance was unchanged.'
                     elif action == 'clear':
                         clear_sent_payment(db, payment_id=request.form.get('payment_id'),
+                                           adjusted_amount=request.form.get('adjusted_amount'),
+                                           confirmed=request.form.get('confirm_adjusted') == 'yes',
+                                           remember=request.form.get('remember_adjusted') == 'yes',
                                            movement_id=request.form.get('movement_id'), **review)
                         message = 'Payment cleared and its set-aside released. No balance change was recorded.'
                     elif action == 'undo_clearance':
@@ -355,7 +379,7 @@ def lab():
             withdrawals = withdrawal_suggestions(db, plan)
             split_options = split_withdrawal_options(db, plan)
             autopay_matches = autopay_suggestions(db, plan) if cycle == 'current' else {}
-        return render_template('bill_funding_lab.html', plan=plan, cycle=cycle, default_id=default_id,
+        return render_template('bill_funding_lab.html', plan=plan, progress=cycle_progress(plan), cycle=cycle, default_id=default_id,
                                token=token, error=error, message=session.pop('bill_lab_message', None),
                                withdrawals=withdrawals, split_options=split_options,
                                autopay_matches=autopay_matches, money=net_amount_text), 400 if error else 200

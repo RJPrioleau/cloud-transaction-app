@@ -1,6 +1,6 @@
 """Choose the annual budget workbook and month from a posted date."""
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 import re
 
 from transaction_processor import MONTH_CHOICES
@@ -23,6 +23,8 @@ class WorkbookDestination:
 
 
 def annual_destination(config, posted_date):
+    if isinstance(posted_date, datetime):
+        posted_date = posted_date.date()
     year = posted_date.year
     month = MONTH_CHOICES[posted_date.month - 1]
     if year == 2026 and month == "DEC" and config.get("BUDGET_DEC_2026_CUTOVER"):

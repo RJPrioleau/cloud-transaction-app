@@ -7,10 +7,12 @@ from threading import Lock
 from sqlalchemy import select
 
 from account_models import PaymentAccount
+from bill_funding_models import SentBillPayment, BillPaymentSheetReceipt
+from cleared_payment_sheet import payment_schedule
 from budget_sheet import import_transaction_groups, open_budget_worksheet
 from category_rules import normalized_description, persist_review_choices
 from database import session_scope
-from import_models import ImportBatch, ImportMovement, ImportRow, SavedImportSheetPost
+from import_models import ImportBatch, ImportMovement, ImportRow, SavedImportSheetPost, StatementBalance
 from import_repository import evidence
 from movement_review import account_candidates, label_key
 from transaction_processor import MONTH_CHOICES, detect_account_from_filename, detect_budget_name
@@ -43,14 +45,18 @@ def sheet_entries(db, batch, config, rules):
     label = detect_account_from_filename(batch.filename)
     if label and not account_candidates(label, [account]):
         raise ValueError("The CSV filename and selected account imply different Sheets account names.")
+    statement_id = db.scalar(select(StatementBalance.id).where(StatementBalance.batch_id == batch.id))
     ready, complete, pending = [], [], 0
     seen = set()
-    rows = db.execute(select(ImportRow, ImportMovement, SavedImportSheetPost)
+    rows = db.execute(select(ImportRow, ImportMovement, SavedImportSheetPost, SentBillPayment, BillPaymentSheetReceipt)
+        .select_from(ImportRow)
+        .outerjoin(SentBillPayment, SentBillPayment.cleared_movement_id == ImportRow.movement_id)
+        .outerjoin(BillPaymentSheetReceipt, BillPaymentSheetReceipt.payment_id == SentBillPayment.id)
         .outerjoin(ImportMovement, ImportRow.movement_id == ImportMovement.id)
         .outerjoin(SavedImportSheetPost, SavedImportSheetPost.movement_id == ImportMovement.id)
         .where(ImportRow.batch_id == batch.id, ImportRow.bank_posted.is_(True))
         .order_by(ImportRow.row_number))
-    for row, movement, receipt in rows:
+    for row, movement, receipt, payment, bill_receipt in rows:
         if row.state == "pending":
             pending += 1
             continue
@@ -89,6 +95,9 @@ def sheet_entries(db, batch, config, rules):
         elif category == "MISC":
             description = normalized_description(item["description"])
             category = next((rule.category for rule in rules if description.startswith(rule.prefix)), "")
+        if payment and not bill_receipt and not receipt:
+            schedule = payment_schedule(db, payment)
+            category = (schedule.sheets_category if schedule else None) or payment.bill_name
         if receipt:
             category = receipt.category
         destination, error = None, None
@@ -107,11 +116,26 @@ def sheet_entries(db, batch, config, rules):
         transfer_accounts = (db.get(PaymentAccount, movement.source_id),
                              db.get(PaymentAccount, movement.destination_id)) if tracker else None
         ready.append(dict(row=row, receipt=receipt, destination=destination, error=error,
+                          statement_included=statement_id is not None,
+                          paid_bill=payment.bill_name if payment else None,
+                          can_apply_bill=not (payment or receipt or bill_receipt) and movement.kind == "transaction"
+                              and movement.amount_cents < 0 and movement.account_id == batch.account_id,
                           transfer_accounts=transfer_accounts,
                           transaction=dict(date=posted, amount=amount, description=item["description"],
                                            account=label or account.name, budget_name=category)))
         seen.add(movement.id)
     return ready, complete, pending
+
+
+def tracker_account_matches(label, account):
+    key = label_key(label)
+    if (account.kind == "vault") != ("vault" in key.split()):
+        return False
+    if account.kind == "vault":
+        # Compare the full vault name inside the workbook's SoFi Vault (...) label.
+        key = key.removeprefix("sofi vault ")
+        return bool(key) and key.removesuffix(" vault") == label_key(account.name).removesuffix(" vault")
+    return bool(account_candidates(label, [account]))
 
 
 def prepare_tracker_write(sheet, entries):
@@ -139,9 +163,7 @@ def prepare_tracker_write(sheet, entries):
         for account in entry["transfer_accounts"]:
             matches = [label for label in labels if label_key(label) == label_key(account.name)]
             if not matches:
-                matches = [label for label in labels
-                           if (account.kind == "vault") == ("vault" in label_key(label).split())
-                           and account_candidates(label, [account])]
+                matches = [label for label in labels if tracker_account_matches(label, account)]
             if len(matches) != 1:
                 raise ValueError(f"Add a unique worksheet account label matching {account.name} before posting.")
             account_names.append(matches[0])

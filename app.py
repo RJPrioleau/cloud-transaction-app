@@ -14,6 +14,9 @@ from upload_report import (
 )
 from flask import Flask, render_template, request, send_from_directory, session
 from datetime import datetime
+from sqlalchemy.exc import SQLAlchemyError
+from bill_funding_lab import cycle_progress, funding_plan
+from database import create_database_engine, session_scope
 from income_routes import income
 from bill_routes import bills
 from account_routes import accounts
@@ -57,7 +60,18 @@ app.register_blueprint(expenses)
 
 @app.route("/")
 def home():
-    return render_template("upload.html")
+    cycle = "next" if request.args.get("cycle") == "next" else "current"
+    plan = progress = None
+    engine = create_database_engine(app.config.get("DATABASE_URL"))
+    try:
+        with session_scope(engine) as db:
+            plan = funding_plan(db, cycle, default_id="")
+            progress = cycle_progress(plan)
+    except (SQLAlchemyError, ValueError) as unavailable:
+        app.logger.warning("Dashboard cycle unavailable (%s)", type(unavailable).__name__)
+    finally:
+        engine.dispose()
+    return render_template("upload.html", cycle=cycle, plan=plan, progress=progress)
 
 
 @app.route("/reset-test", methods=["GET", "POST"])

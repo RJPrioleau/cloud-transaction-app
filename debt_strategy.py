@@ -51,8 +51,10 @@ def _first_extra_payment(rows, regular_budget):
     return None
 
 
-def _simulate(debts, budget, strategy, first_month_extra):
-    if strategy == 'snowball':
+def _simulate(debts, budget, strategy, first_month_extra, *, monthly_terms=None, regular_only=False):
+    if strategy == 'hybrid':
+        ordered = debts
+    elif strategy == 'snowball':
         ordered = sorted(debts, key=lambda d: (d['balance_cents'], -d['apr_units'], d['id']))
     else:
         ordered = sorted(debts, key=lambda d: (-d['apr_units'], d['balance_cents'], d['id']))
@@ -64,23 +66,33 @@ def _simulate(debts, budget, strategy, first_month_extra):
         if not any(balances.values()):
             break
         rows = []
+        if monthly_terms:
+            period, available, payments, included, posted = monthly_terms(month)
+        else:
+            available = budget + (first_month_extra if month == 1 else 0)
         released_before = sum(d['payment_cents'] for d in ordered if balances[d['id']] == 0)
         for debt in ordered:
             opening = balances[debt['id']]
-            if opening == 0:
+            if opening == 0 and not (monthly_terms and included.get(debt['id'])):
                 continue
             interest = (2 * opening * debt['apr_units'] + MONTHLY_RATE_DENOMINATOR) // (2 * MONTHLY_RATE_DENOMINATOR)
+            if monthly_terms and included.get(debt['id']):
+                interest = 0  # This month's payment is already reflected in the snapshot.
             if opening + interest > MAX_CENTS:
                 reason = 'A projected balance exceeds the supported range.'
                 break
             owed = opening + interest
-            regular = min(debt['payment_cents'], owed)
+            regular = min(payments[debt['id']] if monthly_terms else debt['payment_cents'], owed)
             rows.append(dict(id=debt['id'], name=debt['name'], opening_cents=opening,
                 interest_cents=interest, regular_cents=regular, extra_cents=0,
                 payment_cents=regular, closing_cents=owed-regular))
         if reason:
             break
-        surplus = budget + (first_month_extra if month == 1 else 0) - sum(row['regular_cents'] for row in rows)
+        required = sum(row['regular_cents'] for row in rows)
+        reflected = sum(included.values()) if monthly_terms else 0
+        if regular_only:
+            available = required + reflected
+        surplus = max(0, available - required - reflected)
         for row in rows:
             extra = min(surplus, row['closing_cents'])
             row['extra_cents'] = extra
@@ -91,9 +103,15 @@ def _simulate(debts, budget, strategy, first_month_extra):
         paid = sum(row['payment_cents'] for row in rows)
         for row in rows:
             balances[row['id']] = row['closing_cents']
+            if monthly_terms:
+                row['posted'] = posted.get(row['id'], 0)
+                row['payment_cents'] += included.get(row['id'], 0)
+                if row['posted'] > row['payment_cents']:
+                    raise ValueError(f"{row['name']}: check the payment and balance dates before forecasting.")
             if row['closing_cents'] == 0:
                 payoff[row['id']] = month
         total_interest += interest
+        paid += reflected
         total_paid += paid
         released_after = sum(d['payment_cents'] for d in ordered if balances[d['id']] == 0)
         months.append(dict(month=month, rows=rows, interest_cents=interest,
@@ -103,7 +121,10 @@ def _simulate(debts, budget, strategy, first_month_extra):
             remaining_cents=sum(balances.values())))
         # Aggregate debt may initially grow while the high-rate target shrinks.
         # Stop early only when none of the balances can make progress.
-        if all(row['closing_cents'] >= row['opening_cents'] for row in rows) and any(balances.values()):
+        if monthly_terms:
+            months[-1].update(period=period, budget=available, required=required + reflected,
+                              shortfall=max(0, required + reflected - available))
+        elif all(row['closing_cents'] >= row['opening_cents'] for row in rows) and any(balances.values()):
             reason = 'No debt is reduced by this monthly envelope after estimated interest.'
             break
     remaining = sum(balances.values())

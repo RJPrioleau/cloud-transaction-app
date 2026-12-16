@@ -165,6 +165,10 @@ Approved future responsibilities to design before implementation:
 
 Do not implement these modules during the current characterization-test work. Use the requirements in `docs/PRODUCT.md` when architecture design resumes.
 
+## Approved Future Updates
+
+- [ ] Add a single **Sync to Google Sheets** button in the app. Show a preview of proposed changes grouped by worksheet and publish only after confirmation. Keep routine updates in the app and preserve the workbook’s charts and formatting for visual review.
+
 ## Maintenance Backlog
 
 - Revisit matching both sides of a transfer when they post on different dates if it becomes a recurring reconciliation issue. The current workflow prioritizes forecasting and setting aside bill money at least three days before it is due.

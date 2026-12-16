@@ -10,18 +10,30 @@
 {% if categories_unavailable %}<p role="status">Some worksheet Budget Names could not be loaded. You can still choose an app category or enter the exact name from Sheets.</p>{% endif %}
 <p>Regular transfers go to the Account Transfers Tracker. Contributions to the 52-Week Plan use the budget transaction tracker.</p>
 {% if entries %}
+<style>
+.bill-match {margin-top:.8rem;padding:.7rem;border:1px solid var(--border);border-radius:.5rem}
+.bill-match summary {cursor:pointer;font-weight:600}
+.bill-match label,.bill-match select {display:block;margin:.65rem 0;max-width:100%}
+.bill-match label[hidden] {display:none}
+.bill-match output {display:block;font-variant-numeric:tabular-nums}
+</style>
 <p>Select the reviewed rows to post.</p>
 <form method="post" id="sheets-rows">
+  <input type="hidden" name="lab_version" value="{{ lab_version or '' }}">
   <input type="hidden" name="token" value="{{ token }}">
   <input type="hidden" name="version" value="{{ version }}">
   <div class="table-wrap"><table>
-    <thead><tr><th>Post</th><th>Bank row</th><th>Sheets destination</th><th>Budget Name</th></tr></thead>
+    <thead><tr><th scope="col">Post<br>
+      <label hidden style="white-space:nowrap"><input type="checkbox" id="select-all-post" aria-label="Select all rows to post on this page"> Select all</label>
+    </th><th>Bank row</th><th>Sheets destination</th><th>Budget Name</th></tr></thead>
     <tbody>{% for entry in entries %}
     {% set id = entry.row.id|string %}
     {% set transaction = entry.transaction %}
     <tr>
       <td>{% if entry.destination %}<input type="checkbox" name="rows" value="{{ id }}" aria-label="Post row {{ entry.row.row_number }}"{% if id in values.getlist('rows') %} checked{% endif %}>{% endif %}</td>
-      <td>{{ transaction.description }}<br>{{ transaction.date }} · ${{ '%.2f' | format(transaction.amount) }}</td>
+      <td>{{ transaction.description }}<br>{{ transaction.date }} · ${{ '%.2f' | format(transaction.amount) }}<br>
+        {% if entry.statement_included %}<small style="display:block;color:#96cbb2">✓ Included in statement balance</small>{% endif %}
+        <a href="{{ url_for('imports.row', batch_id=saved.id, row_id=entry.row.id, _anchor='review-correction') }}">Review or correct movement</a></td>
       <td>{% if entry.destination and entry.destination.workbook_id and entry.destination.workbook_id != 'sandbox' %}
         <a href="https://docs.google.com/spreadsheets/d/{{ entry.destination.workbook_id }}/edit" target="_blank" rel="noopener">{{ entry.destination.label }}</a>
         {% else %}{{ entry.destination.label if entry.destination else entry.error }}{% endif %}</td>
@@ -40,6 +52,28 @@
         </select></label>
         <label id="custom-category-{{ id }}">Custom Budget Name <input name="category_{{ id }}" maxlength="200"
           value="{{ entry.category_text if not entry.category_pick else '' }}"></label>
+        {% if entry.paid_bill %}<p>Cleared in Bill Pay Lab · {{ entry.paid_bill }}</p>
+        {% elif entry.bills %}
+        <details class="bill-match"{% if values.get('apply_bill') == id %} open{% endif %}>
+          <summary>Apply to a bill</summary>
+          <label>Bill on this account
+            <select name="bill_{{ id }}">
+              <option value="">Choose a bill</option>
+              {% for choice in entry.bills %}
+              <option value="{{ choice.row.key }}" data-estimate="{{ 1 if choice.estimate else 0 }}"
+                data-summary="Expected ${{ money(choice.expected) }} · Paid ${{ '%.2f'|format(transaction.amount) }} · {% if choice.difference %}${{ money(choice.difference|abs) }} {{ 'less' if choice.difference < 0 else 'more' }}{% else %}Exact match{% endif %}">
+                {{ choice.row.name }} · Due {{ choice.row.due_date }} · ${{ money(choice.expected) }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <output aria-live="polite"></output>
+          <label><input type="checkbox" name="learn_bill_{{ id }}" value="yes"> Remember “{{ transaction.description }}” as a description prefix for this category</label>
+          <label hidden class="estimate-option"><input type="checkbox" name="estimate_{{ id }}" value="yes"> Include this amount in future monthly estimates</label>
+          <label><input type="checkbox" name="settled_{{ id }}" value="yes"> This withdrawal paid the entire bill. Release its set-asides.</label>
+          <button type="submit" name="apply_bill" value="{{ id }}" formnovalidate>Confirm payment in Bill Pay Lab</button>
+          <small>Your bank balance stays unchanged. Posting to Sheets is a separate step.</small>
+        </details>
+        {% endif %}
         <details{% if values.get('remember_' ~ id) or values.get('add_category_' ~ id) %} open{% endif %}>
           <summary>Category options</summary>
           <label><input type="checkbox" name="add_category_{{ id }}" value="yes"{% if values.get('add_category_' ~ id) %} checked{% endif %}> Add new category to Expenses ($0 starting budget)</label>
@@ -59,6 +93,38 @@
 <ul>{% for row_number, receipt in complete %}<li>CSV row {{ row_number }} · {{ receipt.worksheet }} · {{ 'Posted' if receipt.outcome == 'added' else 'Already in Sheets' }}</li>{% endfor %}</ul>
 </details>{% endif %}
 <script>
+  document.querySelectorAll('.bill-match').forEach(panel => {
+    const select = panel.querySelector('select');
+    const estimate = panel.querySelector('.estimate-option');
+    const update = () => {
+      const option = select.selectedOptions[0];
+      panel.querySelector('output').textContent = option.dataset.summary || '';
+      estimate.hidden = option.dataset.estimate !== '1';
+      estimate.querySelector('input').disabled = estimate.hidden;
+    };
+    select.addEventListener('change', () => {
+      panel.querySelectorAll('input').forEach(box => box.checked = false);
+      update();
+    });
+    update();
+  });
+  const selectAll = document.getElementById('select-all-post');
+  if (selectAll) {
+    const rows = [...document.querySelectorAll('#sheets-rows input[type="checkbox"][name="rows"]:enabled')];
+    selectAll.parentElement.hidden = !rows.length;
+    const updateSelection = () => {
+      const count = rows.filter(row => row.checked).length;
+      selectAll.checked = count > 0 && count === rows.length;
+      selectAll.indeterminate = count > 0 && count < rows.length;
+    };
+    selectAll.addEventListener('change', () => {
+      rows.forEach(row => { row.checked = selectAll.checked; });
+      updateSelection();
+    });
+    rows.forEach(row => row.addEventListener('change', updateSelection));
+    window.addEventListener('pageshow', updateSelection);
+    updateSelection();
+  }
   const posted = document.getElementById('posted-rows');
   if (posted && location.hash === '#posted-rows') posted.open = true;
   document.querySelectorAll('select[data-custom]').forEach(select => {

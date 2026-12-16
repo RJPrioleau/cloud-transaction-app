@@ -75,6 +75,14 @@ class DebtBillLink(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
+class HybridPlan(Base):
+    """One local payoff scenario. Only settings persist, never projected balances."""
+    __tablename__ = 'hybrid_plan'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    settings: Mapped[str] = mapped_column(String)
+    revision: Mapped[int] = mapped_column(Integer)
+
+
 class DebtSnowballLink(Base):
     __tablename__ = 'debt_snowball_links'
     __table_args__ = (

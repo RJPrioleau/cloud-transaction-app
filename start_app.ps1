@@ -89,6 +89,8 @@ if (Get-NetTCPConnection -LocalPort $taskPort -State Listen -ErrorAction Silentl
 
 $taskLogFolder = Join-Path $taskRoot 'logs'
 New-Item -ItemType Directory -Path $taskLogFolder -Force | Out-Null
+$taskLogPath = Join-Path $taskLogFolder $taskLogName
+$previousSize = if (Test-Path -LiteralPath $taskLogPath) { (Get-Item -LiteralPath $taskLogPath).Length } else { 0 }
 $taskProcessId = (& $taskPython $taskLauncher --start-background @taskModeArgs | Out-String).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Could not launch the background server.' }
 for ($attempt = 0; $attempt -lt 20; $attempt++) {
@@ -99,5 +101,11 @@ for ($attempt = 0; $attempt -lt 20; $attempt++) {
     }
     if (-not (Get-Process -Id ([int]$taskProcessId) -ErrorAction SilentlyContinue)) { break }
     Start-Sleep -Milliseconds 250
+}
+if ((Test-Path -LiteralPath $taskLogPath) -and (Get-Item -LiteralPath $taskLogPath).Length -gt $previousSize) {
+    $lastLine = Get-Content -LiteralPath $taskLogPath -Tail 1
+    if ($lastLine -match '^ImportError: DLL load failed while importing _rust: .*Application Control') {
+        throw "Windows Application Control blocked a native Python dependency (_rust). Reinstall the project requirements in .venv and check logs/$taskLogName."
+    }
 }
 throw "The app did not become ready. Check logs/$taskLogName."

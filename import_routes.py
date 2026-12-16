@@ -14,6 +14,7 @@ from sqlalchemy.orm import aliased
 from account_models import PaymentAccount, AccountBalance
 from account_repository import list_accounts, latest_balances
 from category_rules import category_choices, load_rules
+from bill_funding_lab import apply_csv_bill, csv_bill_choices, funding_plan
 from database import create_database_engine, session_scope
 from import_models import ImportBatch, ImportRow, ImportMovement, ImportEffect, RoundupRouting, StatementBalance
 from import_repository import (save_import, evidence, review_row, manual_anchors, apply_row,
@@ -162,6 +163,15 @@ def valid_token(token):
     return secrets.compare_digest(token, request.form.get('token', ''))
 
 
+def statement_includes_file_row(db, row, view, anchors):
+    anchor = anchors.get(view['file_account'].id)
+    day = view['item']['date']
+    if not row.bank_posted or not day or not anchor or day > anchor.balance_date:
+        return False
+    statement = db.scalar(select(StatementBalance).where(StatementBalance.batch_id == row.batch_id))
+    return bool(statement and (day < anchor.balance_date or anchor.id == statement.after_balance_id))
+
+
 def versions():
     try:
         return {key.removeprefix('balance_'):int(value) for key,value in request.form.items()
@@ -274,6 +284,8 @@ def batch(batch_id):
             rows=list(db.scalars(select(ImportRow).where(ImportRow.batch_id==batch_id)
                       .order_by(ImportRow.row_number).offset((page-1)*50).limit(50)))
             entries=[dict(row=row,item=evidence(row)) for row in rows]
+            statement_confirmed = db.scalar(select(StatementBalance.id).where(
+                StatementBalance.batch_id == batch_id)) is not None
             original_row = aliased(ImportRow)
             duplicates = db.execute(select(ImportRow, original_row)
                 .join(original_row, original_row.id == ImportRow.duplicate_of_id)
@@ -293,7 +305,7 @@ def batch(batch_id):
             ready_ids = {entry['row'].id for entry in ready if entry['destination']}
             complete_numbers = {number for number, _ in complete}
             balances=latest_balances(db)
-        return render_template('import_batch.html',saved=saved,source=source,entries=entries,total=total,pending=pending,skipped=skipped,
+        return render_template('import_batch.html',statement_confirmed=statement_confirmed,saved=saved,source=source,entries=entries,total=total,pending=pending,skipped=skipped,
             ready_count=len(ready_ids), posted_count=len(complete), ready_ids=ready_ids,
             complete_numbers=complete_numbers, sheet_status_error=sheet_status_error, focus_row=focus_row,
             page=page,balances=balances,accounts=accounts,token=token,error=error,results=results,money=money),status
@@ -319,24 +331,49 @@ def sheet_review(batch_id):
     try:
         with saved_sheet_lock:
             rules = load_rules(database_url)
-            try:
+            applied_id = None
+            def preview_page(page):
                 with session_scope(engine) as db:
                     saved = db.get(ImportBatch, batch_id)
                     if saved is None:
                         abort(404)
                     ready, complete, pending = sheet_entries(db, saved, config, rules)
+                    if focus_row is not None and request.method == 'GET':
+                        page = next((i // 50 + 1 for i, entry in enumerate(ready)
+                                     if entry['row'].id == focus_row), page)
+                    start = (page - 1) * 50
+                    entries = ready[start:start + 50]
+                    lab = None
+                    for entry in entries:
+                        if entry['can_apply_bill']:
+                            if lab is None:
+                                lab = funding_plan(db, 'current', '')
+                            entry['bills'] = csv_bill_choices(db, lab, db.get(ImportMovement, entry['row'].movement_id))
+                    version = sha256(repr([
+                        (entry['row'].id, entry['destination'], entry['transaction'], entry['receipt'] is not None,
+                         entry['paid_bill'], tuple(account.name for account in entry['transfer_accounts'] or ()))
+                        for entry in entries
+                    ]).encode()).hexdigest()
+                    return saved, ready, complete, pending, page, start, entries, lab, version
+
+            try:
+                saved, ready, complete, pending, page, start, entries, lab, version = preview_page(page)
             except ValueError as invalid:
-                return render_template('saved_import_sheets.html', saved=saved, error=str(invalid)), 400
-            if focus_row is not None and request.method == 'GET':
-                page = next((i // 50 + 1 for i, entry in enumerate(ready) if entry['row'].id == focus_row), page)
-            start = (page - 1) * 50
-            entries = ready[start:start + 50]
-            version = sha256(repr([
-                (entry['row'].id, entry['destination'], entry['transaction'], entry['receipt'] is not None,
-                 tuple(account.name for account in entry['transfer_accounts'] or ()))
-                for entry in entries
-            ]).encode()).hexdigest()
-            if request.method == 'POST':
+                return current_app.response_class(str(invalid), status=400, mimetype="text/plain")
+            if request.method == 'POST' and 'apply_bill' in request.form:
+                try:
+                    target = next((e for e in entries if str(e['row'].id) == request.form['apply_bill']), None)
+                    if not target or request.form.get('version') != version:
+                        raise ValueError('Refresh the CSV review before applying this bill.')
+                    with session_scope(engine) as db:
+                        target = dict(target, row=db.get(ImportRow, target['row'].id))
+                        name = apply_csv_bill(db, target, request.form)
+                    applied_id = target['row'].id
+                    session['saved_sheet_message'] = f'{name} cleared in Bill Pay Lab. Review the Budget Name before posting.'
+                    saved, ready, complete, pending, page, start, entries, lab, version = preview_page(page)
+                except ValueError as invalid:
+                    error, status = str(invalid), 400
+            elif request.method == 'POST':
                 try:
                     if request.form.get('confirm') != 'yes' or request.form.get('version') != version:
                         raise ValueError('Confirm the current Sheets preview before posting.')
@@ -394,11 +431,13 @@ def sheet_review(batch_id):
                     other.setdefault(key, label)
             selected = request.form.get(f'existing_category_{row_id}', '') or request.form.get(
                 f'category_{row_id}', entry['transaction']['budget_name'])
+            if row_id == applied_id:
+                selected = entry["transaction"]["budget_name"]
             key = selected.strip().casefold()
             entry.update(sheet_choices=sorted(names.values(), key=str.casefold),
                          app_choices=sorted(other.values(), key=str.casefold),
                          category_pick=names.get(key, other.get(key, '')), category_text=selected)
-        return render_template('saved_import_sheets.html', saved=saved, entries=entries, complete=complete,
+        return render_template('saved_import_sheets.html', saved=saved, entries=entries, complete=complete, lab_version=lab and lab["version"],
             pending=pending, categories_unavailable=categories_unavailable, token=token, version=version, page=page,
             ready_count=sum(entry['destination'] is not None for entry in ready), posted_count=len(complete),
             focus_row=focus_row,
@@ -472,7 +511,8 @@ def row(batch_id,row_id):
                     elif action == 'assign_income':
                         assign_deposit(db, saved_row, request.form.get('income_source_id'),
                             reimbursement=request.form.get('reimbursement') == 'yes',
-                            one_time=request.form.get('one_time') == 'yes')
+                            one_time=request.form.get('one_time') == 'yes',
+                            label=request.form.get('one_time_label', '') or review_row(db, saved_row)['item']['description'][:200])
                     elif action == 'update_income_tags':
                         update_deposit_tags(db, saved_row, reimbursement=request.form.get('reimbursement') == 'yes',
                             one_time=request.form.get('one_time') == 'yes')
@@ -484,10 +524,15 @@ def row(batch_id,row_id):
                     elif action != 'resolve':
                         target=cross_date_id or request.form.get({'manual':'manual_id','movement':'movement_id',
                             'duplicate':'duplicate_id'}.get(action,''))
+                        statement_only = request.form.get("statement_only") == "yes"
+                        if statement_only:
+                            checked = review_row(db, saved_row, counterpart, request.form.get('classification','auto'))
+                            if checked['transfer'] or not statement_includes_file_row(db, saved_row, checked, manual_anchors(db)):
+                                raise ValueError("Refresh the movement and review the affected balances.")
                         choices={key.removeprefix('same_day_'):value for key,value in request.form.items() if key.startswith('same_day_')}
                         apply_row(db,row_id,action=action,target_id=target,counterparty_id=counterpart,
                             same_day=choices,expected_versions=versions(),distinct=request.form.get('distinct')=='yes',
-                            protected_ack=request.form.get('protected_ack')=='yes',confirmed=request.form.get('confirm_apply')=='yes',
+                            protected_ack=request.form.get('protected_ack')=='yes',confirmed=statement_only or request.form.get('confirm_apply')=='yes',
                             classification=request.form.get('classification','auto'),external_confirm=request.form.get('external_confirm')=='yes')
                 if action != 'resolve':
                     session.pop('saved_import_token',None)
@@ -510,11 +555,12 @@ def row(batch_id,row_id):
                 error,status=str(invalid),400
                 view=review_row(db,saved_row)
             balances,anchors=latest_balances(db),manual_anchors(db)
+            in_statement = statement_includes_file_row(db, saved_row, view, anchors)
             effects=list(db.scalars(select(ImportEffect).where(ImportEffect.movement_id==saved_row.movement_id))) if saved_row.movement_id else []
             movement=db.get(ImportMovement,saved_row.movement_id) if saved_row.movement_id else None
             income_candidate = is_income_candidate(saved_row, movement)
             assignment = db.get(IncomeDeposit, movement.id) if income_candidate else None
-            income_source = db.get(IncomeSource, assignment.income_source_id) if assignment else None
+            income_source = db.get(IncomeSource, assignment.income_source_id) if assignment and assignment.income_source_id else None
             income_sources = list_income_sources(db) if income_candidate and assignment is None else []
             paydays, suggested = (payday_choices(db, assignment, movement)
                                   if assignment and not (assignment.reimbursement or assignment.one_time) else ([], None))
@@ -544,7 +590,7 @@ def row(batch_id,row_id):
         values.pop('protected_ack',None)
         values.pop('distinct',None)
         values.pop('external_confirm',None)
-        return render_template('import_row.html',view=view,balances=balances,anchors=anchors,effects=effects,
+        return render_template('import_row.html',view=view,in_statement=in_statement,balances=balances,anchors=anchors,effects=effects,
             movement=movement,names=names,comparisons=comparisons,duplicate_evidence=originals,
             transfer_comparison=transfer_comparison,can_correct=can_correct,other=other,covered=covered,
             token=token,values=values,error=error,money=money,income_candidate=income_candidate,

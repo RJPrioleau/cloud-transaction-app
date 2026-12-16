@@ -40,6 +40,23 @@ class StatementBalanceTests(unittest.TestCase):
         with session_scope(self.engine) as db:
             self.assertEqual(db.get(ImportRow, rows[0].id).state, 'included')
 
+    def test_confirmed_statement_needs_only_review_button_for_purchase(self):
+        batch,rows=self.save([bank_row()])
+        self.confirm(batch,rows[0])
+        path=f'/imports/saved/{batch.id}/rows/{rows[0].id}'
+        html=self.client.get(path).text
+        self.assertIn("Already included in the confirmed statement",html)
+        self.assertNotIn('name="confirm_apply"',html)
+        self.assertNotIn('name="same_day_',html)
+        with session_scope(self.engine) as db:
+            balance=latest_balances(db)[self.account.id]
+        result=self.client.post(path,data={"token":self.token(path),"action":"new",
+            "statement_only":"yes","balance_"+self.account.id:str(balance.id)})
+        self.assertEqual(result.status_code,303)
+        with session_scope(self.engine) as db:
+            self.assertEqual(latest_balances(db)[self.account.id].id,balance.id)
+            self.assertEqual(db.get(ImportRow,rows[0].id).state,'included')
+
     def test_running_balances_establish_latest_row_in_both_file_directions(self):
         first = bank_row('First', '-5.00'); first[4] = '95.00'
         last = bank_row('Last', '-10.00'); last[4] = '85.00'

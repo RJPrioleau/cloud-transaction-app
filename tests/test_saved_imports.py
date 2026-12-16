@@ -123,6 +123,23 @@ class SavedImportTests(unittest.TestCase):
         with session_scope(self.engine) as db:
             self.assertEqual(db.get(ImportRow,rows[-1].id).state,'pending')
 
+    def test_one_time_without_source(self):
+        batch, rows = self.save([bank_row('Example bonus','25.17',day='2026-01-09')])
+        reviewed = self.apply(rows[0])
+        path = f'/imports/saved/{batch.id}/rows/{reviewed.id}'
+        before = self.amounts()
+        self.assertIn(b'One-time description', self.client.get(path).data)
+        response = self.client.post(path, data=dict(token=self.token(path), action='assign_income',
+            one_time='yes', one_time_label='Example award'), follow_redirects=True)
+        self.assertIn(b'Example award',response.data)
+        self.assertIn(b'Example award',self.client.get('/income').data)
+        with session_scope(self.engine) as db:
+            assignment=db.get(IncomeDeposit,reviewed.movement_id)
+            self.assertTrue(assignment.one_time)
+            self.assertIsNone(assignment.income_source_id)
+            self.assertIsNone(assignment.payday_id)
+        self.assertEqual(before,self.amounts())
+
     def test_assign_confirmed_historical_deposit_without_changing_balances_or_paydays(self):
         batch, rows = self.save([bank_row('Example irregular income', '25.17', day='2026-01-09')])
         reviewed = self.apply(rows[0])
@@ -525,6 +542,23 @@ class SavedImportTests(unittest.TestCase):
         self.assertIn(b'This outcome is saved',self.client.get(path).data)
         self.assertEqual(self.amounts()[self.account.id],9000)
 
+    def test_tracker_distinguishes_named_vault_from_savings_and_rejects_ambiguity(self):
+        sheet = Mock(id=42, title="DEC 26")
+        labels = [["SoFi Checking (2695)"], ["SoFi Savings (3475)"],
+                  ["SoFi Vault (Savings/Emergency)"], ["SoFi Vault (Other)"]]
+        sheet.get.side_effect = [[["DATE", "WITHDRAW", "DEPOSIT", "AMOUNT"]], labels] * 2
+        sheet.spreadsheet.fetch_sheet_metadata.return_value = {"sheets": [{}]}
+        entry = dict(row=SimpleNamespace(movement_id="example"), transfer_accounts=[
+            SimpleNamespace(name="SoFi Checking (Every Day)", kind="account"),
+            SimpleNamespace(name="Savings / Emergency", kind="vault")],
+            transaction=dict(date=date(2026, 12, 1), amount=1.0))
+        write = prepare_tracker_write(sheet, [entry])[0]["updateCells"]
+        self.assertEqual(write["rows"][0]["values"][2]["userEnteredValue"],
+                         {"stringValue": "SoFi Vault (Savings/Emergency)"})
+        labels.append(["SoFi Vault (Savings / Emergency)"])
+        with self.assertRaisesRegex(ValueError, "unique worksheet account"):
+            prepare_tracker_write(sheet, [entry])
+
     def test_transfer_tracker_uses_account_labels_and_recognizes_its_prior_write(self):
         sheet = Mock(id=42, title="DEC 26")
         sheet.get.side_effect = [
@@ -549,6 +583,51 @@ class SavedImportTests(unittest.TestCase):
         grid["sheets"][0]["data"][0]["rowData"].append({"values": cells})
         self.assertEqual(prepare_tracker_write(sheet, [entry]), [])
         self.assertEqual(entry["tracker_outcome"], "existing")
+
+    def test_apply_bill_before_posting(self):
+        from datetime import timedelta
+        from bill_repository import create_bill
+        from monthly_bill_repository import enable_monthly_bill
+        from bill_funding_models import SentBillPayment, BillSetAside
+        from category_rules import LearnedCategoryRule
+        from import_models import SavedImportSheetPost
+        today=date.today()
+        batch,rows=self.save([bank_row("Example insurer","-10.00",day=str(today))])
+        row=self.apply(rows[0])
+        with session_scope(self.engine) as db:
+            payroll=create_income_source(db,"Test payroll")
+            for days in (-1,10):
+                create_official_pay_date(db,payroll.id,today+timedelta(days=days))
+            bill=create_bill(db,"Monthly policy",2000,today,0,payment_account_id=self.account.id)
+            schedule=enable_monthly_bill(db,bill,2000,confirmed=True)
+            key=f"monthly:{schedule.id}:{today.replace(day=1)}"
+            db.add(BillSetAside(bill_key=key,bill_name=bill.name,account_id=self.account.id,
+                               amount_cents=2000,kept_cents=2000))
+        self.client.application.config["SANDBOX_WORKSPACE"]=SandboxWorkspace(self.root/"sheet-bill")
+        path=f"/imports/saved/{batch.id}/sheets"
+        before=self.amounts()
+        html=self.client.get(path).text
+        self.assertIn("Apply to a bill",html)
+        data={k:re.search('name="'+k+'" value="([^"]+)"',html)[1] for k in ('token','version','lab_version')}
+        data.update(apply_bill=str(row.id))
+        data[f'bill_{row.id}']=key
+        data[f'learn_bill_{row.id}']='yes'
+        self.assertEqual(self.client.post(path,data=data).status_code,400)
+        data[f'settled_{row.id}']='yes'
+        with patch('import_routes.write_saved_entries',side_effect=AssertionError("Unexpected post")):
+            page=self.client.post(path,data=data,follow_redirects=True)
+            self.assertIn('Cleared in Bill Pay Lab',page.text)
+            self.assertNotIn('Apply to a bill',page.text)
+            self.assertEqual(self.client.post(path,data=data).status_code,400)
+        with session_scope(self.engine) as db:
+            payment=db.scalar(select(SentBillPayment))
+            self.assertEqual(payment.cleared_movement_id,row.movement_id)
+            self.assertEqual(payment.amount_cents,1000)
+            self.assertIsNotNone(db.scalar(select(BillSetAside)).released_at)
+            self.assertIsNone(db.get(SavedImportSheetPost,row.movement_id))
+            self.assertEqual(db.get(LearnedCategoryRule,"example insurer").category,"Monthly policy")
+            self.assertEqual(db.get(type(schedule),schedule.id).starting_estimate_cents,2000)
+        self.assertEqual(before,self.amounts())
 
     def test_sheet_review_posts_selected_rows_and_resumes_pending_roundup(self):
         batch, rows = self.save([bank_row("Local grocery", "-10.00"),

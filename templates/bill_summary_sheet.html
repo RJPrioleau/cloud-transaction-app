@@ -25,6 +25,7 @@
     <button>Preview month</button>
   </form>
   {% if destination %}<p>{{ destination.label }}</p>{% endif %}
+  {% include 'category_renames.html' %}
   {% if payoff_year and destination.workbook_id %}<p><a href="{{ url_for('debts.snowball_sheet', year=payoff_year) }}">Preview Debt Snowball in the {{ payoff_year }} workbook</a></p>{% endif %}
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}
   {% if message %}<p role="status">{{ message }}</p>{% endif %}

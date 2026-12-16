@@ -1,6 +1,7 @@
 from contextlib import closing
 from datetime import date, datetime, timedelta
 import io
+import re
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -208,13 +209,42 @@ class SandboxTests(unittest.TestCase):
         second_review = self.client.get(second_url)
         self.assertIn(b'name="category" list="categories" value="Software subscriptions"', second_review.data)
         self.assertIn(b"CARD SUBSCRIPTION REF 92817", second_review.data)
+        month, number, cells = self.workspace.posted_rows()[0]
+        sheet = self.workspace.worksheet(month)
+        def rename(label):
+            sheet.batch_update([{"range": f"I{number}", "values": [[label]]}])
+
+        rename("Adobe monthly")
+        preview = self.client.get(second_url)
+        self.assertIn(b"Remember Adobe monthly", preview.data)
+        version = re.search(rb'name="version" value="([a-f0-9]+)"', preview.data)[1].decode()
+        decision = dict(token=self.token("payment_sheet_token"), schedule_id=schedule_id,
+                        payment_id=followup.id, version=version, choice="keep")
+        endpoint = "/bills/remember-sheet-name"
+        self.assertEqual(self.client.post(endpoint, data=decision).status_code, 303)
+        self.assertNotIn(b"Remember Adobe monthly", self.client.get(second_url).data)
+        rename("Adobe creative")
+        decision["choice"] = "remember"
+        self.assertEqual(self.client.post(endpoint, data=decision).status_code, 409)
+        preview = self.client.get(second_url)
+        self.assertIn(b"Remember Adobe creative", preview.data)
+        decision["version"] = re.search(rb'name="version" value="([a-f0-9]+)"', preview.data)[1].decode()
+        before = self.workspace.posted_rows()
+        self.assertEqual(self.client.post(endpoint, data=decision).status_code, 303)
+        self.assertEqual(self.workspace.posted_rows(), before)
+        self.assertEqual(self.client.post(endpoint, data=decision).status_code, 409)
+        self.assertIn(b'name="category" list="categories" value="Adobe creative"', self.client.get(second_url).data)
+        from saved_import_sheets import sheet_entries
+        with session_scope(self.engine) as db:
+            ready, _, _ = sheet_entries(db, batch, self.client.application.config, [])
+            self.assertEqual(ready[0]["transaction"]["budget_name"], "Adobe creative")
         response = self.client.post(second_url, data={
             "token": self.token("payment_sheet_token"), "confirm": "yes", "category": "One-time software",
             "clearance": f"{followup.cleared_movement_id}:{followup.cleared_at.isoformat()}",
         })
         self.assertIn(b"Posted to row 69", response.data)
         with session_scope(self.engine) as db:
-            self.assertEqual(db.get(SubscriptionSchedule, schedule_id).sheets_category, "Software subscriptions")
+            self.assertEqual(db.get(SubscriptionSchedule, schedule_id).sheets_category, "Adobe creative")
 
         self.assertEqual(self.client.post("/sandbox/scenario", data={"action": "reset", "confirm": "yes"}).status_code, 400)
         self.assertEqual(self.client.post("/sandbox/scenario", data={"token": token, "action": "reset"}).status_code, 400)

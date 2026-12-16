@@ -9,6 +9,8 @@ from flask import Blueprint, abort, current_app, redirect, render_template, requ
 from gspread.exceptions import SpreadsheetNotFound, WorksheetNotFound
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
+from sqlalchemy import update
+from category_renames import category_changes
 
 from bill_summary_sheet import bill_summary_preview, planned_bill_rows, planned_debt_rows, tracked_savings_rows
 from budget_sheet import open_budget_worksheet, worksheet_write_lock
@@ -128,6 +130,43 @@ def previous_summary_sheet(config, test_workbook, month):
         raise
 
 
+@bills.post("/bills/remember-sheet-name")
+def remember_sheet_name():
+    payment_id = request.form.get("payment_id", type=int)
+    token = session.get("payment_sheet_token" if payment_id else "bill_summary_token")
+    if not token or not secrets.compare_digest(token, request.form.get("token", "")):
+        abort(400)
+    choice = request.form.get("choice")
+    schedule_id = request.form.get("schedule_id")
+    if choice not in ("remember", "keep") or not schedule_id:
+        abort(400)
+    engine = create_database_engine(current_app.config.get("DATABASE_URL"))
+    try:
+        with session_scope(engine) as db:
+            changes = category_changes(db, current_app.config, schedule_id=schedule_id)
+            change = next((c for c in changes if c["version"] == request.form.get("version")), None)
+            if not change:
+                return "The category changed. Reload the preview before deciding.", 409
+            if choice == "remember":
+                model = type(change["schedule"])
+                result = db.execute(update(model).where(model.id == schedule_id,
+                    model.sheets_category == change["old"]).values(sheets_category=change["new"]))
+                if result.rowcount != 1:
+                    raise ValueError("Stale default")
+            else:
+                session["kept_categories"] = (session.get("kept_categories", []) + [change["version"]])[-20:]
+    except Exception:
+        return "Could not verify the category. Reload the preview and try again.", 503
+    finally:
+        engine.dispose()
+    session["category_decision"] = ("Saved the new category for future payments and monthly setup."
+                                    if choice == "remember" else "Kept the existing category for now.")
+    if payment_id:
+        return redirect(url_for("funding.payment_sheet", payment_id=payment_id), code=303)
+    return redirect(url_for("bills.summary_sheets", month=request.form.get("month"),
+                            setup=request.form.get("setup")), code=303)
+
+
 @bills.route("/bills/sheets", methods=["GET", "POST"])
 def summary_sheets():
     month_text = request.args.get("month", date.today().strftime("%Y-%m"))
@@ -149,6 +188,7 @@ def summary_sheets():
     has_debt_rows = False
     payoff_year = None
     openings, types = [], []
+    renames, rename_error = [], False
     try:
         if config.get("SANDBOX_WORKSPACE") and not config.get("SHEETS_TEST_WORKBOOK"):
             raise ValueError("Use the Sheets test workspace to verify a demo workbook.")
@@ -168,6 +208,11 @@ def summary_sheets():
             forecast = (planned_bill_rows(db, obligations) + planned_debt_rows(db, obligations, start, start + timedelta(days=days))
                         + tracked_savings_rows(db))
             has_debt_rows = any(row["kind"] == "debt" for row in forecast)
+            if request.method == "GET":
+                try:
+                    renames = category_changes(db, config, names={row["name"] for row in forecast})
+                except Exception:
+                    rename_error = True
             if setup:
                 accounts = list_accounts(db)
                 balances = latest_balances(db, before=month)
@@ -222,6 +267,7 @@ def summary_sheets():
                            entries=entries, token=token, version=version, error=error,
                            has_debt_rows=has_debt_rows, payoff_year=payoff_year,
                            setup=setup, openings=openings, types=types, values=request.form,
+                           renames=renames, rename_error=rename_error,
                            message=session.pop("bill_summary_message", None), money=net_amount_text), status
 
 

@@ -1,0 +1,182 @@
+<!doctype html><html lang="en" class="theme-fire"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
+<title>Hybrid payoff plan</title>
+<style>
+body{font:16px/1.5 system-ui;max-width:86rem;margin:2rem auto;padding:0 1rem}
+.wrap{overflow:auto;max-height:65vh;margin:1rem 0}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{padding:.65rem;border-bottom:1px solid #543936;text-align:right}
+thead th{position:sticky;top:0;background:#241b1b;z-index:1}th:first-child,td:first-child{text-align:left;white-space:nowrap}
+input,button,select{padding:.5rem;font:inherit}input[type=number]{width:7em}
+.flex{display:flex;flex-wrap:wrap;gap:1rem;align-items:end}.flex label{display:grid;gap:.3rem}
+summary,button{cursor:pointer}small{display:block;color:#ccc}.win{color:#92efba}
+.notice,[role=alert]{border-left:4px solid #ff932f;background:#241b12;padding:.8rem}
+section{margin:1.5rem 0}form{margin:.7rem 0}
+.roll{color:#86dcff}.milestones{display:flex;gap:.75rem;overflow:auto;padding:0;list-style:none}
+.milestones li{min-width:9rem;flex:1;border-top:3px solid #ad352b;padding:.7rem;background:#1a1717}
+.milestones li:first-child{border-color:#92efba}
+.flow{border:1px solid #543936;padding:1rem;border-radius:.6rem}
+.flow h2{margin-top:0}.flow .wrap{margin-bottom:0}
+progress{width:8rem;accent-color:#73cfa1;vertical-align:middle}
+</style></head><body>
+{% include 'workspace_nav.html' %}
+{% macro hidden() %}<input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="version" value="{{ version }}">{% endmacro %}
+{% macro cash(n) %}{{ '$' ~ money(n) if n is not none else 'Unknown' }}{% endmacro %}
+<h1>Hybrid payoff plan</h1>
+<p>Cover regular payments first. Send the rest down the priority list, including any money left over when a debt is paid off.</p>
+{% if message %}<p role="status" class="win">{{ message }}</p>{% endif %}
+{% if error %}<p role="alert">{{ error }} <a href="{{ url_for('debts.hybrid') }}">Reload saved plan</a></p>{% endif %}
+{% if not records %}<a href="{{ url_for('debts.inventory') }}">Add your debts first</a>
+{% else %}
+{% if result and result.schedule %}
+<div class="flex">
+<div>Projected payoff<h2>{{ result.schedule[-1].period if result.paid_off else 'Incomplete' }}</h2></div>
+<div>Estimated interest<h2>{{ cash(result.interest_cents) }}</h2></div>
+<div>First month payments<h2>{{ cash(result.schedule[0].payment_cents) }}</h2></div>
+<div>Projected duration<h2>{{ result.months }} months</h2></div>
+{% if result.savings is not none %}<div>Estimated interest saved<h2 class="win">{{ cash(result.savings) }}</h2></div>{% endif %}
+</div>
+{% if result.savings is not none %}<small>Compared with regular payments alone, the plan saves {{ result.months_saved }} months. This comparison includes both your extra payments and rollover.</small>{% endif %}
+{% if result.milestones %}
+<h2>Projected milestones</h2>
+<ol class="milestones">{% for period,name,n in result.milestones %}
+<li><small>{{ period }} · Month {{ n }}</small><strong>{{ name }}</strong></li>
+{% endfor %}</ol>
+{% endif %}
+{% if result.first_rollover %}
+{% set first=result.first_rollover %}
+<p>First rollover in <strong>{{ first.period }}</strong> · {% for r in first.rows if r.rollover %}<strong class="roll">{{ cash(r.rollover) }}</strong> to {{ r.name }}{{ ', ' if not loop.last }}{% endfor %}.</p>
+{% endif %}
+<a href="#rollover">See where each month’s money goes</a>
+{% if result.schedule[0].shortfall %}<p role="alert">First month regular payments exceed the budget by {{ cash(result.schedule[0].shortfall) }}. Verify posted payments and check your available funds.</p>{% endif %}
+{% if result.reason %}<p role="alert">{{ result.reason }}</p>{% endif %}
+{% elif result and records %}<h2 class="win">All planned debts paid off</h2>
+{% endif %}
+<p>Estimates use the latest saved debt balances, monthly APR ÷ 12 and no new charges. Reopen this page after updating balances. Verify actual amounts with lenders before paying.</p>
+<form method="post">{{ hidden() }}
+<div class="flex">
+<label>First projection month<input type="month" name="start" value="{{ settings.start }}" required></label>
+{% for key,label in [('base','Monthly base budget'),('extra','Default extra per month')] %}
+<label>{{ label }} ($)<input type="number" name="{{ key }}" step=".01" min="0" required value="{{ money(settings[key]) }}"></label>
+{% endfor %}
+<button name="action" value="save">Save and recalculate</button>
+</div>
+<p>Change the first month when you start a new cycle. Use the month of your latest balances or later. Refresh posted payments after changing months.</p>
+{% if result and result.schedule %}
+<section id="minimums">
+<h2>Monthly minimum payment review · {{ settings.start }}</h2>
+<p>Check the estimate or enter the full statement minimum before payments, excluding fees. An entered amount takes priority. Use 0 for no minimum. Clear the amount and leave the box unchecked to reset.</p>
+<p>Without confirmation, a posted monthly payment replaces the estimate. Biweekly debts keep any scheduled remainder. Linked bill amounts are for reference only.</p>
+{% set confirmed=settings.get('minimums',{}).get(settings.start,{}) %}
+<div class="wrap"><table>
+<thead><tr><th>Debt</th><th>Confirm estimate</th><th>Statement minimum ($)</th><th>Posted</th><th>Minimum left</th><th>Extra allocated</th><th>Planned left to pay</th></tr></thead>
+<tbody>{% for d in records if d.balance_cents %}
+{% set r=result.schedule[0].by_id[d.id] %}
+<tr><th scope="row"><a href="{{ url_for('debts.inventory',debt_id=d.id) }}">{{ d.name }}</a>
+{% if not d.lab_linked %}<small>Plan only · No linked Lab bill</small>{% else %}<small>Linked to Bill Pay Lab</small>{% endif %}
+{% if d.bill_amount is not none %}<small>Confirmed bill {{ cash(d.bill_amount) }}</small>{% endif %}</th>
+<td><label><input type="checkbox" name="confirm_{{ d.id }}" value="yes" aria-label="Confirm {{ d.name }} estimate" onchange="if(this.checked)this.closest('tr').querySelector('input[type=number]').value=''"> {{ cash(d.estimate) }}</label></td>
+<td><input type="number" name="minimum_{{ d.id }}" aria-label="{{ d.name }} statement minimum" min="0" step=".01" value="{{ money(confirmed.get(d.id)) }}" oninput="this.closest('tr').querySelector('input[type=checkbox]').checked=false">
+<small>{{ 'Confirmed' if d.id in confirmed else 'Unconfirmed' }}</small></td>
+<td>{{ cash(r.posted) }}</td><td>{{ cash(r.regular_cents) }}</td><td>{{ cash(r.extra_cents) }}</td><td><strong>{{ cash(r.payment_cents-r.posted) }}</strong></td></tr>
+{% endfor %}</tbody></table></div>
+<button name="action" value="save">Save minimums and recalculate</button>
+<small>Save before switching months. Confirmed minimums update linked unsent bills for {{ settings.start }} in Bill Pay Lab. Lab extras and fees stay separate. No money moves.</small>
+</section>
+{% endif %}
+<h2>Payment priority</h2>
+<div class="wrap"><table><thead><tr><th>Priority</th><th>Debt</th><th>Balance date</th><th>Balance</th><th>APR</th><th>Regular payment</th><th>Payoff</th></tr></thead><tbody>
+{% for d in records %}
+<tr><td><input type="number" aria-label="{{ d.name }} priority" style="width:3em" name="rank_{{ d.id }}" min="1" max="{{ records|length }}" value="{{ loop.index }}" required></td>
+<th><a href="{{ url_for('debts.inventory',debt_id=d.id) }}">{{ d.name }}</a></th><td>{{ d.as_of or 'Missing' }}</td>
+<td>{{ cash(d.balance_cents) }}
+{% if d.balance_cents == 0 %}<strong class="win">Paid off</strong>
+{% elif d.initial and d.balance_cents is not none %}
+{% set reduction=d.initial-d.balance_cents %}
+<small><progress aria-label="{{ d.name }} balance reduction" max="{{ d.initial }}" value="{{ [0,reduction]|max }}"></progress>
+{{ (100*reduction/d.initial)|round(1) }}% reduction since {{ cash(d.initial) }}</small>
+{% endif %}</td><td>{{ apr(d.apr_units) }}</td><td>{{ cash(d.payment_cents) }}{{ ' every 2 weeks' if d.biweekly is not none }}</td>
+<td>{% if result %}{% for entry in result.order if entry.id==d.id and entry.payoff_month %}{{ result.schedule[entry.payoff_month-1].period }}{% endfor %}{% endif %}</td></tr>
+{% endfor %}
+</tbody></table></div>
+<section>
+{% if result and result.posted %}
+<h2>Posted in Sheets · {{ settings.start }} · {{ cash(result.posted.values()|sum) }}</h2>
+<p>These payments count toward this month's budget. The plan assumes your recorded balances already include them, even if the balance dates are earlier.</p>
+<ul>{% for d in records %}{% for p in settings.posted.get(d.id,[]) if p.day[:7]==settings.start %}
+<li>{{ d.name }} · {{ p.day }} · {{ cash(p.amount) }}</li>
+{% endfor %}{% endfor %}</ul>
+{% endif %}
+</section>
+{% if result and result.schedule %}
+<section id="rollover" class="flow">
+<h2>Monthly rollover</h2>
+<p>Regular payments come first. Any base budget left goes to the highest priority balance, followed by your added cash. A payoff sends the remainder to the next debt immediately.</p>
+<label>View month <select id="flow-month">{% for m in result.schedule %}
+<option value="{{ m.period }}" {% if m == result.first_rollover %}selected{% endif %}>{{ m.period }} · {{ cash(m.rolled_cents) }} rolled over</option>
+{% endfor %}</select></label>
+<div aria-live="polite">
+{% for m in result.schedule %}
+<div data-period="{{ m.period }}">
+<p><strong>{{ m.period }}</strong> · Base {{ cash(settings.base) }} + added cash {{ cash(m.extra_budget) }} = {{ cash(m.budget) }} budget</p>
+<p>Regular payments {{ cash(m.required) }} · <strong class="roll">Rollover used {{ cash(m.rolled_cents) }}</strong> · Unused {{ cash(m.unused_cents) }}</p>
+{% if m.extra_to_regular %}<p>{{ cash(m.extra_to_regular) }} of the added cash covers regular payments.</p>{% endif %}
+{% if m.shortfall %}<p role="alert">Regular payments exceed the budget by {{ cash(m.shortfall) }}.</p>{% endif %}
+<div class="wrap"><table><thead><tr><th>Debt</th><th>Regular</th><th>Rollover</th><th>Added after regular</th><th>Total payment</th><th>Balance after payment</th></tr></thead><tbody>
+{% for r in m.rows %}<tr><td>{{ r.name }}</td><td>{{ cash(r.payment_cents-r.extra_cents) }}</td>
+<td class="roll">{{ cash(r.rollover) if r.rollover else '—' }}</td><td>{{ cash(r.added) if r.added else '—' }}</td>
+<td>{{ cash(r.payment_cents) }}</td><td>{% if r.closing_cents %}{{ cash(r.closing_cents) }}{% else %}<strong class="win">Paid off</strong>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+</div>
+{% endfor %}
+</div>
+<script>
+  const flowMonth = document.getElementById('flow-month');
+  function showPayments() {
+    document.querySelectorAll('#rollover [data-period]').forEach(panel => {
+      panel.hidden = panel.dataset.period !== flowMonth.value;
+    });
+  }
+  flowMonth.addEventListener('change', showPayments);
+  showPayments();
+</script>
+</section>
+{% endif %}
+<h2>Month-by-month payments</h2>
+<p>Enter the total extra for a month. A blank uses the default. Enter 0 to skip the extra. The base budget still rolls over freed payments. Select a month for the interest and remaining balances.</p>
+{% if result %}
+<div class="wrap"><table><thead><tr><th>Month</th><th>Extra ($)</th>{% for d in records %}<th>{{ d.name }}</th>{% endfor %}<th>Total</th><th>Remaining</th></tr></thead><tbody>
+{% for m in result.schedule %}
+<tr><td><details><summary>{{ m.period }}<small class="roll">{{ cash(m.rolled_cents) }} rolled over</small></summary>
+{% for r in m.rows %}<small>{{ r.name }} · Regular {{ cash(r.payment_cents-r.extra_cents) }} · Rollover {{ cash(r.rollover) }} · Added {{ cash(r.added) }} · Interest {{ cash(r.interest_cents) }} · Left {{ cash(r.closing_cents) }}</small>{% endfor %}
+<small>Unused {{ cash(m.unused_cents) }}</small></details></td>
+<td><input aria-label="Extra for {{ m.period }}" type="number" name="month_{{ m.period }}" step=".01" min="0" placeholder="{{ money(settings.extra) }}" value="{{ money(settings.overrides.get(m.period)) }}"></td>
+{% for d in records %}{% set r=m.by_id.get(d.id) %}<td>{% if r %}{{ cash(r.payment_cents) }}
+{% if r.posted %}<small>Posted {{ cash(r.posted) }} · Left to pay {{ cash(r.payment_cents-r.posted) }}</small>{% endif %}
+
+{% if not r.closing_cents %}<strong class="win">Paid off</strong>{% endif %}{% else %}—{% endif %}</td>{% endfor %}
+<td>{{ cash(m.payment_cents) }}{% if m.shortfall %}<strong role="alert">Over budget {{ cash(m.shortfall) }}</strong>{% endif %}</td><td>{{ cash(m.remaining_cents) }}
+<small>{{ records|length - m.rows|selectattr('closing_cents')|list|length }} of {{ records|length }} paid off</small></td></tr>
+{% endfor %}</tbody></table></div>
+{% endif %}
+<button name="action" value="save">Save and recalculate</button>
+</form>
+{% if not config.get('SANDBOX_WORKSPACE') and saved %}
+<section id="sync"><h2>Google Sheets</h2>
+<p>Save edits first. Refresh reads debt transactions for {{ settings.start }} with matching names. Worksheet updates use the saved plan only.</p>
+
+<form method="post">{{ hidden() }}<button name="action" value="refresh">Refresh posted payments</button></form>
+{% if result %}
+<form method="post" action="#sync">{{ hidden() }}
+<label>Workbook <select name="year">{% for year in config.get('BUDGET_WORKBOOK_IDS',{})|sort(reverse=true) %}<option>{{ year }}</option>{% endfor %}</select></label>
+<button name="action" value="preview">Preview Debt Snowball update</button></form>
+{% endif %}
+{% if preview %}
+<h3>{{ preview.title }} · <a href="{{ preview.url }}">DEBT SNOWBALL</a></h3>
+<ol>{% for d in records %}<li>{{ d.name }} · {% if d.id in preview.slots %}Previous slot {{ preview.slots[d.id] }}{% else %}<strong>New worksheet link</strong>{% endif %} → slot {{ loop.index }} · Balance {{ cash(d.balance_cents) }} · Regular {{ cash(d.payment_cents) }}{% if d.biweekly is not none %} every two weeks{% endif %}</li>{% endfor %}</ol>
+<p>Replace the linked debt inputs, first month, default extra, payment formulas and column E adjustments with this projection. Existing adjustments {{ preview.adjustments or 'none' }}. Charts and formatting stay in place. A private backup is saved before writing.</p>
+<form method="post">{{ hidden() }}<input type="hidden" name="year" value="{{ preview.year }}"><input type="hidden" name="digest" value="{{ preview.digest }}">
+<label><input required type="checkbox" name="confirm" value="yes"> I reviewed the order, inputs and monthly adjustments.</label>
+<button name="action" value="publish">Update Debt Snowball</button></form>
+{% endif %}</section>{% endif %}
+{% endif %}</body></html>

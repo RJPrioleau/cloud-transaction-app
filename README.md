@@ -4,6 +4,48 @@ Cloud Transaction App is a local Flask application for importing personal bank t
 
 For routine imports, use the date range shown for each account on Saved CSV Imports. Export through today, starting two days before the last confirmed posted date for three days of overlap. For example, after confirming December 14, start on December 12. Confirm the posted balance at download time, even during the day. Exact reviewed duplicates are skipped and pending bank charges wait until they post.
 
+## Adding a debt
+
+On Debts, enter the balance and date, APR, regular payment and due date. New debts join the end of the saved hybrid order unless you choose a position. The saved base budget increases by the entered monthly minimum unless you select Keep the current budget. Biweekly payments and unknown minimums leave the saved budget unchanged. Choose an existing monthly bill or create one for Bill Pay Lab. Biweekly installments stay in the projection without a monthly bill link.
+
+Open the Hybrid plan preview after saving. New debts use the next unused Debt Snowball slots on confirmation. Existing input data or a full template requires review. Monthly Summaries has its own preview for monthly tabs. Saving a debt never sends a payment or writes to Sheets.
+
+## Hybrid payoff plan
+
+Open **Debts → Hybrid payoff plan** to set payment priority, monthly base budget and default extra. Override individual months as needed. Updating dated balances recalculates the projection. The plan covers minimums first, then rolls available dollars down the priority list. The schedule shows payments, interest, balances, payoff milestones and projected savings. These estimates do not initiate payments.
+
+Use **Refresh posted payments** to read matching DEBT entries for the first month from the transaction tracker. Posted amounts use the monthly budget once and are assumed to be included in recorded balances, even after balance edits. Use **Preview Debt Snowball update** to check the destination and order before confirming. The update replaces the linked inputs, monthly adjustments and projection formulas on the existing tab. Keep month-specific changes in the app. Local settings and worksheet backups under `instance/` stay private.
+
+In **Monthly minimum payment review**, confirm the estimate or enter the full monthly minimum excluding fees and before posted payments. Save and recalculate before switching months. Clear the field and leave the checkbox unchecked to restore automatic estimates. Use the debt name to open its balance history and enter a new balance.
+
+Confirmed minimums automatically update the corresponding unsent monthly bills in Bill Pay Lab. Refresh posted payments to include new payments from Sheets. The Lab retains its optional extras, fees and existing set-asides. Clearing a minimum restores the prior Lab calculation. Debts without a linked monthly bill show “Plan only”.
+
+## One-time deposits
+
+After reviewing an incoming transaction, leave the income source blank, check **One-time**, and accept or edit the bank description. Assign the deposit to see it on Income without adding recurring pay dates. Upgrade to database revision `0043_one_time_income` before using this version.
+
+## Statement-first review
+
+Confirm the posted balance once per export. Covered purchases and deposits need only the movement review button. The other side of a transfer keeps its own balance and may still need a decision. Matching a bill or posting to Sheets does not debit the bank account again. Outstanding lender balances are tracked separately.
+
+The Dashboard and Bill Pay Lab show **Cycle complete** for a nonempty current cycle once every payment has bank clearance and a Sheets receipt, with no outstanding earlier bills in the cycle view.
+
+## Applying a CSV withdrawal to a bill
+
+In Review saved CSV for Sheets, expand **Apply to a bill** on a reviewed withdrawal. Choose the matching bill, compare amounts, and confirm only if the entire bill is paid. Confirmation clears the bill locally, releases eligible set-asides and fills in the Budget Name. The Post button remains separate. Optional controls remember a category prefix or include the actual amount in monthly estimates. Leave estimates unchecked for a one-time credit.
+
+Choices use the current Lab’s matching account and open billing month or an outstanding Sent payment. Annual renewals and split payments stay in the Lab. Linked debts and payments with fees require the expected amount.
+
+## One-time bill credits
+
+Post the withdrawal to Sheets under the bill name. In Bill Pay Lab, open Payments awaiting clearance for a sent bill or Actions for autopay. Choose **Use this payment** only if the withdrawal settled the whole bill. Confirmation releases set-asides and preserves the regular estimate. You can also remember the description prefix.
+
+This requires one unused posted receipt for that account and bill in the due month, on or after the sent date (due date for autopay). Annual, linked debt, split and fee-bearing payments retain their own workflows.
+
+## Recurring payment categories
+
+Payment review and monthly previews can offer to remember a changed Sheets tracker category for a recurring bill or subscription. Confirm the new name to use it for future payments. Previous transactions stay unchanged.
+
 The current app processes CSV/XLSX files, detects duplicate transactions, assigns basic budget categories, routes new rows to the workbook and month for their posted date, and produces local upload reports.
 
 ## Expense budgets
