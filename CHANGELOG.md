@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dashboard and Bill Pay Lab share payment progress, account coverage and replenishment warnings. SoFi Savings (Bill Pay) includes a $100 cushion.
+
 - Saved CSV reviews support opt-in duplicate learning, Manage Learned Patterns and a batch recheck.
 - Subscriptions support six-month renewals and an optional out-of-pocket first charge before gradual savings begin.
 

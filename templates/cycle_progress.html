@@ -1,0 +1,15 @@
+<p><strong>{{ progress.total }}</strong> {{ 'payment' if progress.total == 1 else 'payments' }} in this cycle</p>
+{% if progress.total %}
+<div class="cycle-bar" aria-hidden="true">
+    {% if progress.needs_action %}<span class="cycle-action" style="flex-grow:{{ progress.needs_action }}"></span>{% endif %}
+    {% if progress.sent %}<span class="cycle-sent" style="flex-grow:{{ progress.sent }}"></span>{% endif %}
+    {% if progress.autopay %}<span class="cycle-auto" style="flex-grow:{{ progress.autopay }}"></span>{% endif %}
+    {% if progress.posted %}<span class="cycle-posted" style="flex-grow:{{ progress.posted }}"></span>{% endif %}
+</div>
+{% endif %}
+<ul class="cycle-counts">
+    <li><strong class="action-count">{{ progress.needs_action }}</strong> Needs action</li>
+    <li><strong class="sent-count">{{ progress.sent }}</strong> Sent · awaiting bank posting</li>
+    {% if progress.autopay %}<li><strong class="auto-count">{{ progress.autopay }}</strong> Autopay expected</li>{% endif %}
+    <li><strong class="posted-count">{{ progress.posted }}</strong> Posted · matched to bank</li>
+</ul>

@@ -32,6 +32,12 @@ The regular app and sandbox share navigation for Bill Pay Lab, Saved CSV Imports
 
 The Sheets test workspace uses port 5002, its own database per test workbook, and a separate browser session. It uses the same demo, saved CSV review, and explicit posting confirmation as the sandbox. Saved CSV Imports accepts only exports generated in that workspace, and each demo run includes a distinct Adobe withdrawal description. Confirmed posts use the explicitly configured Google test workbook ID. Reset affects the local demo database only.
 
+### Account coverage and cycle progress
+
+Dashboard and Bill Pay Lab share the selected cycle's payment status bar and dated account coverage. Committed includes active set-asides across all cycles plus the portion of each uncleared Sent payment exceeding its own same-account reserves. Cleared and voided payments add nothing. Still to fund uses the remaining selected-cycle amounts, including monthly renewal targets. Earlier open amounts are shown separately and included in required balances. Unassigned amounts are flagged outside the totals. Money reserved elsewhere counts at its holding account and is flagged for review before payment.
+
+Only the account named SoFi Savings (Bill Pay) has a $100 coverage cushion. Underfunded means obligations exceed the recorded balance. Cushion depleted means obligations are covered but the cushion is incomplete. Replenishment is the positive gap to obligations plus cushion. Missing balances or an incomplete payday window give Unknown. Next cycle is a preview using today's recorded balances. Coverage does not reserve funds, make transfers, project the holding vault or establish spendable cash.
+
 ### Bill Pay Lab Funding
 
 The Dashboard shows Current and Next pay cycles using Bill Pay Lab funding deadlines. The current view counts unpaid, sent, and bank-matched payments once each. Open items from earlier deadlines visible in the Lab are listed separately. Monthly savings targets for later annual renewals are outside the payment count. The next view previews how many planned payments still need funding. Viewing either cycle does not save funding, payment, or Sheets changes.

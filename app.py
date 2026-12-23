@@ -16,6 +16,7 @@ from flask import Flask, render_template, request, send_from_directory, session
 from datetime import datetime
 from sqlalchemy.exc import SQLAlchemyError
 from bill_funding_lab import cycle_progress, funding_plan
+from income_repository import net_amount_text
 from database import create_database_engine, session_scope
 from income_routes import income
 from bill_routes import bills
@@ -71,7 +72,7 @@ def home():
         app.logger.warning("Dashboard cycle unavailable (%s)", type(unavailable).__name__)
     finally:
         engine.dispose()
-    return render_template("upload.html", cycle=cycle, plan=plan, progress=progress)
+    return render_template("upload.html", cycle=cycle, plan=plan, progress=progress, money=net_amount_text)
 
 
 @app.route("/reset-test", methods=["GET", "POST"])

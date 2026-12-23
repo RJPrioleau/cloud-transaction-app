@@ -61,6 +61,15 @@ class BillFundingLabTests(unittest.TestCase):
         with self.client.session_transaction() as cookie:
             return cookie["bill_lab_token"]
 
+    def test_lab_shows_progress_and_shortfall_without_next_cycle_charges(self):
+        page = self.client.get(self.path)
+        self.assertIn(b'class="cycle-bar"', page.data)
+        self.assertIn(b'Account coverage', page.data)
+        self.assertIn(b'Main Bills', page.data)
+        self.assertIn(b'Underfunded', page.data)
+        self.assertIn(b'Replenish $235.00', page.data)
+        self.assertIn(b'Covered', page.data)
+
     def test_autopay_only_clears_after_user_confirms_a_reviewed_withdrawal(self):
         with session_scope(self.engine) as db:
             bill = create_bill(db, "Example autopay", 1800, self.today, 0, payment_account_id=self.destination)

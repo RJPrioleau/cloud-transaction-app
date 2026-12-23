@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bill Pay Lab</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='cycle.css') }}">
   <style>
     :root { font: 16px system-ui, sans-serif; }
     body { margin: 0 auto; max-width: 68rem; padding: 1.5rem; }
@@ -60,24 +61,9 @@
   <p class="notice">There aren't two saved paydays for this cycle. <a href="{{ url_for('income.calendar') }}">Review the pay calendar</a>.</p>
   {% endif %}
 
-  <section>
-    <h2>Review balances</h2>
-    <p>Open an account to confirm or update its balance before recording funding. Set-asides include commitments from all cycles.</p>
-    <div class="table-wrap"><table>
-      <thead><tr><th>Account</th><th>Recorded balance</th><th>As of</th><th>Set aside</th></tr></thead>
-      <tbody>
-      {% for id, account in plan.accounts.items() %}
-        {% set balance = plan.balances.get(id) %}
-        <tr><td><a href="{{ url_for('accounts.detail', account_id=id, lab_cycle=cycle, lab_default=default_id) }}">{{ account.name }}</a><small>{{ account.funding_policy | capitalize }}</small></td>
-          <td class="amount">{{ '$' + money(balance.amount_cents) if balance else 'Unknown' }}</td>
-          <td>{{ balance.balance_date if balance else '—' }}</td>
-          <td class="amount">${{ money(plan.reserved.get(id, 0)) }}
-          {% if balance and balance.amount_cents < plan.reserved.get(id, 0) %}<small>Recorded balance is below the amount set aside.</small>{% endif %}</td>
-        </tr>
-      {% else %}<tr><td colspan="4">Add accounts before planning transfers.</td></tr>{% endfor %}
-      </tbody>
-    </table></div>
-  </section>
+  {% if plan.payday and plan.cutoff %}{% include 'cycle_progress.html' %}{% endif %}
+  {% set lab_view = true %}
+  {% include 'account_coverage.html' %}
 
   {% if plan.cutoff %}
   <section>

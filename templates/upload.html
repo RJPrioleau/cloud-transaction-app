@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Dashboard · Cloud Transaction App</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='fire-theme.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='cycle.css') }}">
     <style>
         :root { font-family: system-ui, sans-serif; }
         body { margin: 0; }
@@ -40,16 +41,7 @@
         .cycle-selector { display:flex; gap:.4rem; }
         .cycle-selector a { padding:.35rem .6rem; border:1px solid var(--border); border-radius:.4rem; }
         .cycle-selector a[aria-current] { background:var(--primary); color:white; text-decoration:none; }
-        .cycle-bar { display:flex; height:.75rem; gap:2px; overflow:hidden; border-radius:1rem; margin:1rem 0; }
-        .cycle-bar span { flex-basis:0; }
-        .cycle-action { background:var(--accent); }
-        .cycle-sent { background:var(--warning-text); }
-        .cycle-posted { background:var(--success-text); }
-        .cycle-counts { display:flex; flex-wrap:wrap; gap:.6rem 1.5rem; padding:0; list-style:none; }
-        .cycle-counts strong { font-size:1.25rem; }
-        .cycle-counts .action-count { color:var(--accent); }
-        .cycle-counts .sent-count { color:var(--warning-text); }
-        .cycle-counts .posted-count { color:var(--success-text); }
+
     </style>
 </head>
 <body>
@@ -71,21 +63,8 @@
         <p>Add paydays to see this cycle. <a href="{{ url_for('income.calendar') }}">Open pay calendar</a></p>
         {% else %}
         <p>Payday <strong>{{ plan.payday.strftime('%b %d, %Y') }}</strong> · Funding deadlines through <strong>{{ plan.cutoff.strftime('%b %d, %Y') }}</strong></p>
+        {% include 'cycle_progress.html' %}
         {% if cycle == 'current' %}
-        <p><strong>{{ progress.total }}</strong> {{ 'payment' if progress.total == 1 else 'payments' }} in this cycle</p>
-        {% if progress.total %}
-        <div class="cycle-bar" aria-hidden="true">
-            {% if progress.needs_action %}<span class="cycle-action" style="flex-grow:{{ progress.needs_action }}"></span>{% endif %}
-            {% if progress.sent or progress.autopay %}<span class="cycle-sent" style="flex-grow:{{ progress.sent + progress.autopay }}"></span>{% endif %}
-            {% if progress.posted %}<span class="cycle-posted" style="flex-grow:{{ progress.posted }}"></span>{% endif %}
-        </div>
-        {% endif %}
-        <ul class="cycle-counts">
-            <li><strong class="action-count">{{ progress.needs_action }}</strong> Needs action</li>
-            <li><strong class="sent-count">{{ progress.sent }}</strong> Sent · awaiting bank posting</li>
-            {% if progress.autopay %}<li><strong class="sent-count">{{ progress.autopay }}</strong> Autopay expected</li>{% endif %}
-            <li><strong class="posted-count">{{ progress.posted }}</strong> Posted · matched to bank</li>
-        </ul>
         {% if progress.earlier %}<p>{{ progress.earlier }} still open from earlier funding deadlines in the Lab.
         {% for bill in progress.earlier_bills %}<a href="{{ url_for('funding.lab',_anchor='bill-' ~ bill.key) }}">{{ bill.name }} · {{ bill.due_date }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
         {% else %}
@@ -95,6 +74,7 @@
         {% endif %}
         <a href="{{ url_for('funding.lab', cycle=cycle) }}">Review in Bill Pay Lab</a>
     </section>
+    {% if plan and plan.coverage %}{% include 'account_coverage.html' %}{% endif %}
     <section class="actions" aria-label="Common actions">
         <a class="action" href="{{ url_for('imports.index') }}">
             <strong>Resume a saved CSV</strong><span aria-hidden="true">→</span>

@@ -1,0 +1,41 @@
+<section class="panel coverage" aria-labelledby="coverage-heading">
+  <h2 id="coverage-heading">Account coverage{% if cycle == 'next' %} · Next cycle preview{% endif %}</h2>
+  {% for row in plan.coverage.rows if row.replenish %}
+  <p role="alert" class="coverage-warning {{ 'short' if row.status == 'Underfunded' else 'low' }}">
+    <strong>{{ row.account.name }} · {{ row.status }} · Replenish ${{ money(row.replenish) }}</strong>
+    {% if row.cushion %} to restore the ${{ money(row.cushion) }} cushion{% endif %}
+    <small>Based on the balance recorded {{ row.balance.balance_date }}.</small>
+  </p>
+  {% endfor %}
+  {% if plan.coverage.unassigned %}<p class="low">${{ money(plan.coverage.unassigned) }} still needs a payment account and is excluded below.</p>{% endif %}
+  <p class="coverage-note">Committed includes all active set-asides and any uncovered portion of payments awaiting posting. Still to fund covers the selected cycle.</p>
+  <div class="coverage-scroll">
+  <table>
+    <thead><tr><th>Account</th><th>Recorded balance<small>As of</small></th><th>Committed</th><th>Still to fund</th><th>Cushion</th><th>Required</th><th>Coverage</th></tr></thead>
+    <tbody>
+    {% for row in plan.coverage.rows %}
+      {% if lab_view or row.required or row.elsewhere or row.account.funding_policy == 'available' or row.replenish %}
+      <tr>
+        <th scope="row">{% if lab_view %}<a href="{{ url_for('accounts.detail', account_id=row.id, lab_cycle=cycle, lab_default=default_id) }}">{{ row.account.name }}</a><small>{{ row.account.funding_policy | capitalize }}</small>{% else %}{{ row.account.name }}{% endif %}</th>
+        <td>{% if row.balance %}{{ '-' if row.balance.amount_cents < 0 else '' }}${{ money(row.balance.amount_cents|abs) }}<small>{{ row.balance.balance_date }}</small>{% else %}Unknown{% endif %}</td>
+        <td>${{ money(row.committed) }}<small>Set aside ${{ money(row.reserved) }}</small>
+          {% if row.sent %}<small>Sent ${{ money(row.sent) }} · ${{ money(row.outstanding) }} uncovered</small>{% endif %}</td>
+        <td>${{ money(row.needed) }}{% if row.earlier %}<small>Plus ${{ money(row.earlier) }} earlier</small>{% endif %}</td>
+        <td>{% if row.cushion %}${{ money(row.cushion) }}{% else %}—{% endif %}</td>
+        <td>${{ money(row.required) }}</td>
+        <td><strong class="{{ 'short' if row.status == 'Underfunded' else 'ok' if row.status == 'Covered' else 'low' }}">{{ row.status }}</strong>
+        {% if row.replenish %}<small>Add ${{ money(row.replenish) }}</small>{% elif row.surplus is not none %}<small>${{ money(row.surplus) }} above target</small>{% endif %}</td>
+      </tr>
+      {% endif %}
+    {% else %}<tr><td colspan="7">Add accounts before planning transfers.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% for row in plan.coverage.rows %}
+    {% for name, amount, source in row.elsewhere %}
+    <p class="coverage-note low">{{ name }} · ${{ money(amount) }} reserved in {{ source }}. Review before paying from {{ row.account.name }}. Counted only in the holding account.</p>
+    {% endfor %}
+    {% if row.conflict %}<p class="low">Check mismatched set-asides for {{ row.account.name }} before replenishing.</p>{% endif %}
+  {% endfor %}
+  {% if lab_view %}<p class="coverage-note">Open an account to confirm or update its balance before recording funding.</p>{% endif %}
+</section>

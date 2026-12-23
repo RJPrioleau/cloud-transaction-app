@@ -145,12 +145,58 @@ def funding_plan(db, cycle, default_id, today=None):
         [item.id for item in active],
         [(payment.id, payment.cleared_movement_id, payment.cleared_at) for payment in payments],
     )
-    return dict(posted_ids=posted_ids, payday=payday, cutoff=preview["cutoff"], today=today, accounts=accounts,
+    plan = dict(posted_ids=posted_ids, payday=payday, cutoff=preview["cutoff"], today=today, accounts=accounts,
                 balances=balances, active=active, reserved=reserved, groups=groups,
                 unassigned=unassigned, pending=pending, locked_keys=locked_keys, annual_account_id=annual_account_id,
                 needs_sheets=[payment for payment in cleared if payment.id not in receipts],
                 posted_sheets=[(payment, receipts[payment.id]) for payment in cleared if payment.id in receipts][:20],
                 version=sha256(repr(fingerprint).encode()).hexdigest())
+    plan["coverage"] = account_coverage(plan)
+    return plan
+
+
+def account_coverage(plan):
+    """Partition obligations without consuming a set-aside twice."""
+    held = defaultdict(int)
+    for item in plan["active"]:
+        held[item.account_id, item.bill_key] += item.amount_cents
+    outstanding = defaultdict(int)
+    sent = defaultdict(int)
+    for payment in plan["pending"]:
+        # A payment may predate materialization of its recurring occurrence.
+        covered = sum(held.pop((payment.account_id, key), 0) for key in payment_keys(payment))
+        sent[payment.account_id] += payment.amount_cents
+        outstanding[payment.account_id] += max(0, payment.amount_cents - covered)
+
+    rows = []
+    for key, account in plan["accounts"].items():
+        balance = plan["balances"].get(key)
+        reserved = plan["reserved"].get(key, 0)
+        committed = reserved + outstanding[key]
+        unpaid = [r for r in plan["groups"].get(key, []) if not r["sent"]]
+        needed = sum(r["remaining"] for r in unpaid if not r["earlier"])
+        earlier = sum(r["remaining"] for r in unpaid if r["earlier"])
+        elsewhere = [(r["name"], item.amount_cents, plan["accounts"][item.account_id].name)
+                     for r in unpaid for item in r["off_account_reserves"]]
+        cushion = 10000 if account.name.strip().casefold() == "sofi savings (bill pay)" else 0
+        obligations = committed + needed + earlier
+        required = obligations + cushion
+        status, replenish, surplus = "Unknown", None, None
+        if balance and plan["payday"] and plan["cutoff"]:
+            difference = balance.amount_cents - required
+            replenish, surplus = max(0, -difference), max(0, difference)
+            if balance.amount_cents < obligations:
+                status = "Underfunded"
+            elif replenish:
+                status = "Cushion depleted"
+            else:
+                status = "Covered"
+        rows.append(dict(id=key, account=account, balance=balance, reserved=reserved,
+                         sent=sent[key], outstanding=outstanding[key], committed=committed, needed=needed,
+                         earlier=earlier, elsewhere=elsewhere, cushion=cushion, required=required,
+                         status=status, replenish=replenish, surplus=surplus,
+                         conflict=any(r["conflict"] for r in unpaid)))
+    return dict(rows=rows, unassigned=sum(r["remaining"] for r in plan["unassigned"] if not r["sent"]))
 
 
 def apply_hybrid_minimum(row, debt_id, settings):
