@@ -220,6 +220,34 @@ class MonthlyBillTests(unittest.TestCase):
                 {"range": "U43:V43", "values": [["52-week Plan", ""]]},
             ], raw=True)
 
+    def test_opening_only_keeps_other_sections_unchecked_accounts_and_formulas(self):
+        with session_scope(self.engine) as db:
+            checking = create_account(db, "Checking")
+            record_balance(db, checking, 12000, date(2027, 3, 31), today=date(2027, 4, 1))
+        self.client.application.config["BUDGET_WORKBOOK_IDS"] = {"2027": "april-test-workbook-id"}
+        sheet = Mock(spreadsheet_id="april-test-workbook-id")
+        cells = {"B88:C88": [["ACCOUNT", "INITIAL BAL."]],
+                 "B89:B100": [["Checking"], ["Other"], ["Linked"]],
+                 "C89:C100": [[75], [90], ["=A1"]]}
+        sheet.get.side_effect = lambda key, **kwargs: cells[key]
+        url = "/bills/sheets?month=2027-04&setup=1"
+        with patch("bill_routes.open_budget_worksheet", return_value=sheet):
+            page=self.client.get(url)
+            self.assertIn("$75.00",page.text)
+            self.assertIn("$120.00",page.text)
+            self.assertIn("+45.00",page.text)
+            self.assertNotIn("Planned summary changes",page.text)
+            form=dict(re.findall(r'name="(token|version)" value="([^"]+)"',page.text))
+            form.update(confirm="yes",opening_89="120.00",opening_90="5",opening_91="6")
+            self.assertEqual(self.client.post(url,data=form).status_code,400)
+            sheet.batch_update.assert_not_called()
+            form["update_account"]=["89","91"]
+            self.assertEqual(self.client.post(url,data=form).status_code,303)
+            sheet.batch_update.assert_called_once_with([{"range":"C89","values":[[120.0]]}],raw=True)
+            cells["C89:C100"][0]=[120]
+            self.assertEqual(self.client.post(url,data=form).status_code,400)
+            sheet.batch_update.assert_called_once()
+
     def test_set_up_month_uses_pre_month_balances_and_accepts_preview_overrides(self):
         with session_scope(self.engine) as db:
             create_income_source(db, "WSP")
@@ -236,7 +264,7 @@ class MonthlyBillTests(unittest.TestCase):
             "B89:B100": [["Checking"], ["Savings"]],
             "B18:E18": [["DESCRIPTION", "", "DATE", "PLANNED"]],
         }.get(cells, [])
-        url = "/bills/sheets?month=2027-04&setup=1"
+        url = "/bills/sheets?month=2027-04&setup=1&section=opening&section=income&section=bill"
         with patch("bill_routes.open_budget_worksheet", return_value=sheet):
             response = self.client.get(url)
             self.assertEqual(response.status_code, 200)
@@ -247,7 +275,7 @@ class MonthlyBillTests(unittest.TestCase):
             self.assertIn("<td>WSP expense reimbursement</td><td>—</td><td>Blank</td>", html)
             fields = dict(re.findall(r'name="(token|version)" value="([^"]+)"', html))
             saved = self.client.post(url, data={**fields, "confirm": "yes",
-                                               "opening_89": "125.50", "opening_90": "20"})
+                                               "update_account": ["89","90"], "opening_89": "125.50", "opening_90": "20"})
             self.assertEqual(saved.status_code, 303)
         self.assertEqual(sheet.batch_update.call_args.args[0][-3:], [
             {"range": "B19", "values": [["WSP expense reimbursement"]]},
@@ -278,7 +306,7 @@ class MonthlyBillTests(unittest.TestCase):
             [expense_header, ["Pets", "", "", "", "NEED"], ["Groceries", "", "", "", "NEED"],
              ["Gas", "", "", "", "NEED"], ["Clothes"]],
         ]
-        url = "/bills/sheets?month=2027-01&setup=1"
+        url = "/bills/sheets?month=2027-01&setup=1&section=bill&section=subscription&section=expense"
         with patch("bill_routes.open_budget_worksheet", side_effect=lambda _, name, tab, **kw:
                    {"JAN": current, "DEC 26": previous}[tab]):
             preview = self.client.get(url)

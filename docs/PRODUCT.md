@@ -118,6 +118,10 @@ Results compare interest, total payments, relative months to payoff, per-debt pr
 
 ### Explicit Debt / Bill Links And Regular Payment Baselines
 
+#### Monthly setup selection
+
+Monthly setup defaults to opening balances only. Selected accounts can replace numeric opening balances. Formula cells remain protected. Other selected sections fill gaps while preserving populated planned amounts. The preview fingerprint includes the workbook, month, section selection and opening balance evidence.
+
 #### Statement coverage and cycle status
 
 Use stored statement confirmations and existing balance effects to identify covered file-account rows. Recheck coverage on submission. Keep the counterpart, duplicate, protected outflow and stale balance checks independent. Current-cycle completion requires a valid pay period, at least one payment, all current obligations cleared with successful CSV or bill payment receipts, and no earlier open items in the cycle view. Future annual saving targets are excluded.

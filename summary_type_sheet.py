@@ -10,7 +10,7 @@ TYPE_SECTIONS = [
 ] + [("Expenses", 18, 19, 64, "O", "S")]
 
 
-def summary_type_preview(sheet, previous, entries):
+def summary_type_preview(sheet, previous, entries, *, sections=None):
     ranges = [f"{left}{header}:{right}{last}" for _, header, _, last, left, right in TYPE_SECTIONS]
     # Read target formulas so even a formula displaying blank is protected.
     current = sheet.batch_get(ranges, value_render_option="FORMULA")
@@ -19,6 +19,8 @@ def summary_type_preview(sheet, previous, entries):
     changes, carried = [], []
     for spec, target, source in zip(TYPE_SECTIONS, current, prior):
         section, _, first, last, left, right = spec
+        if sections is not None and section not in sections:
+            continue
         index = ord(right) - ord(left)
         if any(not rows or len(rows[0]) <= index or rows[0][0] != "DESCRIPTION"
                or rows[0][index] != "TYPE" for rows in (target, source)):

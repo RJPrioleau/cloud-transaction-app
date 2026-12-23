@@ -171,6 +171,14 @@ def remember_sheet_name():
 def summary_sheets():
     month_text = request.args.get("month", date.today().strftime("%Y-%m"))
     setup = request.args.get("setup") == "1"
+    labels = {"bill":"Bills", "subscription":"Subscriptions", "debt":"Debt", "savings":"Savings"}
+    if setup:
+        labels = {"opening":"Opening balances", "income":"Income", **labels, "expense":"Expenses"}
+    selected = set(request.args.getlist("section"))
+    if not selected and "choose" not in request.args:
+        selected = {"opening"} if setup else set(labels)
+    if not selected.issubset(labels):
+        abort(400)
     try:
         month = date.fromisoformat(month_text + "-01")
         if not 1900 <= month.year < 9999:
@@ -204,44 +212,58 @@ def summary_sheets():
             payoff_year = 2027 if destination.month == "DEC 26" else month.year
         # Forecast may materialize estimates. Close without committing the preview transaction.
         with Session(engine) as db:
-            obligations = outgoing_forecast(db, start, days)["rows"]
-            forecast = (planned_bill_rows(db, obligations) + planned_debt_rows(db, obligations, start, start + timedelta(days=days))
-                        + tracked_savings_rows(db))
+            if not selected:
+                raise ValueError("Select at least one section to preview.")
+            forecast = []
+            if selected.intersection({"bill", "subscription", "debt"}):
+                obligations = outgoing_forecast(db, start, days)["rows"]
+                forecast.extend(row for row in planned_bill_rows(db, obligations) if row["kind"] in selected)
+                if "debt" in selected:
+                    forecast.extend(planned_debt_rows(db, obligations, start, start + timedelta(days=days)))
+            if "savings" in selected:
+                forecast.extend(tracked_savings_rows(db))
             has_debt_rows = any(row["kind"] == "debt" for row in forecast)
-            if request.method == "GET":
+            if request.method == "GET" and forecast:
                 try:
                     renames = category_changes(db, config, names={row["name"] for row in forecast})
                 except Exception:
                     rename_error = True
-            if setup:
+            if "opening" in selected:
                 accounts = list_accounts(db)
                 balances = latest_balances(db, before=month)
+            if "income" in selected:
                 income = income_forecast(db, month, monthrange(month.year, month.month)[1])["rows"]
                 wsp_reimbursement = any(source.name.strip().casefold() == "wsp"
                                         for source in list_income_sources(db))
+            if "expense" in selected:
                 expenses = month_plan(db, month, date.today().replace(day=1))
         with worksheet_write_lock:
             sheet = (test_workbook.worksheet(destination.month) if test_workbook else
                      destination.open(open_budget_worksheet, config.get("BUDGET_CREDENTIALS_FILE")))
             entries, changes, version = bill_summary_preview(sheet, forecast, destination.label)
-            if setup:
+            income_version = expense_version = ""
+            if "opening" in selected:
                 openings = opening_balance_rows(sheet, accounts, balances)
+            if "income" in selected and (income or wsp_reimbursement):
                 income_entries, income_changes, income_version, _ = income_summary_preview(
                     sheet, income, sheet.spreadsheet_id, destination.month,
-                    include_wsp_reimbursement=wsp_reimbursement
-                ) if income or wsp_reimbursement else ([], [], "", False)
-                expense_changes, expense_entries, expense_version = expense_sheet_preview(
-                    sheet, expenses, (sheet.spreadsheet_id, destination.month)) if expenses else ([], [], "")
+                    include_wsp_reimbursement=wsp_reimbursement, preserve=True)
                 entries.extend(("Income", *entry) for entry in income_entries)
+                changes.extend(income_changes)
+            if "expense" in selected and expenses:
+                expense_changes, expense_entries, expense_version = expense_sheet_preview(
+                    sheet, expenses, (sheet.spreadsheet_id, destination.month), preserve=True)
                 entries.extend(("Expenses", number, name, None, cents)
                                for number, name, _, cents in expense_entries)
-                changes.extend(income_changes + expense_changes)
+                changes.extend(expense_changes)
+            if setup and selected - {"opening", "income"}:
                 previous = previous_summary_sheet(config, test_workbook, month)
                 if previous is not None:
-                    types, type_changes = summary_type_preview(sheet, previous, entries)
+                    types, type_changes = summary_type_preview(sheet, previous, entries,
+                        sections={labels[key] for key in selected})
                     changes.extend(type_changes)
-                version = sha256(json.dumps([sheet.spreadsheet_id, destination.month, month_text,
-                                             version, income_version, expense_version, openings, types]).encode()).hexdigest()
+            version = sha256(json.dumps([destination.workbook_id, destination.month, month_text, setup,
+                sorted(selected), version, income_version, expense_version, openings, types]).encode()).hexdigest()
             if request.method == "POST":
                 if version != request.form.get("version"):
                     raise ValueError("The preview changed. Review the latest rows before filling the summaries.")
@@ -255,7 +277,7 @@ def summary_sheets():
                     + (f" Carried forward {len(types)} Type values." if types else "")
                 )
                 return redirect(url_for("bills.summary_sheets", month=month_text,
-                                        setup="1" if setup else None), code=303)
+                                        setup="1" if setup else None, section=sorted(selected)), code=303)
     except ValueError as invalid:
         error, status = str(invalid), 400
     except Exception as unavailable:
@@ -266,7 +288,7 @@ def summary_sheets():
     return render_template("bill_summary_sheet.html", month_text=month_text, destination=destination,
                            entries=entries, token=token, version=version, error=error,
                            has_debt_rows=has_debt_rows, payoff_year=payoff_year,
-                           setup=setup, openings=openings, types=types, values=request.form,
+                           setup=setup, openings=openings, types=types, values=request.form, labels=labels, selected=selected,
                            renames=renames, rename_error=rename_error,
                            message=session.pop("bill_summary_message", None), money=net_amount_text), status
 

@@ -11,6 +11,8 @@
 
 - Saved CSV imports recognize unique duplicate transactions across bank type and amount formatting changes. The batch list flags potential duplicates for review.
 
+- Monthly setup now compares app and worksheet balances and supports individual accounts and independent summary sections.
+
 - Review payments from another account and optionally update the future payment account. Earlier open bills link directly to the Lab, where autopay and funding status appear separately.
 
 - Confirmed statements carry through movement review, Sheets and Lab withdrawal matching. Dashboard and Bill Pay Lab show a compact completion message for cleared and posted cycles.

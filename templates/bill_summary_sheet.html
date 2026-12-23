@@ -10,6 +10,14 @@
     table { width: 100%; border-collapse: collapse; margin: 1rem 0; }
     td, th { padding: .5rem; text-align: left; border-bottom: 1px solid var(--border); }
     [role="alert"] { color: var(--error-text); }
+    .sections {display:flex;flex-wrap:wrap;gap:.7rem 1.2rem;margin:1rem 0;padding:1rem;border:1px solid var(--border)}
+    .sections label {white-space:nowrap}
+    .balances {overflow:auto;font-variant-numeric:tabular-nums}
+    .balances td:not(:nth-child(2)) {white-space:nowrap}
+    .balances input[inputmode] {width:7rem;text-align:right;padding:.4rem}
+    .balances small {display:block;color:#bbb}
+    .balance-change {color:#f1c482}
+    #summary-save button {margin-top:1rem}
   </style>
 </head>
 <body>
@@ -19,37 +27,47 @@
   {% if not setup %}
   <p><a href="{{ url_for('bills.summary_sheets', month=month_text, setup=1) }}">Set up month</a> to include opening balances, income, and expenses.</p>
   {% endif %}
-  <form method="get">
+  <form method="get" id="sections">
+    <input type="hidden" name="choose" value="1">
     {% if setup %}<input type="hidden" name="setup" value="1">{% endif %}
     <label>Budget month <input type="month" name="month" value="{{ month_text }}" required></label>
-    <button>Preview month</button>
+    <fieldset class="sections"><legend>Sections to update</legend>
+      {% for key, title in labels.items() %}
+      <label><input type="checkbox" name="section" value="{{ key }}"{% if key in selected %} checked{% endif %}> {{ title }}</label>
+      {% endfor %}
+    </fieldset>
+    <button>Preview selected sections</button>
+    {% if setup %}<a href="{{ url_for('bills.summary_sheets',month=month_text,setup=1) }}">Opening balances only</a>{% endif %}
   </form>
   {% if destination %}<p>{{ destination.label }}</p>{% endif %}
   {% include 'category_renames.html' %}
   {% if payoff_year and destination.workbook_id %}<p><a href="{{ url_for('debts.snowball_sheet', year=payoff_year) }}">Preview Debt Snowball in the {{ payoff_year }} workbook</a></p>{% endif %}
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}
   {% if message %}<p role="status">{{ message }}</p>{% endif %}
-  {% if not has_debt_rows and not error %}
+  {% if 'debt' in selected and not has_debt_rows and not error %}
   <p>No active debts are recorded. <a href="/debts">Review Debt inventory</a>.</p>
   {% endif %}
   {% if (entries or openings or types) and not error %}
-  <form method="post">
+  <form method="post" id="summary-save">
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="version" value="{{ version }}">
   {% if openings %}
   <h2>Opening balances</h2>
-  <p>Review the amounts for this tab. You can enter an amount for a missing balance or correct a suggested amount here.</p>
-  <table>
-    <thead><tr><th>Account</th><th>App balance as of</th><th>Initial balance ($)</th></tr></thead>
+  <p>Only checked accounts will change. The app shows the latest balance recorded before {{ month_text }}-01. Check the dates before using these as opening balances.</p>
+  <div class="balances"><table>
+    <thead><tr><th>Update</th><th>Account</th><th>In Sheets</th><th>App balance</th><th>App minus Sheets</th><th>New opening ($)</th></tr></thead>
     <tbody>{% for account in openings %}
-    <tr><td><label for="opening_{{ account.number }}">{{ account.label }}</label></td>
-      <td>{{ account.source or 'No pre-month balance found' }}</td>
+    <tr><td>{% if not account.formula %}<input type="checkbox" name="update_account" value="{{ account.number }}" aria-label="Update {{ account.label }}">{% endif %}</td>
+      <td><label for="opening_{{ account.number }}">{{ account.label }}</label></td>
+      <td>{% if account.formula %}Formula{% elif account.current is not none %}${{ account.current }}{% else %}{{ account.old or 'Blank' }}{% endif %}</td>
+      <td>{{ '$' ~ account.app if account.app else '—' }}<small>{{ account.source or 'No pre-month balance found' }}</small></td>
+      <td{% if account.difference and account.difference != '+0.00' %} class="balance-change"{% endif %}>{{ account.difference or '—' }}</td>
       <td>{% if account.formula %}Formula in Sheets{% else %}
         <input id="opening_{{ account.number }}" name="opening_{{ account.number }}" inputmode="decimal"
           value="{{ values.get('opening_' ~ account.number, account.initial) }}">
       {% endif %}</td></tr>
     {% endfor %}</tbody>
-  </table>
+  </table></div>
   {% endif %}
   {% if entries %}
   {% if setup %}<h2>Planned summary changes</h2>{% endif %}
@@ -69,8 +87,18 @@
     {% endfor %}</tbody>
   </table>
   {% endif %}
-    <label><input type="checkbox" name="confirm" value="yes" required> Fill these rows in {{ destination.label }}.</label>
-    <button>Fill monthly summaries</button>
+    <label><input type="checkbox" name="confirm" value="yes" required> I reviewed the selected changes for {{ destination.label }}.</label>
+    <button>{{ 'Update opening balances only' if selected|length == 1 and 'opening' in selected else 'Save selected sections' }}</button>
+    <p id="refresh-notice" hidden>Preview your new selection before saving.</p>
+    <script>
+      document.getElementById('sections').addEventListener('input', () => {
+        document.querySelector('#summary-save button').disabled = true;
+        document.getElementById('refresh-notice').hidden = false;
+      });
+      document.querySelectorAll('.balances input[inputmode]').forEach(input => {
+        input.addEventListener('input', () => input.closest('tr').querySelector('[name=update_account]').checked = true);
+      });
+    </script>
   </form>
   {% elif not error %}<p>No new summary rows for this month.</p>{% endif %}
 </body>

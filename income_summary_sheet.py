@@ -8,7 +8,7 @@ DATE_EPOCH = date(1899, 12, 30)
 WSP_REIMBURSEMENT = "WSP expense reimbursement"
 
 
-def income_summary_preview(sheet, forecast, workbook_id, month, *, include_wsp_reimbursement=False):
+def income_summary_preview(sheet, forecast, workbook_id, month, *, include_wsp_reimbursement=False, preserve=False):
     headers = sheet.get("B18:E18")
     if not headers or list(headers[0]) != ["DESCRIPTION", "", "DATE", "PLANNED"]:
         raise ValueError("The Income Summary headers do not match the budget template.")
@@ -41,7 +41,7 @@ def income_summary_preview(sheet, forecast, workbook_id, month, *, include_wsp_r
                 raise ValueError("Keep one WSP row in the Income Summary before filling the monthly total.")
             if matches:
                 number, current = matches[0]
-                if amount is None or current == planned:
+                if amount is None or current == planned or (preserve and current not in ("", None)):
                     continue
                 if isinstance(current, str) and current.startswith("="):
                     raise ValueError("The WSP Planned cell contains a formula. Review it in Sheets before updating.")

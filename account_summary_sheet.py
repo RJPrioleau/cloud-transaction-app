@@ -26,17 +26,23 @@ def opening_balance_rows(sheet, accounts, balances):
         account = candidates[0] if len(candidates) == 1 else None
         snapshot = balances.get(account.id) if account else None
         formula = isinstance(old, str) and old.startswith("=")
-        initial = old if old not in ("", None) else (
-            f"{Decimal(snapshot.amount_cents) / 100:.2f}" if snapshot else "")
+        current = Decimal(str(old)) if type(old) in (int, float) else None
+        latest = Decimal(snapshot.amount_cents) / 100 if snapshot else None
+        initial = f"{latest:.2f}" if latest is not None else ""
+        difference = latest - current if latest is not None and current is not None else None
         rows.append(dict(number=number, label=label, old=old, initial=initial, formula=formula,
                          source=snapshot.balance_date.isoformat() if snapshot else None,
-                         source_id=snapshot.id if snapshot else None))
+                         source_id=snapshot.id if snapshot else None,
+                         app=initial, current=f"{current:.2f}" if current is not None else None,
+                         difference=f"{difference:+.2f}" if difference is not None else None))
     return rows
 
 
 def opening_balance_changes(rows, form):
     changes = []
     for row in rows:
+        if str(row["number"]) not in form.getlist("update_account"):
+            continue
         entered = form.get(f"opening_{row['number']}", "").strip()
         if not entered or row["formula"]:
             continue

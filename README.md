@@ -32,6 +32,10 @@ Confirmed minimums automatically update the corresponding unsent monthly bills i
 
 After reviewing an incoming transaction, leave the income source blank, check **One-time**, and accept or edit the bank description. Assign the deposit to see it on Income without adding recurring pay dates. Upgrade to database revision `0043_one_time_income` before using this version.
 
+## Monthly setup
+
+In Monthly Summaries, choose Set up month. Opening balances are selected by default. Compare Sheets with the latest app balance before the month, verify its date, and check only the accounts to update. Editing a new amount selects that account. To include other sections, select them and preview again before editing balances. Confirming changes only the worksheet.
+
 ## Statement-first review
 
 Confirm the posted balance once per export. Covered purchases and deposits need only the movement review button. The other side of a transfer keeps its own balance and may still need a decision. Matching a bill or posting to Sheets does not debit the bank account again. Outstanding lender balances are tracked separately.

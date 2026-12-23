@@ -76,7 +76,7 @@ def suggested_target(actuals, reduction):
     return max(0, int(scaled.quantize(Decimal("1"), rounding=ROUND_HALF_UP)))
 
 
-def expense_sheet_preview(sheet, plans, destination):
+def expense_sheet_preview(sheet, plans, destination, *, preserve=False):
     read_expense_summary(sheet)
     stored = sheet.get("O19:P64", value_render_option="FORMULA")
     rows = [list(stored[i]) if i < len(stored) else [] for i in range(46)]
@@ -94,6 +94,8 @@ def expense_sheet_preview(sheet, plans, destination):
             raise ValueError(f"More than one Expenses Summary row matches {name}. Review the sheet first.")
         if matches:
             i, label, old = matches[0]
+            if preserve and old not in (None, ""):
+                continue
             if isinstance(old, str) and old.startswith("="):
                 raise ValueError(f"The Planned cell for {name} contains a formula.")
             if old == planned_value:
