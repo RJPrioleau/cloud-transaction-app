@@ -99,6 +99,14 @@ Add durable rules unique to this repository here as they are discovered. Keep re
 
 This is the authoritative continuing handoff record for AI agents working on this repository from different computers. At every session end or computer switch, add a new entry directly below this explanation, with the newest entry first. Older entries preserve useful decision history. Keep entries concise but preserve decisions and context that cannot be recovered from the code alone. Do not use this section as a general development diary or duplicate information already clear from Git history.
 
+### 2026-12-23 08:37 -06:00 - CSV matching, renewals and cycle review
+
+- Published through 09d462c on main. Saved CSV review supports opt-in account-specific duplicate patterns, management and rechecking. The December DFAS overlap was resolved. Dashboard and Bill Pay Lab share progress and dated coverage with a $100 cushion only for SoFi Savings (Bill Pay). Previous cycle is read-only with latest payment statuses. Monthly setup starts with selectable opening balances and supports separate sections.
+- Exact next task: Check the December 23 Harley Davidson withdrawal against the bank before confirming it. The Lab shows Autopay fully funded at $439.50, while the earlier handoff included a $2.25 fee. Verify the actual charge. GEICO is fully reserved for December 29. Confirm each withdrawal only after it posts.
+- Around January 5 verify K9 Dues and check its actual deadline (currently January 1) beforehand. Leave the $960 Navy Federal CD reservation alone pending confirmation. If dues are reduced, the user may pay out of pocket and reserve the CD for 2028. Carryover is unverified. Finalize January opening balances after December closes.
+- Local subscriptions use SoFi Checking (Every Day). USPS is manual every six months, estimated June 17, with $21.50 monthly savings starting January. PSN's January 19 autopay is out of pocket. Savings for January 2028 begin in February. These plans do not move money.
+- Verification: 401 tests passed at the duplicate/renewal checkpoint, then 43 isolated coverage tests and 70 combined tests for the final changes. All six cycle views loaded. At wrap-up the app was ready on port 5000, database 0045_subscription_savings passed quick and foreign-key checks, and the four published commits passed git diff --check. Private data and backups stay local. Only Demo_CSV_Files/ and Excel Sheet/ were untracked.
+
 ### 2026-12-08 22:27 -06:00 - Bills views and upcoming payments checkpoint
 
 - Published through 4a55293. Bills defaults to a compact Overview with each recurring schedule shown once. Bills only and Subscriptions only filter the list. All occurrences shows individual charges. Recurring Bill Edit changes the due day and payment account while preserving payment history (cd515bf).
