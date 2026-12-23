@@ -279,8 +279,10 @@ def restore_sheet_check(engine, payment_id, previously_uncertain, recorded_id):
 @funding.route('/bills/lab', methods=['GET', 'POST'])
 def lab():
     cycle = request.args.get('cycle', 'current')
-    if cycle not in ('current', 'next'):
-        return 'Choose the current or next pay cycle.', 400
+    if cycle not in ('previous', 'current', 'next'):
+        return 'Choose the previous, current or next pay cycle.', 400
+    if cycle == 'previous' and request.method == 'POST':
+        return 'Previous cycle is read-only.', 405
     default_id = request.args.get('default', '')
     token = session.setdefault('bill_lab_token', secrets.token_urlsafe(32))
     if request.method == 'POST' and not secrets.compare_digest(token, request.form.get('token', '')):
@@ -382,6 +384,9 @@ def lab():
                 error = str(invalid)
         with session_scope(engine) as db:
             plan = funding_plan(db, cycle, default_id)
+            if cycle == 'previous':
+                return render_template('bill_funding_lab.html', plan=plan, cycle=cycle, default_id=default_id,
+                                       progress=cycle_progress(plan), money=net_amount_text)
             other_matches = other_account_matches(db, plan)
             withdrawals = withdrawal_suggestions(db, plan)
             split_options = split_withdrawal_options(db, plan)

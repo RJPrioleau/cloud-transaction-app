@@ -61,7 +61,9 @@ app.register_blueprint(expenses)
 
 @app.route("/")
 def home():
-    cycle = "next" if request.args.get("cycle") == "next" else "current"
+    cycle = request.args.get("cycle")
+    if cycle not in ("previous", "next"):
+        cycle = "current"
     plan = progress = None
     engine = create_database_engine(app.config.get("DATABASE_URL"))
     try:

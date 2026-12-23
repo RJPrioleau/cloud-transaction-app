@@ -47,9 +47,12 @@
   {% include 'workspace_nav.html' %}
   <h1>Bill Pay Lab</h1>
   {% include 'cycle_complete.html' %}
+  {% if cycle != 'previous' %}
   <p><a href="{{ url_for('funding.paycheck_preview_page') }}">Paycheck funding preview</a> ·
     <a href="{{ url_for('funding.confirm_amounts', cycle=cycle, default=default_id) }}">Confirm bill amounts</a></p>
+  {% endif %}
   <nav aria-label="Pay cycle">
+    <a href="{{ url_for('funding.lab', cycle='previous') }}" {% if cycle == 'previous' %}aria-current="page"{% endif %}>Previous cycle</a>
     <a href="{{ url_for('funding.lab', cycle='current', default=default_id) }}" {% if cycle == 'current' %}aria-current="page"{% endif %}>Current cycle</a>
     <a href="{{ url_for('funding.lab', cycle='next', default=default_id) }}" {% if cycle == 'next' %}aria-current="page"{% endif %}>Next cycle</a>
   </nav>
@@ -62,6 +65,27 @@
   {% endif %}
 
   {% if plan.payday and plan.cutoff %}{% include 'cycle_progress.html' %}{% endif %}
+  {% if cycle == 'previous' %}
+  {% if plan.cutoff %}
+  <section>
+    <h2>Previous cycle payments</h2>
+    <p>Read-only review using saved schedules and the latest payment statuses. Funding deadlines after {{ plan.payday }} through {{ plan.cutoff }} are included.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Payment</th><th>Funding deadline</th><th>Due</th><th>Amount</th><th>Status</th></tr></thead>
+      <tbody>
+      {% for row in plan.history %}
+      <tr><td>{{ row.name }}</td><td>{{ row.deadline }}</td><td>{{ row.due_date }}</td>
+        <td class="amount">${{ money(row.sent.amount_cents if row.sent else row.amount_cents) }}</td>
+        <td>{% if row.sent and row.sent.cleared_at %}Posted · matched to bank{% if row.sent.id in plan.posted_ids %} · In Sheets{% endif %}
+        {% elif row.sent %}Sent · awaiting bank posting
+        {% elif row.autopay and not row.remaining and not row.off_account_reserves and not row.conflict and not row.past_due %}Autopay expected
+        {% else %}Needs action{% endif %}</td></tr>
+      {% else %}<tr><td colspan="5">No payments in this cycle.</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+  {% endif %}
+  {% else %}
   {% set lab_view = true %}
   {% include 'account_coverage.html' %}
 
@@ -523,5 +547,6 @@
       refresh();
     }
   </script>
+  {% endif %}
 </body>
 </html>

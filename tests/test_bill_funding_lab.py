@@ -61,6 +61,26 @@ class BillFundingLabTests(unittest.TestCase):
         with self.client.session_transaction() as cookie:
             return cookie["bill_lab_token"]
 
+    def test_previous_cycle_uses_distinct_paydays_and_inclusive_deadline(self):
+        path = self.path + '?cycle=previous'
+        self.assertIn(b"Review the pay calendar", self.client.get(path).data)
+        start, end = self.today - timedelta(days=18), self.today - timedelta(days=4)
+        with session_scope(self.engine) as db:
+            payroll = create_income_source(db, "Second payroll")
+            for day in (start, end):
+                create_official_pay_date(db, payroll.id, day)
+            create_bill(db, "Prior boundary", 100, start, 0)
+            create_bill(db, "Covered by previous", 200, end + timedelta(days=3), 3)
+            create_bill(db, "Later deadline", 300, end + timedelta(days=1), 0)
+        plan = self.plan("previous")
+        self.assertEqual((plan["payday"], plan["cutoff"]), (start, end))
+        self.assertEqual([r["name"] for r in plan["history"]], ["Covered by previous"])
+        page = self.client.get(path).data
+        self.assertIn(b"Covered by previous", page)
+        self.assertNotIn(b"Confirm bill amounts", page)
+        self.assertNotIn(b"Account coverage", page)
+        self.assertEqual(self.client.post(path).status_code, 405)
+
     def test_lab_shows_progress_and_shortfall_without_next_cycle_charges(self):
         page = self.client.get(self.path)
         self.assertIn(b'class="cycle-bar"', page.data)

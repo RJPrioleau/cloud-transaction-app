@@ -57,6 +57,10 @@ def funding_plan(db, cycle, default_id, today=None):
     upcoming = list(db.scalars(select(pay_date).where(pay_date > today).distinct().order_by(pay_date).limit(2)))
     if cycle == "next":
         payday, cutoff = (upcoming + [None, None])[:2]
+    elif cycle == "previous":
+        recent = list(db.scalars(select(pay_date).where(pay_date <= today)
+                                 .distinct().order_by(pay_date.desc()).limit(2)))
+        payday, cutoff = reversed(recent) if len(recent) == 2 else (None, None)
     else:
         payday = db.scalar(select(pay_date).where(pay_date <= today).order_by(pay_date.desc()).limit(1))
         cutoff = upcoming[0] if upcoming else None
@@ -64,7 +68,7 @@ def funding_plan(db, cycle, default_id, today=None):
     plan_month = (payday if cycle == "next" and payday else today).replace(day=1)
     active = list(db.scalars(select(BillSetAside).where(BillSetAside.released_at.is_(None)).order_by(BillSetAside.id)))
     preview = checklist(db, today, window=(payday, cutoff if payday else None),
-                        annual_month=plan_month if annual_account_id else None,
+                        annual_month=plan_month if annual_account_id and cycle != "previous" else None,
                         active_annual_keys={item.bill_key for item in active} if annual_account_id else (),
                         autopay_since=plan_month if cycle == "current" else None)
     accounts = {account.id: account for account in preview["accounts"]}
@@ -89,7 +93,7 @@ def funding_plan(db, cycle, default_id, today=None):
     groups, unassigned = {}, []
     for row in preview["rows"]:
         earlier = row["deadline"] <= payday
-        if earlier and cycle == "next":
+        if earlier and cycle in ("previous", "next"):
             continue
         saved = list(by_bill[row["key"]])
         if row["occurrence_id"] and not row["key"].startswith("bill:"):
@@ -151,7 +155,11 @@ def funding_plan(db, cycle, default_id, today=None):
                 needs_sheets=[payment for payment in cleared if payment.id not in receipts],
                 posted_sheets=[(payment, receipts[payment.id]) for payment in cleared if payment.id in receipts][:20],
                 version=sha256(repr(fingerprint).encode()).hexdigest())
-    plan["coverage"] = account_coverage(plan)
+    if cycle == "previous":
+        plan["history"] = [r for r in preview["rows"] if payday < r["deadline"] <= cutoff
+                           and (r["sent"] or r["amount_cents"])]
+    else:
+        plan["coverage"] = account_coverage(plan)
     return plan
 
 

@@ -2,6 +2,8 @@
 
 Cloud Transaction App is a local Flask application for importing personal bank transaction exports into a Google Sheets budget workbook.
 
+Choose **Previous** on the Dashboard or **Previous cycle** in Bill Pay Lab to review the last pay interval. The Lab lists payments by funding deadline with their latest status. Two distinct saved paydays through today are required.
+
 Dashboard and Bill Pay Lab show cycle progress and account coverage. Check the recorded balance date after an overdraft transfer. Red means obligations exceed the balance. Yellow means the Bill Pay cushion needs replenishing. The displayed replenishment includes any missing cushion. Coverage is read-only and uses saved balances.
 
 In Saved CSV Imports, choose **Mark as duplicate** and check **Remember** to link two bank descriptions and types for that account. Review, edit or remove pairs in **Manage Learned Patterns**. Use **Recheck duplicates** to apply current rules to pending posted rows throughout a saved file.

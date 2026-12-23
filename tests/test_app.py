@@ -60,6 +60,11 @@ class UploadRouteTests(unittest.TestCase):
                 self.assertIn(b'class="' + css_class + b'">1</strong>', current)
             self.assertIn(b"1 still open from earlier funding deadlines", current)
 
+            previous = self.client.get("/?cycle=previous").data
+            self.assertEqual(build.call_args.args[1], "previous")
+            self.assertIn(b"Previous pay cycle", previous)
+            self.assertIn(b"/bills/lab?cycle=previous", previous)
+            self.assertNotIn(b"Next pay cycle preview", previous)
             upcoming = self.client.get("/?cycle=next").data
             self.assertEqual(build.call_args.args[1], "next")
             self.assertIn(b"Next pay cycle preview", upcoming)

@@ -50,8 +50,9 @@
     <h1>Dashboard</h1>
     <section class="panel cycle-panel" aria-labelledby="cycle-heading">
         <div class="cycle-header">
-            <h2 id="cycle-heading">{{ 'Current pay cycle' if cycle == 'current' else 'Next pay cycle preview' }}</h2>
+            <h2 id="cycle-heading">{{ {'previous':'Previous pay cycle', 'current':'Current pay cycle', 'next':'Next pay cycle preview'}[cycle] }}</h2>
             <nav class="cycle-selector" aria-label="Dashboard pay cycle">
+                <a href="{{ url_for('home', cycle='previous') }}" {% if cycle == 'previous' %}aria-current="page"{% endif %}>Previous</a>
                 <a href="{{ url_for('home') }}" {% if cycle == 'current' %}aria-current="page"{% endif %}>Current</a>
                 <a href="{{ url_for('home', cycle='next') }}" {% if cycle == 'next' %}aria-current="page"{% endif %}>Next</a>
             </nav>
@@ -67,6 +68,8 @@
         {% if cycle == 'current' %}
         {% if progress.earlier %}<p>{{ progress.earlier }} still open from earlier funding deadlines in the Lab.
         {% for bill in progress.earlier_bills %}<a href="{{ url_for('funding.lab',_anchor='bill-' ~ bill.key) }}">{{ bill.name }} · {{ bill.due_date }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+        {% elif cycle == 'previous' %}
+        <p>Read-only review using saved schedules and the latest payment statuses.</p>
         {% else %}
         <p><strong>{{ progress.total }}</strong> planned {{ 'payment' if progress.total == 1 else 'payments' }} ·
             <strong>{{ progress.needs_funding }}</strong> expected to need funding</p>
@@ -74,7 +77,7 @@
         {% endif %}
         <a href="{{ url_for('funding.lab', cycle=cycle) }}">Review in Bill Pay Lab</a>
     </section>
-    {% if plan and plan.coverage %}{% include 'account_coverage.html' %}{% endif %}
+    {% if cycle != 'previous' and plan and plan.coverage %}{% include 'account_coverage.html' %}{% endif %}
     <section class="actions" aria-label="Common actions">
         <a class="action" href="{{ url_for('imports.index') }}">
             <strong>Resume a saved CSV</strong><span aria-hidden="true">→</span>

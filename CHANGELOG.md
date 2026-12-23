@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Previous cycle is available on the Dashboard and in Bill Pay Lab for read-only payment review.
+
 - Dashboard and Bill Pay Lab share payment progress, account coverage and replenishment warnings. SoFi Savings (Bill Pay) includes a $100 cushion.
 
 - Saved CSV reviews support opt-in duplicate learning, Manage Learned Patterns and a batch recheck.
