@@ -34,7 +34,7 @@ def annual_savings_account_id(db):
 def annual_monthly_target(row, allocations, month, cutoff, *, forecast_before=0):
     deadline = row["deadline"]
     months = (deadline.year - month.year) * 12 + deadline.month - month.month + 1
-    if months > 12 and deadline > cutoff:
+    if months > row.get("renewal_months", 12) and deadline > cutoff:
         return None
     if deadline <= cutoff:
         return dict(month=month, target=row["renewal_remaining"], contributed=0, due_now=True,
@@ -100,10 +100,14 @@ def funding_plan(db, cycle, default_id, today=None):
         target = row["account_id"] or (saved[0].account_id if saved else
                                       row["sent"].account_id if row["sent"] else default_id)
         if row["annual"] and annual_account_id:
-            target = row["sent"].account_id if row["sent"] else annual_account_id
+            if row["sent"]:
+                target = row["sent"].account_id
+            elif not (row["use_payment_account"] and row["account_id"] and row["deadline"] <= cutoff):
+                target = annual_account_id
         row["earlier"] = earlier
         row["needs_review"] = earlier or row["past_due"]
-        assigned = [item for item in saved if item.account_id == target or (row["annual"] and item.renewal_reserve)]
+        assigned = [item for item in saved if item.account_id == target or (row["annual"] and
+                    (item.renewal_reserve or (row["use_payment_account"] and item.account_id == annual_account_id)))]
         row["off_account_reserves"] = [item for item in assigned if item.account_id != target]
         row["assigned"] = sum(item.amount_cents for item in assigned)
         row["conflict"] = len(assigned) != len(saved)
@@ -181,7 +185,7 @@ def cycle_progress(plan):
                 counts['earlier'] += 1
                 counts['earlier_bills'].append(row)
         elif (payment is None and row.get('autopay') and not row['remaining']
-              and not row['conflict'] and not row['past_due']):
+              and not row.get('off_account_reserves') and not row['conflict'] and not row['past_due']):
             counts['autopay'] += 1
         elif payment is None:
             counts['needs_action'] += 1

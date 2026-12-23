@@ -1,5 +1,6 @@
 {% extends 'import_base.html' %}{% block body %}
 <h1>Saved CSV Imports</h1>
+<a href="{{ url_for('imports.patterns') }}">Manage Learned Patterns</a>
 <h2>Export through today · {{ today }}</h2>
 <p>For each account, include the last confirmed posted date and the two days before it. This three-day overlap catches later activity, even if you export twice today.</p>
 {% if starts %}

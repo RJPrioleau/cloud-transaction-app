@@ -45,6 +45,22 @@ class SubscriptionRecurrenceTests(unittest.TestCase):
         with session_scope(self.engine) as db:
             return configure_schedule(db, db.get(BillOccurrence, self.seed.id), **fields)
 
+    def test_six_month_savings_and_first_direct_renewal(self):
+        from funding_checklist import checklist
+        from bill_funding_lab import annual_monthly_target
+        self.configure(frequency='semiannual', amount_cents=12900, first_out_of_pocket=True)
+        with session_scope(self.engine) as db:
+            month = date(2027, 1, 1)
+            rows = checklist(db, month, window=(month, date(2027, 1, 31)), annual_month=month)['rows']
+            self.assertEqual([r['due_date'] for r in rows[:2]], [date(2027, 1, 31), date(2027, 7, 31)])
+            self.assertFalse(rows[0]['annual'])
+            self.assertTrue(rows[1]['annual'])
+            renewal = dict(rows[1], renewal_remaining=12900)
+            self.assertIsNone(annual_monthly_target(renewal, [], month, month))
+            self.assertEqual(annual_monthly_target(renewal, [], date(2027, 2, 1), month)['target'], 2150)
+        self.assertEqual(list(scheduled_dates(date(2027, 8, 31), 'semiannual',
+                         date(2028, 1, 1), date(2028, 9, 1))), [date(2028, 2, 29), date(2028, 8, 31)])
+
     def test_month_end_and_leap_year_anchors_return_to_original_day(self):
         self.assertEqual(list(scheduled_dates(date(2027, 1, 31), 'monthly', date(2027, 1, 1), date(2027, 5, 1))),
                          [date(2027, 1, 31), date(2027, 2, 28), date(2027, 3, 31), date(2027, 4, 30)])
@@ -156,7 +172,7 @@ class SubscriptionRecurrenceTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             command.downgrade(self.config, '0006_subscription_controls')
         with self.engine.connect() as conn:
-            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0043_one_time_income')
+            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0045_subscription_savings')
             self.assertEqual(conn.scalar(text('SELECT count(*) FROM bill_occurrences')), 12)
 
     def test_new_subscription_entry_can_enable_yearly_recurrence(self):

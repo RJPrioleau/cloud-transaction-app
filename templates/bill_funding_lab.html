@@ -87,7 +87,7 @@
       <form method="post" class="controls">
         <input type="hidden" name="token" value="{{ token }}">
         <input type="hidden" name="version" value="{{ plan.version }}">
-        <label class="field">Main savings for annual bills and yearly subscriptions
+        <label class="field">Main savings for annual bills and six-month or yearly subscriptions
           <select name="annual_account" required>
             <option value="">Choose main savings</option>
             {% for id, account in plan.accounts.items() if account.kind == 'account' %}
@@ -313,13 +313,14 @@
             {% if row.past_due and not row.sent %}<small>Past due. Include if it still needs funding.</small>{% endif %}
             {% if row.conflict %}<small>Release the set-aside in the former destination before funding here.</small>{% endif %}
             {% if row.virtual %}<small>Projected occurrence</small>{% endif %}
+            {% if row.first_out_of_pocket %}<small>First payment out of pocket</small>{% endif %}
             {% if row.confirmed_amount is not none %}<small>Confirmed amount</small>{% endif %}
             {% if row.debt_plan %}
             <small>Lender remaining due ${{ money(row.debt_plan.remaining) }} · Optional extra ${{ money(row.debt_plan.extra) }}</small>
             {% endif %}
             {% if row.fee_cents and not row.sent %}<small>Includes ${{ money(row.fee_cents) }} payment fee</small>{% endif %}
             {% if row.annual_target and not row.sent %}
-            <small>Annual renewal ${{ money(row.amount_cents) }} · ${{ money(row.renewal_remaining) }} still needed for renewal</small>
+            <small>{{ 'Six-month' if row.renewal_months == 6 else 'Annual' }} renewal ${{ money(row.amount_cents) }} · ${{ money(row.renewal_remaining) }} still needed for renewal</small>
             {% for allocation in row.off_account_reserves %}
             <small>${{ money(allocation.amount_cents) }} reserved in {{ plan.accounts[allocation.account_id].name }} for this renewal.</small>
             {% endfor %}
@@ -336,7 +337,7 @@
               <small>{{ 'Renewal funding due this cycle' if row.annual_target.due_now else row.annual_target.month.strftime('%b %Y') + ' target' }}</small>
             {% else %}${{ money(row.amount_cents) }}{% endif %}
           </td><td class="amount">${{ money(row.assigned) }}</td>
-          <td class="amount">{% if row.sent and row.sent.cleared_at %}Cleared{% elif row.sent %}Sent{% elif row.remaining %}${{ money(row.remaining) }}{% elif row.annual_target and row.renewal_remaining %}Monthly target met{% elif row.debt_plan and not row.amount_cents %}No payment planned{% else %}Funded{% endif %}
+          <td class="amount">{% if row.sent and row.sent.cleared_at %}Cleared{% elif row.sent %}Sent{% elif row.remaining %}${{ money(row.remaining) }}{% elif row.off_account_reserves %}Reserved elsewhere{% elif row.annual_target and row.renewal_remaining %}Monthly target met{% elif row.debt_plan and not row.amount_cents %}No payment planned{% else %}Funded{% endif %}
           {% if row.autopay and row.amount_cents and not row.sent %}
             {% if row.adjusted %}
               <small>Different amount · ${{ money(-row.adjusted.movement.amount_cents) }} in Sheets. Review in Actions.</small>

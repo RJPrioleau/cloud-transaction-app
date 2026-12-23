@@ -48,7 +48,13 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
 
     def add(key, name, amount, due, buffer, account_id, basis, virtual=False, confirmed_amount=None,
             occurrence_id=None, debt_link=None, bill_month=None, default_fee=0, annual=False, bill_schedule_id=None,
-            requires_two_withdrawals=False, autopay=False):
+            requires_two_withdrawals=False, autopay=False, subscription=None):
+        interval = 12
+        first_direct = False
+        if subscription:
+            interval = 6 if subscription.frequency == 'semiannual' else 12
+            first_direct = subscription.first_out_of_pocket and due == subscription.anchor_date
+            annual = subscription.frequency in ('semiannual', 'yearly') and not first_direct
         deadline = due - timedelta(days=buffer)
         carried_renewal = annual and (key in active_annual_keys or f'bill:{occurrence_id}' in active_annual_keys)
         overdue_autopay = autopay and autopay_since is not None and autopay_since <= due
@@ -76,6 +82,8 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
             default_fee=default_fee, fee_override=override, fee_cents=fee if
                 (amount if confirmed_amount is None else confirmed_amount) else 0,
             debt_link_id=debt_link.id if debt_link else None, bill_month=bill_month, annual=annual,
+            renewal_months=interval, first_out_of_pocket=first_direct,
+            use_payment_account=bool(subscription and (interval == 6 or subscription.first_out_of_pocket)),
             debt_plan=dict(remaining=cycle_plan.remaining_cents, extra=cycle_plan.extra_cents,
                            revision=cycle_plan.revision) if cycle_plan else None,
             past_due=due < today, funding_overdue=deadline < today))
@@ -103,12 +111,13 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
             basis, confirmed_amount=charge.amount_cents if charge.amount_confirmed_at else None, occurrence_id=charge.id,
             debt_link=plan, bill_month=charge.bill_month, default_fee=setting.default_fee_cents,
             annual=getattr(setting, 'frequency', None) == 'yearly', bill_schedule_id=charge.bill_schedule_id,
+            subscription=subscriptions.get(charge.subscription_schedule_id),
             requires_two_withdrawals=getattr(setting, 'requires_two_withdrawals', False), autopay=setting.autopay)
 
     def dates(schedule, frequency):
         # Funding deadlines, not due dates, define eligibility. Generate far enough
         # beyond payday to include a later bill whose buffer ends before payday.
-        end = annual_cutoff if frequency == 'yearly' else cutoff
+        end = annual_cutoff if frequency in ('semiannual', 'yearly') else cutoff
         ordinal = end.toordinal() + schedule.funding_buffer_days + 1
         if ordinal > date.max.toordinal():
             raise ValueError('The funding window exceeds the supported calendar range.')
@@ -141,7 +150,7 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
             if (schedule.id, due) not in subscription_seen:
                 add(f'subscription:{schedule.id}:{due}', schedule.name, schedule.amount_cents, due,
                     schedule.funding_buffer_days, schedule.payment_account_id, 'Scheduled subscription', virtual=True,
-                    default_fee=schedule.default_fee_cents, annual=schedule.frequency == 'yearly',
+                    default_fee=schedule.default_fee_cents, subscription=schedule,
                     requires_two_withdrawals=schedule.requires_two_withdrawals, autopay=schedule.autopay)
     rows.sort(key=lambda r: (r['past_due'], r['deadline'], r['due_date'], r['name'], r['key']))
     version = sha256(json.dumps(

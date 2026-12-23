@@ -91,7 +91,7 @@ class SubscriptionSchedule(Base):
     """Planning defaults; charges retain their own financial fields."""
     __tablename__ = "subscription_schedules"
     __table_args__ = (
-        CheckConstraint("frequency IN ('monthly','yearly')", name="ck_schedule_frequency"),
+        CheckConstraint("frequency IN ('monthly','semiannual','yearly')", name="ck_schedule_frequency"),
         CheckConstraint("state IN ('active','inactive','covered')", name="ck_schedule_state"),
         CheckConstraint("amount_cents >= 0", name="ck_schedule_amount"),
         CheckConstraint("funding_buffer_days >= 0", name="ck_schedule_buffer"),
@@ -105,6 +105,7 @@ class SubscriptionSchedule(Base):
     amount_cents: Mapped[int] = mapped_column(BigInteger)
     funding_buffer_days: Mapped[int] = mapped_column(Integer)
     payment_account_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("payment_accounts.id", ondelete="RESTRICT"))
+    first_out_of_pocket: Mapped[bool] = mapped_column(Boolean, server_default="0")
     state: Mapped[str] = mapped_column(String(16), default="active")
     covered_by_bill_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("bill_occurrences.id", ondelete="RESTRICT", use_alter=True))
     coverage_label: Mapped[str | None] = mapped_column(String(200))

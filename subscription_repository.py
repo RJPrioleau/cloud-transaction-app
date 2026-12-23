@@ -19,7 +19,7 @@ def schedule_snapshot(schedule):
     return {key: (value.isoformat() if isinstance(value, date) else value)
             for key in ("id", "name", "frequency", "anchor_date", "amount_cents",
                         "funding_buffer_days", "payment_account_id", "state",
-                        "covered_by_bill_id", "coverage_label")
+                        "covered_by_bill_id", "coverage_label", "first_out_of_pocket")
             for value in [getattr(schedule, key)]}
 
 
@@ -59,13 +59,13 @@ def convert_bill_schedule(session, bill, schedule, *, confirmed=False):
 
 def configure_schedule(session, bill, frequency, amount_cents, anchor_date, state="active",
                        coverage_label=None, covered_by_bill_id=None, confirmed=False, today=None,
-                       name=None, funding_buffer_days=None, payment_account_id=_UNSET):
+                       name=None, funding_buffer_days=None, payment_account_id=_UNSET, first_out_of_pocket=None):
     """Opt in explicitly; alter only occurrences dated after today's boundary."""
     today = today or date.today()
     if bill.kind != "subscription":
         raise ValueError("Recurrence applies only to subscriptions.")
-    if frequency not in ("monthly", "yearly"):
-        raise ValueError("Choose Monthly or Yearly recurrence.")
+    if frequency not in ("monthly", "semiannual", "yearly"):
+        raise ValueError("Choose Monthly, Every six months or Yearly recurrence.")
     if state not in ("active", "inactive", "covered"):
         raise ValueError("Choose Active, Inactive, or Covered.")
     if not confirmed:
@@ -93,6 +93,8 @@ def configure_schedule(session, bill, frequency, amount_cents, anchor_date, stat
     if schedule is None:
         schedule = SubscriptionSchedule(default_fee_cents=bill.default_fee_cents, autopay=bill.autopay)
         session.add(schedule)
+    if frequency == "monthly" or first_out_of_pocket is not None:
+        schedule.first_out_of_pocket = frequency != "monthly" and bool(first_out_of_pocket)
     schedule.name, schedule.frequency, schedule.anchor_date = name.strip(), frequency, anchor_date
     schedule.amount_cents, schedule.funding_buffer_days = amount_cents, funding_buffer_days
     schedule.payment_account_id = payment_account_id

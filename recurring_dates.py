@@ -5,9 +5,9 @@ from datetime import date
 
 def scheduled_dates(anchor, frequency, start, end, *, due_day=None):
     """Yield dates in [start, end), always calculated from the original anchor."""
-    if frequency not in ("monthly", "yearly"):
-        raise ValueError("Choose Monthly or Yearly recurrence.")
-    step = 1 if frequency == "monthly" else 12
+    step = {"monthly": 1, "semiannual": 6, "yearly": 12}.get(frequency)
+    if not step:
+        raise ValueError("Choose Monthly, Every six months or Yearly recurrence.")
     first_month = anchor.year * 12 + anchor.month - 1
     start_month = start.year * 12 + start.month - 1
     index = max(0, (start_month - first_month) // step)

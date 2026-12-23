@@ -2,6 +2,10 @@
 
 Cloud Transaction App is a local Flask application for importing personal bank transaction exports into a Google Sheets budget workbook.
 
+In Saved CSV Imports, choose **Mark as duplicate** and check **Remember** to link two bank descriptions and types for that account. Review, edit or remove pairs in **Manage Learned Patterns**. Use **Recheck duplicates** to apply current rules to pending posted rows throughout a saved file.
+
+Subscriptions can repeat monthly, every six months or yearly. Select **Pay the first charge out of pocket** in Recurrence settings to leave that payment in the normal cycle and save gradually for the following renewal.
+
 For routine imports, use the date range shown for each account on Saved CSV Imports. Export through today, starting two days before the last confirmed posted date for three days of overlap. For example, after confirming December 14, start on December 12. Confirm the posted balance at download time, even during the day. Exact reviewed duplicates are skipped and pending bank charges wait until they post.
 
 ## Adding a debt

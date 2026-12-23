@@ -17,7 +17,9 @@ from category_rules import category_choices, load_rules
 from bill_funding_lab import apply_csv_bill, csv_bill_choices, funding_plan
 from database import create_database_engine, session_scope
 from import_models import ImportBatch, ImportRow, ImportMovement, ImportEffect, RoundupRouting, StatementBalance
-from import_repository import (save_import, evidence, review_row, manual_anchors, apply_row,
+from import_models import DuplicatePattern
+from import_repository import (save_import, evidence, review_row, manual_anchors, apply_row, save_pattern,
+                               lock_reviews, skip_exact_duplicates, potential_duplicate_ids,
                                apply_selected, add_roundup_routing, cross_date_options,
                                reopen_review, reopenable_effects, can_correct_transfer)
 from movement_review import MAX_BYTES, identify_file_account
@@ -240,6 +242,42 @@ def index():
         engine.dispose()
 
 
+@imports.route('/patterns', methods=['GET', 'POST'])
+def patterns():
+    token = form_token()
+    if request.method == 'POST' and not valid_token(token):
+        return 'Form expired. Reopen learned patterns.', 400
+    engine = create_database_engine(current_app.config.get('DATABASE_URL'))
+    try:
+        with session_scope(engine) as db:
+            if request.method == 'POST':
+                lock_reviews(db)
+                pattern = db.get(DuplicatePattern, request.form.get('pattern_id', ''))
+                if not pattern or request.form.get('revision') != sha256(pattern.pair.encode()).hexdigest():
+                    return 'Pattern changed. Refresh before editing.', 409
+                action = request.form.get('action')
+                if action == 'remove':
+                    db.delete(pattern)
+                elif action == 'edit':
+                    sides = [{field: request.form.get(field + suffix, '').strip()
+                              for field in ('description', 'type')} for suffix in ('0', '1')]
+                    save_pattern(db, pattern.account_id, *sides, existing=pattern)
+                else:
+                    abort(400)
+                session.pop('saved_import_token', None)
+                return redirect(url_for('imports.patterns'), code=303)
+            entries = [(p.id, name, json.loads(p.pair), sha256(p.pair.encode()).hexdigest())
+                       for p, name in db.execute(select(DuplicatePattern, PaymentAccount.name)
+                           .join(PaymentAccount).order_by(PaymentAccount.name, DuplicatePattern.pair))]
+        return render_template('duplicate_patterns.html', entries=entries, token=token)
+    except ValueError as error:
+        return str(error), 400
+    except SQLAlchemyError as error:
+        return unavailable(error)
+    finally:
+        engine.dispose()
+
+
 @imports.route('/saved/<batch_id>',methods=['GET','POST'])
 def batch(batch_id):
     token = form_token()
@@ -253,18 +291,24 @@ def batch(batch_id):
         return 'Choose a valid review page.',400
     engine = create_database_engine(current_app.config.get('DATABASE_URL'))
     error,status,results = None,200,[]
+    rechecked = None
     try:
         if request.method == 'POST':
             try:
                 with session_scope(engine) as db:
-                    if db.get(ImportBatch,batch_id) is None:
+                    saved = db.get(ImportBatch,batch_id)
+                    if saved is None:
                         abort(404)
                     try:
                         ids = [int(value) for value in request.form.getlist('row_ids')]
                     except ValueError:
                         raise ValueError('Select valid rows from this import.') from None
-                    results = apply_selected(db,batch_id,ids,versions(),
-                        confirmed=request.form.get('confirm_apply')=='yes', protected_ack=request.form.get('protected_ack')=='yes')
+                    if request.form.get('recheck_duplicates') == 'yes':
+                        lock_reviews(db)
+                        rechecked = skip_exact_duplicates(db, saved)
+                    else:
+                        results = apply_selected(db,batch_id,ids,versions(),
+                            confirmed=request.form.get('confirm_apply')=='yes', protected_ack=request.form.get('protected_ack')=='yes')
                 session.pop('saved_import_token',None)
                 token = form_token()
             except ValueError as invalid:
@@ -283,14 +327,15 @@ def batch(batch_id):
             source=db.get(PaymentAccount,saved.account_id)
             rows=list(db.scalars(select(ImportRow).where(ImportRow.batch_id==batch_id)
                       .order_by(ImportRow.row_number).offset((page-1)*50).limit(50)))
-            entries=[dict(row=row,item=evidence(row)) for row in rows]
+            potential = potential_duplicate_ids(db, saved, rows)
+            entries=[dict(row=row, item=evidence(row), potential=row.id in potential) for row in rows]
             statement_confirmed = db.scalar(select(StatementBalance.id).where(
                 StatementBalance.batch_id == batch_id)) is not None
             original_row = aliased(ImportRow)
             duplicates = db.execute(select(ImportRow, original_row)
                 .join(original_row, original_row.id == ImportRow.duplicate_of_id)
                 .where(ImportRow.batch_id == batch_id).order_by(ImportRow.row_number))
-            skipped = [(row, evidence(row), original) for row, original in duplicates
+            skipped = [(row, evidence(row), original, json.loads(row.decision_json).get('pattern_id')) for row, original in duplicates
                        if json.loads(row.decision_json or '{}').get('automatic')]
             total=db.scalar(select(func.count()).select_from(ImportRow).where(ImportRow.batch_id==batch_id))
             pending=db.scalar(select(func.count()).select_from(ImportRow).where(
@@ -306,7 +351,7 @@ def batch(batch_id):
             complete_numbers = {number for number, _ in complete}
             balances=latest_balances(db)
         return render_template('import_batch.html',statement_confirmed=statement_confirmed,saved=saved,source=source,entries=entries,total=total,pending=pending,skipped=skipped,
-            ready_count=len(ready_ids), posted_count=len(complete), ready_ids=ready_ids,
+            ready_count=len(ready_ids), posted_count=len(complete), ready_ids=ready_ids, rechecked=rechecked,
             complete_numbers=complete_numbers, sheet_status_error=sheet_status_error, focus_row=focus_row,
             page=page,balances=balances,accounts=accounts,token=token,error=error,results=results,money=money),status
     except SQLAlchemyError as error:
@@ -531,6 +576,7 @@ def row(batch_id,row_id):
                                 raise ValueError("Refresh the movement and review the affected balances.")
                         choices={key.removeprefix('same_day_'):value for key,value in request.form.items() if key.startswith('same_day_')}
                         apply_row(db,row_id,action=action,target_id=target,counterparty_id=counterpart,
+                            remember_pattern=request.form.get('remember_pattern') == 'yes',
                             same_day=choices,expected_versions=versions(),distinct=request.form.get('distinct')=='yes',
                             protected_ack=request.form.get('protected_ack')=='yes',confirmed=statement_only or request.form.get('confirm_apply')=='yes',
                             classification=request.form.get('classification','auto'),external_confirm=request.form.get('external_confirm')=='yes')

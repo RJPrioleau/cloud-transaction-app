@@ -1,0 +1,22 @@
+{% extends 'import_base.html' %}
+{% block title %}Manage Learned Patterns{% endblock %}
+{% block body %}
+<a href="{{ url_for('imports.index') }}">Saved CSV Imports</a>
+<h1>Manage Learned Patterns</h1>
+<p>Both directions match exactly within the account shown. The date, signed amount and reported balance must also match uniquely. Changes affect future checks only.</p>
+{% for id, name, sides, revision in entries %}
+<form method="post">
+  <fieldset><legend>{{ name }}</legend>
+  <input type="hidden" name="token" value="{{ token }}">
+  <input type="hidden" name="pattern_id" value="{{ id }}">
+  <input type="hidden" name="revision" value="{{ revision }}">
+  {% for description, kind in sides %}
+  <label>Description {{ loop.index }} <input size="42" required name="description{{ loop.index0 }}" value="{{ description }}"></label>
+  <label>Bank type {{ loop.index }} <input required name="type{{ loop.index0 }}" value="{{ kind }}"></label>
+  {% endfor %}
+  <button name="action" value="edit">Save changes</button>
+  <button name="action" value="remove" formnovalidate onclick="return confirm('Remove this learned pattern?')">Remove pattern</button>
+  </fieldset>
+</form>
+{% else %}<p>No learned patterns yet. Select Remember when marking a duplicate in movement review.</p>{% endfor %}
+{% endblock %}

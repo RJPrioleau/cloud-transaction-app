@@ -508,7 +508,7 @@ class MonthlyBillTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             command.downgrade(self.config, '0007_subscription_schedules')
         with self.engine.connect() as conn:
-            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0043_one_time_income')
+            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0045_subscription_savings')
 
     def test_migration_preserves_old_columns_and_starts_unconfirmed(self):
         command.downgrade(self.config, '0007_subscription_schedules')

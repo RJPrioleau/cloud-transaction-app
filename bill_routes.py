@@ -590,6 +590,7 @@ def recurrence(bill_id):
                         raise ValueError("Funding buffer must be a nonnegative whole number.") from None
                     configure_schedule(db, record, request.form.get("frequency"),
                                        parse_net_cents(request.form.get("amount", "")), anchor,
+                                       first_out_of_pocket=request.form.get("first_out_of_pocket") == "yes",
                                        state=request.form.get("state", "active"),
                                        coverage_label=request.form.get("coverage_label"),
                                        covered_by_bill_id=request.form.get("covered_by_bill_id") or None,
@@ -609,6 +610,7 @@ def recurrence(bill_id):
             accounts = list_accounts(db)
         values = request.form if request.method == "POST" else dict(
             frequency=saved.frequency if saved else "monthly", state=saved.state if saved else record.subscription_state,
+            first_out_of_pocket="yes" if saved and saved.first_out_of_pocket else "",
             amount=net_amount_text(saved.amount_cents if saved else record.amount_cents),
             anchor_date=(saved.anchor_date if saved else record.due_date).isoformat(),
             coverage_label=(saved.coverage_label if saved else record.coverage_label) or "",

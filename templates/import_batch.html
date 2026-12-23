@@ -1,12 +1,21 @@
 {% extends 'import_base.html' %}{% block title %}Review {{ saved.filename }}{% endblock %}{% block body %}
 <h1>{{ saved.filename }}</h1><p><strong>{{ source.name }}</strong> · {{ total }} saved rows</p>
 {% if sheet_status_error %}<p role="alert">{{ sheet_status_error }}</p>{% else %}{% include 'import_progress.html' %}{% endif %}
+{% if rechecked is not none %}<p role="status">Rechecked this import. Newly skipped duplicates: {{ rechecked }}.</p>{% endif %}
+{% if pending %}
+<form method="post">
+  <input type="hidden" name="token" value="{{ token }}">
+  <button name="recheck_duplicates" value="yes">Recheck duplicates</button>
+  Skip unique matches across this entire import. Potential duplicates stay pending for review.
+</form>
+{% endif %}
 {% if skipped %}
 <details>
-  <summary>Automatically skipped {{ skipped|length }} exact duplicate{{ 's' if skipped|length != 1 }} · View matches</summary>
-  <p>These rows have no additional balance effects or Sheets entries.</p>
-  <ul>{% for row,item,original in skipped %}
+  <summary>Automatically skipped {{ skipped|length }} {% if not skipped|selectattr('3')|list %}exact {% endif %}duplicate{{ 's' if skipped|length != 1 }} · View matches</summary>
+  <p>These rows have no additional balance effects or Sheets entries. Bank type and amount formatting may differ.</p>
+  <ul>{% for row,item,original,pattern_id in skipped %}
     <li>Row {{ row.row_number }} · {{ item.date }} · {{ item.description }} · {{ money(item.amount) }} · Balance {{ money(item.reported_balance) }}
+      {% if pattern_id %}<strong>Learned pattern</strong> · <a href="{{ url_for('imports.patterns') }}">Manage patterns</a>{% endif %}
       <a href="{{ url_for('imports.row',batch_id=original.batch_id,row_id=original.id) }}">View original row {{ original.row_number }}</a></li>
   {% endfor %}</ul>
 </details>
@@ -26,6 +35,7 @@
   <td>{{ item.description }}</td><td>{{ money(item.amount) }}<br>Reported: {{ money(item.reported_balance) }}</td>
   <td>
     {% if not item.posted %}<span class="import-status">{{ item.status }} · Excluded</span>
+    {% elif entry.potential %}<span class="import-status review">Potential duplicate</span>
     {% elif row.state == 'pending' %}<span class="import-status review">Needs review</span>
     {% elif row.id in ready_ids %}<span class="import-status ready">Ready for Sheets</span>
     {% elif row.row_number in complete_numbers %}<span class="import-status posted">In Sheets</span>

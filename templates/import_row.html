@@ -199,6 +199,8 @@
     <option value="{{ duplicate.id }}" {% if values.get('duplicate_id')==duplicate.id|string %}selected{% endif %}>CSV row {{ duplicate.row_number }} · {{ original.date }} · {{ original.description }} · {{ money(original.amount) }} · Reported balance {{ money(original.reported_balance) }}</option>
     {% endfor %}</select>
   </label>
+  <label><input type="checkbox" name="remember_pattern" value="yes"> Remember this description and bank type pair for this account</label>
+  <p>Future unique matches with the same date, signed amount and running balance will be skipped automatically.</p>
   <div id="duplicate_id-comparisons">
     {% for duplicate in view.duplicates %}
     {% set fields = comparisons[duplicate.id] %}

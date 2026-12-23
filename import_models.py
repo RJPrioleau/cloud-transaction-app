@@ -12,6 +12,14 @@ def utc_now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+class DuplicatePattern(Base):
+    __tablename__ = 'duplicate_patterns'
+    __table_args__ = (UniqueConstraint('account_id', 'pair', name='uq_duplicate_pair'),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    account_id: Mapped[str] = mapped_column(String(36), ForeignKey('payment_accounts.id'))
+    pair: Mapped[str] = mapped_column(Text)
+
+
 class ImportBatch(Base):
     __tablename__ = 'import_batches'
     __table_args__ = (UniqueConstraint('account_id', 'file_digest', name='uq_import_account_file'),)

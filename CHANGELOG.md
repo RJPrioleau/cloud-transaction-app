@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Saved CSV reviews support opt-in duplicate learning, Manage Learned Patterns and a batch recheck.
+- Subscriptions support six-month renewals and an optional out-of-pocket first charge before gradual savings begin.
+
+- Saved CSV imports recognize unique duplicate transactions across bank type and amount formatting changes. The batch list flags potential duplicates for review.
+
 - Review payments from another account and optionally update the future payment account. Earlier open bills link directly to the Lab, where autopay and funding status appear separately.
 
 - Confirmed statements carry through movement review, Sheets and Lab withdrawal matching. Dashboard and Bill Pay Lab show a compact completion message for cleared and posted cycles.

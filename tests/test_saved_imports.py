@@ -334,6 +334,72 @@ class SavedImportTests(unittest.TestCase):
         self.apply(changed[0],action='movement',target_id=applied.movement_id)
         self.assertEqual(self.amounts()[self.account.id],9000)
 
+    def test_pattern_is_opt_in_reversible_and_account_specific(self):
+        _, first = self.save([bank_row('Original')])
+        self.apply(first[0])
+        _, changed = self.save([bank_row('Updated', kind='OTHER')])
+        self.apply(changed[0], action='duplicate', target_id=first[0].id, remember_pattern=True)
+        _, later = self.save([bank_row('Updated', kind='OTHER'), bank_row('New', '-1')])
+        self.assertEqual(later[0].duplicate_of_id, first[0].id)
+        self.confirm_export(later[1])
+        page = self.client.get(f'/imports/saved/{later[0].batch_id}')
+        self.assertIn(b'Learned pattern', page.data)
+        _, reverse = self.save([bank_row('Updated', '-4.00', kind='OTHER', day='2026-01-12')])
+        self.apply(reverse[0])
+        _, opposite = self.save([bank_row('Original', '-4.00', day='2026-01-12')])
+        self.assertEqual(opposite[0].duplicate_of_id, reverse[0].id)
+        different = bank_row('Updated', kind='OTHER')
+        different[4] = '99.99'
+        _, changed_balance = self.save([different])
+        self.assertEqual(changed_balance[0].state, 'pending')
+        _, other = self.save([bank_row('Updated', kind='OTHER')], account=self.savings)
+        self.assertEqual(other[0].state, 'pending')
+        _, mismatch = self.save([bank_row('Updated', kind='ACH')])
+        self.assertEqual(mismatch[0].state, 'pending')
+        path = '/imports/patterns'
+        for action in ('edit', 'remove'):
+            page = self.client.get(path).get_data(as_text=True)
+            fields = dict(re.findall(r'name="(token|pattern_id|revision)" value="([^"]+)"', page))
+            fields.update(action=action, description0='Original', type0='WITHDRAWAL',
+                          description1='Edited', type1='OTHER')
+            self.assertEqual(self.client.post(path, data=fields).status_code, 303)
+            if action == 'edit':
+                self.assertIn(b'Edited', self.client.get(path).data)
+        self.assertIn(b'No learned patterns', self.client.get(path).data)
+        _, after = self.save([bank_row('Edited', kind='OTHER')])
+        self.assertEqual(after[0].state, 'pending')
+
+    def test_recheck_existing_batch_only_skips_unique_matches(self):
+        _, original = self.save([bank_row('Payroll', '10.00', kind='DIRECT_DEPOSIT')])
+        batch, rows = self.save([bank_row('Payroll', '10', kind='ACH'), bank_row('Other')])
+        self.apply(original[0])
+        # Simulate a balance confirmed before the updated matcher was installed.
+        with patch('statement_repository.skip_exact_duplicates'):
+            self.confirm_export(rows[0])
+        before = self.amounts()
+        path = f'/imports/saved/{batch.id}'
+        self.assertIn(b'Potential duplicate', self.client.get(path).data)
+        for count in (1, 0):
+            response = self.client.post(path, data=dict(token=self.token(path), recheck_duplicates='yes'))
+            self.assertIn(f'Newly skipped duplicates: {count}'.encode(), response.data)
+        with session_scope(self.engine) as db:
+            self.assertEqual(db.get(ImportRow, rows[0].id).duplicate_of_id, original[0].id)
+            self.assertEqual(db.get(ImportRow, rows[1].id).state, 'pending')
+        self.assertEqual(before, self.amounts())
+
+    def test_bank_type_and_decimal_format_can_change_across_exports(self):
+        _, first = self.save([bank_row('Payroll', '10.00', kind='DIRECT_DEPOSIT')])
+        self.apply(first[0])
+        before = self.amounts()
+        for amount, kind in [('10.00', 'ACH'), ('10.0', 'DIRECT_DEPOSIT'), ('10', 'ACH')]:
+            _, rows = self.save([bank_row('Payroll', amount, kind=kind)])
+            self.assertEqual(rows[0].duplicate_of_id, first[0].id)
+            self.assertEqual(evidence(rows[0])['type'], kind)
+        self.assertEqual(before, self.amounts())
+        _, repeated = self.save([bank_row('Payroll', '10.00', kind='DIRECT_DEPOSIT'),
+                                 bank_row('Payroll', '10.0', kind='ACH')])
+        self.assertEqual([r.state for r in repeated], ['pending', 'pending'])
+
     def test_exact_overlap_skips_but_changed_description_requires_decision(self):
         _,first=self.save([bank_row('Merchant')])
         self.apply(first[0])
@@ -348,6 +414,8 @@ class SavedImportTests(unittest.TestCase):
             self.apply(overlap[0])
         _,changed=self.save([bank_row('Revised merchant text')])
         self.confirm_export(changed[0])
+        page = self.client.get(f'/imports/saved/{changed[0].batch_id}')
+        self.assertIn(b'Potential duplicate', page.data)
         page = self.client.get(f'/imports/saved/{changed[0].batch_id}/rows/{changed[0].id}')
         self.assertIn(b'5 of 6 fields match', page.data)
         self.assertIn(b'>Different</strong>', page.data)

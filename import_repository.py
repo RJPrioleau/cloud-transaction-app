@@ -9,7 +9,7 @@ from sqlalchemy import select, update, union, or_
 
 from account_models import AccountBalance, AccountTransfer, PaymentAccount
 from account_repository import latest_balances, record_balance
-from import_models import (ImportBatch, ImportRow, ImportMovement, ImportEffect, ImportReviewReopen,
+from import_models import (DuplicatePattern, ImportBatch, ImportRow, ImportMovement, ImportEffect, ImportReviewReopen,
                            RoundupRouting, SavedImportSheetPost, utc_now)
 from bill_funding_models import BillClearanceUndo, SentBillPayment
 from income_models import IncomeDeposit
@@ -56,21 +56,41 @@ def save_import(db, account, filename, content):
     return batch, True
 
 
+def pattern_pair(left, right):
+    return json.dumps(sorted([[item['description'], item['type']] for item in (left, right)]))
+
+
+def save_pattern(db, account_id, left, right, existing=None):
+    if any(not item[field].strip() for item in (left, right) for field in ('description', 'type')):
+        raise ValueError('Both descriptions and bank types are required.')
+    if left['description'] == right['description']:
+        raise ValueError('Matching descriptions already allow different bank types. Leave Remember unchecked.')
+    pair = pattern_pair(left, right)
+    prior = db.scalar(select(DuplicatePattern).filter_by(account_id=account_id, pair=pair))
+    if prior and existing and prior.id != existing.id:
+        raise ValueError('That pattern already exists.')
+    if existing:
+        existing.pair = pair
+    elif not prior:
+        db.add(DuplicatePattern(account_id=account_id, pair=pair))
+
+
 def skip_exact_duplicates(db, batch):
-    """Called under the review lock. Only row position can differ across exports."""
+    """Under the review lock, match unique posted evidence across exports."""
     incoming, reviewed = defaultdict(list), defaultdict(list)
-    fingerprints = select(ImportRow.fingerprint).where(
-        ImportRow.batch_id == batch.id, ImportRow.state == 'pending', ImportRow.bank_posted.is_(True))
+    skipped = 0
+    patterns = {p.pair: p.id for p in db.scalars(select(DuplicatePattern).filter_by(account_id=batch.account_id))}
+    # Earlier fingerprints include the bank type, which can change between exports.
     rows = db.scalars(select(ImportRow).join(ImportBatch, ImportBatch.id == ImportRow.batch_id).where(
-        ImportBatch.account_id == batch.account_id, ImportRow.fingerprint.in_(fingerprints),
+        ImportBatch.account_id == batch.account_id,
+        or_(ImportRow.batch_id == batch.id, ImportRow.state.in_(('applied', 'included', 'matched'))),
         ImportRow.bank_posted.is_(True)))
     for row in rows:
         item = json.loads(row.evidence_json)
-        item.pop('row_number', None)
-        if (item['issues'] or not item['date'] or item['date'] > date.today().isoformat()
+        if (not item['date'] or item['date'] > date.today().isoformat()
                 or item['reported_balance'] is None or item['amount'] is None):
             continue
-        key = json.dumps(item, sort_keys=True)
+        key = (item['date'], item['amount'], item['reported_balance'])
         if row.batch_id == batch.id:
             incoming[key].append(row)
         elif row.state in ('applied', 'included', 'matched'):
@@ -78,14 +98,58 @@ def skip_exact_duplicates(db, batch):
     reopened = set(db.scalars(select(ImportReviewReopen.row_id).join(ImportRow)
                               .where(ImportRow.batch_id == batch.id)))
     for key, copies in incoming.items():
-        if copies[0].id in reopened:
-            continue
         if len(copies) != 1 or len(reviewed[key]) != 1 or copies[0].state != 'pending':
             continue
         original = reviewed[key][0]
+        if copies[0].id in reopened:
+            continue
+        current, previous = evidence(copies[0]), evidence(original)
+        if any(item['issues'] or item.get('type_conflict') or item.get('invalid_posted_date')
+               for item in (current, previous)):
+            continue
+        details = dict(action='duplicate', automatic=True)
+        if current['description'] != previous['description']:
+            pair = pattern_pair(current, previous)
+            if pair not in patterns:
+                continue
+            details.update(pattern_id=patterns[pair], learned_pair=json.loads(pair))
+            current.pop('description')
+            previous.pop('description')
+        # Ignore only presentation differences and bank classification. Keep both
+        # original CSV records intact for review and retain posted-date checks.
+        for item in (current, previous):
+            for field in ('row_number', 'raw_amount', 'type'):
+                item.pop(field, None)
+        if current != previous:
+            continue
         movement = db.get(ImportMovement, original.movement_id)
-        _finish(copies[0], 'duplicate', movement, dict(action='duplicate', automatic=True), original)
+        _finish(copies[0], 'duplicate', movement, details, original)
+        skipped += 1
     db.flush()
+    return skipped
+
+
+def potential_duplicate_ids(db, batch, rows):
+    """Check a page against the same two candidate sources as individual review."""
+    pending = [r for r in rows if r.state == 'pending' and r.bank_posted]
+    if not pending:
+        return set()
+    dates = {evidence(r)['date'] for r in pending}
+    candidates = db.execute(select(ImportRow, ImportMovement.movement_date, ImportMovement.amount_cents)
+        .join(ImportBatch, ImportBatch.id == ImportRow.batch_id)
+        .join(ImportMovement, ImportMovement.id == ImportRow.movement_id)
+        .where(ImportBatch.account_id == batch.account_id,
+               ImportRow.state.in_(('applied', 'included', 'matched')),
+               or_(ImportRow.fingerprint.in_([r.fingerprint for r in pending]),
+                   ImportMovement.movement_date.in_(dates))))
+    fingerprints, postings = set(), set()
+    for other, day, cents in candidates:
+        fingerprints.add(other.fingerprint)
+        amount = evidence(other)['amount']
+        if other.batch_id != batch.id and amount is not None and cents in (amount, abs(amount)):
+            postings.add((day, amount))
+    return {r.id for r in pending if r.fingerprint in fingerprints
+            or (evidence(r)['date'], evidence(r)['amount']) in postings}
 
 
 def add_roundup_routing(db, account_id, effective_date, confirmed=False):
@@ -312,7 +376,10 @@ def reopen_review(db, row, *, confirmed=False):
 
 def apply_row(db, row_id, *, action='new', target_id=None, counterparty_id=None,
               same_day=None, expected_versions=None, distinct=False, protected_ack=False,
-              confirmed=False, today=None, classification='auto', external_confirm=False):
+              confirmed=False, today=None, classification='auto', external_confirm=False,
+              remember_pattern=False):
+    if remember_pattern and action != 'duplicate':
+        raise ValueError('Select Mark as duplicate to remember a pattern.')
     if not confirmed:
         raise ValueError('Confirm the review before saving decisions or updating balances.')
     lock_reviews(db)
@@ -363,6 +430,9 @@ def apply_row(db, row_id, *, action='new', target_id=None, counterparty_id=None,
         if duplicate is None:
             raise ValueError('Choose a previously reviewed row with this same account, date, and signed amount.')
         movement = db.get(ImportMovement, duplicate.movement_id) if duplicate.movement_id else None
+        if remember_pattern:
+            save_pattern(db, view['batch'].account_id, evidence(duplicate), evidence(row))
+            details['remember_pattern'] = True
         _finish(row, 'duplicate', movement, details, duplicate)
         db.flush()
         return row
