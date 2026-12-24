@@ -17,6 +17,21 @@ class HybridTests(unittest.TestCase):
         self.settings = dict(start='2026-12', base=2000, extra=500, overrides={'2026-12':0, '2027-01':3000})
         self.debts = [debt('a', 1200), debt('b', 9000)]
 
+    def test_directed_rollover_is_one_payment_without_increasing_budget(self):
+        from hybrid_plan import scheduled_rollover, rollover_plan
+        settings = dict(start='2027-01', base=27254, extra=0, overrides={},
+                        biweekly_rollovers={'b': dict(first='2027-01-06', cents=2661, source_name='Paid debt')})
+        self.assertEqual(scheduled_rollover(settings, 'b', date(2026, 12, 1)), 0)
+        self.assertEqual(scheduled_rollover(settings, 'b', date(2027, 3, 1)), 7983)
+        first = project([debt('b', 152600, 25433)], settings)['schedule'][0]
+        row = first['by_id']['b']
+        self.assertEqual((first['shortfall'], row['payment_cents'], row['rollover'], row['added']),
+                         (3501, 30755, 5322, 0))
+        settings['posted'] = {'b': [dict(day='2027-01-04', amount=30755)]}
+        planned = rollover_plan(settings, 'b', date(2027, 1, 1), 25433, None)
+        self.assertEqual((planned['remaining'], planned['rollover']), (0, 0))
+        self.assertEqual(project([debt('b', 100000, 25433)], settings)['schedule'][0]['payment_cents'], 30755)
+
     def test_monthly_minimum_after_partial_payment_and_reset(self):
         self.settings['posted']={'b':[dict(day='2026-12-03', amount=550)]}
         self.settings['minimums']={'2026-12':{'b':900}}

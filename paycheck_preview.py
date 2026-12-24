@@ -74,8 +74,12 @@ def paycheck_preview(db, today=None, days=90):
                  for row in forecast["rows"]]
 
     settled = set()
+    manual_due = {}
     for payment in db.scalars(select(SentBillPayment).where(SentBillPayment.voided_at.is_(None))):
-        settled.update(payment_keys(payment))
+        if payment.manual_extra_cents and payment.cleared_at:
+            manual_due.update({key: payment.manual_extra_cents for key in payment_keys(payment)})
+        else:
+            settled.update(payment_keys(payment))
     by_bill, reserved = defaultdict(list), defaultdict(int)
     for item in db.scalars(select(BillSetAside).where(BillSetAside.released_at.is_(None))):
         by_bill[item.bill_key].append(item)
@@ -100,6 +104,7 @@ def paycheck_preview(db, today=None, days=90):
         amount = bill["confirmed_amount"]
         if amount is None:
             amount = bill["amount_cents"]
+        amount = manual_due.get(bill["key"], amount)
         remaining = max(0, amount - assigned)
         conflict = len(assigned_items) != len(saved)
         if remaining or conflict:

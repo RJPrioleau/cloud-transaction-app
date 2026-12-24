@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Bill Pay Lab accepts optional extras for unsent linked debts in Current and Next as soon as they appear, including future billing months.
+
+- Dashboard and Bill Pay Lab show separate Autopay and manual payment steps for linked debts. Matching Autopay preserves the manual reserve. Each withdrawal has its own clearance and Sheets receipt.
+
+- Saved biweekly rollovers combine into one monthly target payment in Bill Pay Lab, debt planning and monthly setup. Voluntary extras remain separate.
+
 - Previous cycle is available on the Dashboard and in Bill Pay Lab for read-only payment review.
 
 - Dashboard and Bill Pay Lab share payment progress, account coverage and replenishment warnings. SoFi Savings (Bill Pay) includes a $100 cushion.

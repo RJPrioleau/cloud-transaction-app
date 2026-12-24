@@ -41,6 +41,16 @@
     tr:target,li:target {outline:2px solid var(--accent);outline-offset:-2px;scroll-margin:2rem}
     .autopay-label {color:#a8cdbc;font-size:.8rem;font-weight:600}
     td.date {white-space:nowrap}
+    .bill-info { min-width:17rem; line-height:1.45; }
+    .bill-info > label { font-weight:700; }
+    .bill-info > small { margin-top:.25rem; }
+    .bill-breakdown { margin:.45rem 0; font-size:.9rem; max-width:24rem; }
+    .bill-breakdown div { display:flex; justify-content:space-between; gap:1rem; padding:.15rem 0; }
+    .bill-breakdown dd { margin:0; font-weight:650; white-space:nowrap; }
+    .bill-breakdown .subtotal { border-top:1px solid var(--border); margin-top:.22rem; padding-top:.35rem; color:#a8cdbc; }
+    .bill-info .bill-hint { color:var(--warning-text); font-size:.86rem; }
+    .bill-info .reserve-help { margin:.35rem 0; font-size:.88rem; }
+    .reserve-help summary { cursor:pointer; }
   </style>
 </head>
 <body>
@@ -132,10 +142,12 @@
         <input type="hidden" name="version" value="{{ plan.version }}">
         <input type="hidden" name="bill_key" value="{{ row.key }}">
         <label class="field">Lender remaining due ($)
-          <input name="remaining_due" {% if row.debt_plan and row.debt_plan.hybrid %}readonly{% endif %} inputmode="decimal" value="{{ money(row.debt_plan.remaining) if row.debt_plan else '' }}" required>
+          <input name="remaining_due" {% if row.debt_plan and row.debt_plan.hybrid %}readonly{% endif %} inputmode="decimal" value="{{ money(row.lender_due) }}" required>
         </label>
-        <label class="field">Optional extra ($)
-          <input name="optional_extra" inputmode="decimal" value="{{ money(row.debt_plan.extra) if row.debt_plan else '' }}">
+        <label class="field">Optional extra ($) · {{ row.bill_month.strftime('%B %Y') }}
+          {% if row.debt_plan and row.debt_plan.rollover %}<small>Enter only the extra you want to add. The ${{ money(row.debt_plan.rollover) }} rollover is already included.</small>{% endif %}
+          <input name="optional_extra" inputmode="decimal" value="{{ money(row.debt_plan.extra) if row.debt_plan else '' }}" placeholder="0.00">
+          <small>Enter 0 to remove this month’s optional extra. Saved set-asides stay in place.</small>
         </label>
         <button name="action" value="save_debt_plan">Save payment plan</button>
       </form>
@@ -208,7 +220,7 @@
                 {% endfor %}
               </select>
             </label>
-            <label><input type="checkbox" name="confirm_autopay" value="yes" required> This withdrawal paid {{ row.name }}.</label>
+            <label><input type="checkbox" name="confirm_autopay" value="yes" required> This withdrawal paid {{ row.name }}{% if row.manual_extra %}'s regular Autopay only. Keep the manual extra reserved{% endif %}.</label>
             <button name="action" value="clear_autopay">Confirm posted withdrawal</button>
           </form>
         </details>
@@ -256,7 +268,7 @@
         </details>
         {% endif %}
         {% if row.debt_plan_editable %}{{ debt_plan_form(row) }}{% endif %}
-        {{ payment_fee_form(row) }}
+        {% if not row.regular_payment %}{{ payment_fee_form(row) }}{% endif %}
         {% if row.excess and not row.sent %}
         <form method="post">
           <input type="hidden" name="token" value="{{ token }}">
@@ -268,13 +280,13 @@
         {% endif %}
         {% if row.assigned and not row.autopay and not row.requires_two_withdrawals and not row.sent and not row.renewal_remaining and not row.conflict and not row.off_account_reserves and ((not row.debt_plan and not row.annual) or row.amount_cents) %}
         <details>
-          <summary>Record payment sent</summary>
+          <summary>{{ 'Record manual extra sent' if row.regular_payment else 'Record payment sent' }}</summary>
           <form method="post" class="controls">
             <input type="hidden" name="token" value="{{ token }}">
             <input type="hidden" name="version" value="{{ plan.version }}">
             <input type="hidden" name="destination" value="{{ id }}">
             <input type="hidden" name="bill_key" value="{{ row.key }}">
-            <label class="field">Amount sent ($)<input name="sent_amount" inputmode="decimal" value="{{ money(row.amount_cents or row.assigned) }}" {% if row.debt_plan or row.fee_cents or row.annual %}readonly{% endif %} required></label>
+            <label class="field">Amount sent ($)<input name="sent_amount" inputmode="decimal" value="{{ money(row.amount_cents or row.assigned) }}" {% if row.regular_payment or row.debt_plan or row.fee_cents or row.annual %}readonly{% endif %} required></label>
             <label class="field">Date sent<input name="sent_date" type="date" value="{{ plan.today }}" max="{{ plan.today }}" required></label>
             <button name="action" value="sent">Mark Sent from {{ plan.accounts[id].name }}</button>
           </form>
@@ -300,10 +312,23 @@
         <tbody>
         {% for row in rows %}
         <tr id="bill-{{ row.key }}">
-          <td><label>
+          <td class="bill-info"><label>
             {% if row.remaining and not row.conflict and not row.sent %}<input type="checkbox" form="funding-{{ id }}" name="bill" value="{{ row.key }}" data-cents="{{ row.remaining }}" {% if not row.needs_review %}checked{% endif %}>{% endif %}
             {{ row.name }}</label>
-            {% if row.autopay %}<small class="autopay-label">{{ 'Autopay' if row.sent else 'Autopay expected' }}</small>{% endif %}
+            {% if row.manual_extra %}
+              {% if row.manual_after %}
+              <small>Autopay ${{ money(row.automatic_amount) }} posted {{ row.manual_after }}</small>
+              <small class="manual-needed">{{ 'Manual extra' if row.sent else 'Manual payment needed' }} · ${{ money(row.manual_extra) }}</small>
+              {% else %}
+              <dl class="bill-breakdown">
+                <div><dt>1. Autopay</dt><dd>${{ money(row.automatic_amount) }}</dd></div>
+                <div><dt>2. Manual after Autopay posts</dt><dd>${{ money(row.manual_extra) }}</dd></div>
+                <div class="subtotal"><dt>Total to fund</dt><dd>${{ money(row.amount_cents) }}</dd></div>
+              </dl>
+              {% if row.debt_plan and row.debt_plan.source %}<small>From {{ row.debt_plan.source }} · ${{ money(row.debt_plan.rollover) }}</small>{% endif %}
+              {% if row.debt_plan and row.debt_plan.extra %}<small>Optional extra · ${{ money(row.debt_plan.extra) }}</small>{% endif %}
+              {% endif %}
+            {% elif row.autopay %}<small class="autopay-label">{{ 'Autopay' if row.sent else 'Autopay expected' }}</small>{% endif %}
             {% for match in other_matches.get(row.key,[]) %}
             <details class="bill-actions"><summary>Review payment from {{ match.actual.name }}</summary>
               <form method="post" class="adjusted-payment">
@@ -313,7 +338,7 @@
                 <input type="hidden" name="movement_id" value="{{ match.movement.id }}">
                 <strong>${{ money(-match.movement.amount_cents) }} · {{ match.movement.movement_date }} · Already in Sheets</strong>
                 <span>Planned from {{ match.expected.name }}</span>
-                <label><input type="checkbox" name="other_account" value="yes" required> {{ match.actual.name }} paid this bill in full. Release its set-asides.</label>
+                <label><input type="checkbox" name="other_account" value="yes" required> {{ match.actual.name }} covered this payment. Release its share of the set-asides.</label>
                 {% if match.recurring %}<label><input type="checkbox" name="change_default" value="yes"> Use {{ match.actual.name }} for future payments</label>{% endif %}
                 <button name="action" value="clear_other_account">Confirm payment</button>
               </form>
@@ -325,17 +350,29 @@
             {% if row.virtual %}<small>Projected occurrence</small>{% endif %}
             {% if row.first_out_of_pocket %}<small>First payment out of pocket</small>{% endif %}
             {% if row.confirmed_amount is not none %}<small>Confirmed amount</small>{% endif %}
-            {% if row.debt_plan %}
-            <small>Lender remaining due ${{ money(row.debt_plan.remaining) }} · Optional extra ${{ money(row.debt_plan.extra) }}</small>
+            {% if row.debt_plan and not row.manual_extra %}
+            <dl class="bill-breakdown">
+              <div><dt>Lender remaining due</dt><dd>${{ money(row.debt_plan.remaining) }}</dd></div>
+              {% if row.debt_plan.source %}<div><dt>Rollover from {{ row.debt_plan.source }}</dt><dd>${{ money(row.debt_plan.rollover) }}</dd></div>{% endif %}
+              {% if row.debt_plan.extra %}<div><dt>Optional extra</dt><dd>${{ money(row.debt_plan.extra) }}</dd></div>{% endif %}
+            </dl>
+            {% endif %}
+            {% if row.debt_plan_editable %}
+              <small class="bill-hint">Optional extra → Actions → Plan this payment</small>
             {% endif %}
             {% if row.fee_cents and not row.sent %}<small>Includes ${{ money(row.fee_cents) }} payment fee</small>{% endif %}
             {% if row.annual_target and not row.sent %}
-            <small>{{ 'Six-month' if row.renewal_months == 6 else 'Annual' }} renewal ${{ money(row.amount_cents) }} · ${{ money(row.renewal_remaining) }} still needed for renewal</small>
-            {% for allocation in row.off_account_reserves %}
-            <small>${{ money(allocation.amount_cents) }} reserved in {{ plan.accounts[allocation.account_id].name }} for this renewal.</small>
-            {% endfor %}
+            <dl class="bill-breakdown">
+              <div><dt>{{ 'Six-month' if row.renewal_months == 6 else 'Annual' }} renewal</dt><dd>${{ money(row.amount_cents) }}</dd></div>
+              {% if row.renewal_remaining %}<div><dt>Left to save</dt><dd>${{ money(row.renewal_remaining) }}</dd></div>{% endif %}
+              {% for allocation in row.off_account_reserves %}
+              <div><dt>Held in {{ plan.accounts[allocation.account_id].name }}</dt><dd>${{ money(allocation.amount_cents) }}</dd></div>
+              {% endfor %}
+            </dl>
             {% if row.off_account_reserves and not row.renewal_remaining %}
-            <small>When the funds reach the payment account, release these set-asides and reserve the money there before recording payment.</small>
+            <details class="reserve-help"><summary>Reserved elsewhere · Before paying</summary>
+              Once the funds reach the payment account, release the original set-asides and reserve the money there before recording payment.
+            </details>
             {% endif %}
             {% endif %}
             {{ bill_actions(row, id) }}
@@ -495,7 +532,7 @@
       {% for item in plan.active %}
       <tr><td>{{ item.bill_name }}</td><td>{{ plan.accounts[item.account_id].name }}</td>
         <td class="amount">${{ money(item.amount_cents) }}</td><td>{{ item.created_at.date() }}</td>
-        <td>{% if item.bill_key in plan.locked_keys %}Payment sent{% else %}<form method="post">
+        <td>{% if item.bill_key in plan.locked_keys %}Reserved for pending payment{% else %}<form method="post">
           <input type="hidden" name="token" value="{{ token }}">
           <input type="hidden" name="version" value="{{ plan.version }}">
           <input type="hidden" name="allocation_id" value="{{ item.id }}">

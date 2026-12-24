@@ -20,6 +20,8 @@
   {% include 'workspace_nav.html' %}
   <p><a href="{{ url_for('funding.lab', cycle=cycle, default=default_id) }}">Back to Bill Pay Lab</a></p>
   <h1>Confirm bill amounts</h1>
+  <p>Use the due date to find your statement. Saving an amount does not mark the bill paid.</p>
+  <p>For a different month or a correction, open <a href="{{ url_for('bills.index') }}">Bills</a> → History &amp; amount and select the billing month.</p>
   {% if plan.cutoff %}
   <p>{{ cycle | capitalize }} pay cycle · {{ plan.payday }} · funding deadlines through {{ plan.cutoff }}</p>
   {% endif %}

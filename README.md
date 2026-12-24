@@ -2,6 +2,8 @@
 
 Cloud Transaction App is a local Flask application for importing personal bank transaction exports into a Google Sheets budget workbook.
 
+For linked Autopay debts with rollover or optional extra money, fund the total in Bill Pay Lab. Match the regular posted withdrawal first. When **Manual payment needed** appears, pay the extra at the lender, then use **Actions → Record manual extra sent**. Match the second withdrawal when it posts. Each payment has its own Sheets confirmation. The app does not initiate either payment. Upgrade to database revision `0046_autopay_extra` for this workflow.
+
 Choose **Previous** on the Dashboard or **Previous cycle** in Bill Pay Lab to review the last pay interval. The Lab lists payments by funding deadline with their latest status. Two distinct saved paydays through today are required.
 
 Dashboard and Bill Pay Lab show cycle progress and account coverage. Check the recorded balance date after an overdraft transfer. Red means obligations exceed the balance. Yellow means the Bill Pay cushion needs replenishing. The displayed replenishment includes any missing cushion. Coverage is read-only and uses saved balances.

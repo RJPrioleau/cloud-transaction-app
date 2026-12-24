@@ -111,6 +111,10 @@ progress{width:8rem;accent-color:#73cfa1;vertical-align:middle}
 {% if result and result.schedule %}
 <section id="rollover" class="flow">
 <h2>Monthly rollover</h2>
+{% for d in records if d.id in settings.get('biweekly_rollovers', {}) and d.balance_cents %}
+{% set rule = settings.biweekly_rollovers[d.id] %}
+<p>{{ rule.source_name }} → {{ d.name }} · {{ cash(rule.cents) }} every two weeks from {{ rule.first }}, combined into one monthly payment. The budget stays unchanged.</p>
+{% endfor %}
 <p>Regular payments come first. Any base budget left goes to the highest priority balance, followed by your added cash. A payoff sends the remainder to the next debt immediately.</p>
 <label>View month <select id="flow-month">{% for m in result.schedule %}
 <option value="{{ m.period }}" {% if m == result.first_rollover %}selected{% endif %}>{{ m.period }} · {{ cash(m.rolled_cents) }} rolled over</option>
@@ -121,7 +125,7 @@ progress{width:8rem;accent-color:#73cfa1;vertical-align:middle}
 <p><strong>{{ m.period }}</strong> · Base {{ cash(settings.base) }} + added cash {{ cash(m.extra_budget) }} = {{ cash(m.budget) }} budget</p>
 <p>Regular payments {{ cash(m.required) }} · <strong class="roll">Rollover used {{ cash(m.rolled_cents) }}</strong> · Unused {{ cash(m.unused_cents) }}</p>
 {% if m.extra_to_regular %}<p>{{ cash(m.extra_to_regular) }} of the added cash covers regular payments.</p>{% endif %}
-{% if m.shortfall %}<p role="alert">Regular payments exceed the budget by {{ cash(m.shortfall) }}.</p>{% endif %}
+{% if m.shortfall %}<p role="alert">Planned payments exceed the budget by {{ cash(m.shortfall) }}.</p>{% endif %}
 <div class="wrap"><table><thead><tr><th>Debt</th><th>Regular</th><th>Rollover</th><th>Added after regular</th><th>Total payment</th><th>Balance after payment</th></tr></thead><tbody>
 {% for r in m.rows %}<tr><td>{{ r.name }}</td><td>{{ cash(r.payment_cents-r.extra_cents) }}</td>
 <td class="roll">{{ cash(r.rollover) if r.rollover else '—' }}</td><td>{{ cash(r.added) if r.added else '—' }}</td>

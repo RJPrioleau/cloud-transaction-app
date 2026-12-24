@@ -7,7 +7,9 @@ from sqlalchemy import select
 
 from account_models import PaymentAccount
 from bill_models import BillSchedule, SubscriptionSchedule
-from debt_models import DebtAccount, DebtBillLink, DebtCyclePlan
+from debt_models import DebtAccount, DebtBillLink, DebtCyclePlan, HybridPlan
+from debt_repository import latest_debt_balances
+from hybrid_plan import rollover_plan
 
 DATE_EPOCH = date(1899, 12, 30)
 
@@ -49,7 +51,7 @@ def bill_summary_preview(sheet, forecast, destination):
             matching = [(number, row) for number, row in enumerate(rows, first)
                         if isinstance(row[0], str) and row[0].strip().casefold() == name.casefold()]
             if matching:
-                if bill.get("biweekly") and cents is not None and len(matching) == 1:
+                if (bill.get("biweekly") or bill.get("rollover")) and cents is not None and len(matching) == 1:
                     number, row = matching[0]
                     if row[-1] in ("", None):
                         changes.append({"range": f"{planned}{number}", "values": [[cents / 100]]})
@@ -85,6 +87,9 @@ def planned_bill_rows(db, obligations):
 
 
 def planned_debt_rows(db, obligations, start, end):
+    hybrid = db.get(HybridPlan, 1)
+    settings = json.loads(hybrid.settings) if hybrid else {}
+    balances = latest_debt_balances(db) if settings.get('biweekly_rollovers') else {}
     active_debts = db.execute(
         select(DebtAccount, BillSchedule)
         .outerjoin(DebtBillLink, DebtBillLink.debt_id == DebtAccount.id)
@@ -116,6 +121,12 @@ def planned_debt_rows(db, obligations, start, end):
         cycle = db.get(DebtCyclePlan, (link.id, bill.bill_month))
         required = (cycle.remaining_cents if cycle else
                     bill.amount_cents if bill.amount_confirmed_at else link.baseline_cents)
+        directed = rollover_plan(settings, link.debt_id, bill.bill_month,
+                                 cycle.remaining_cents if cycle else link.baseline_cents,
+                                 balances.get(link.debt_id))
+        if directed:
+            required = directed['remaining'] + directed['rollover'] + (cycle.extra_cents if cycle else 0)
+            rows[link.debt_id].update(rollover=directed['rollover'], source=directed['source'])
         rows[link.debt_id].update(date=bill.due_date, amount=required)
     return list(rows.values())
 

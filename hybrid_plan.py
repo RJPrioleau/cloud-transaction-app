@@ -31,6 +31,40 @@ def regular_payment(debt, month):
     return max(0, 1 + (last - first) // 14) * debt['biweekly']
 
 
+def scheduled_rollover(settings, debt_id, month):
+    """Continue a released fortnightly payment, grouped by calendar month."""
+    rule = settings.get('biweekly_rollovers', {}).get(debt_id)
+    if not rule:
+        return 0
+    return regular_payment(dict(biweekly=rule['cents'], due=date.fromisoformat(rule['first']),
+                                last=None), month)
+
+
+def rollover_plan(settings, debt_id, month, regular, balance):
+    scheduled = scheduled_rollover(settings, debt_id, month)
+    if not scheduled:
+        return None
+    period = month.isoformat()[:7]
+    paid = sum(p['amount'] for p in settings.get('posted', {}).get(debt_id, [])
+               if p['day'][:7] == period)
+    minimum = settings.get('minimums', {}).get(period, {}).get(debt_id, regular)
+    remaining = max(0, minimum - paid)
+    rollover = max(0, scheduled - max(0, paid - minimum))
+    if balance is not None:
+        rollover = min(rollover, max(0, balance.amount_cents - remaining))
+    return dict(source=settings['biweekly_rollovers'][debt_id]['source_name'],
+                rollover=rollover, remaining=remaining, minimum=minimum, posted=paid)
+
+
+def combined_payment(debt, month, settings, posted):
+    directed = scheduled_rollover(settings, debt['id'], month)
+    if not directed:
+        return monthly_minimum(debt, month, settings, posted)
+    minimum = settings.get('minimums', {}).get(month.isoformat()[:7], {}).get(
+        debt['id'], regular_payment(debt, month))
+    return max(minimum + directed, posted.get(debt['id'], 0))
+
+
 def monthly_minimum(debt, month, settings, posted):
     key = debt['id']
     confirmed = settings.get('minimums', {}).get(month.isoformat()[:7], {}).get(key)
@@ -62,7 +96,7 @@ def project(debts, settings):
             posted[d['id']] = total
     included = posted
 
-    def terms(number):
+    def terms(number, include_rollover=True):
         month = month_after(start, number - 1)
         period = month.isoformat()[:7]
         extra = settings['overrides'].get(period, settings['extra'])
@@ -71,7 +105,8 @@ def project(debts, settings):
         payments = {}
         for d in debts:
             key = d['id']
-            regular = monthly_minimum(d, month, settings, paid)
+            calculate = combined_payment if include_rollover else monthly_minimum
+            regular = calculate(d, month, settings, paid)
             payments[key] = regular - reflected.get(key, 0)
         return period, settings['base'] + extra, payments, reflected, paid
 
@@ -80,10 +115,11 @@ def project(debts, settings):
     result = _simulate(active, 0, 'hybrid', 0, monthly_terms=terms)
     result.update(included=included, posted=posted, milestones=[], savings=None)
     if active and result['paid_off']:
-        baseline = _simulate(active, 0, 'hybrid', 0, monthly_terms=terms, regular_only=True)
+        baseline = _simulate(active, 0, 'hybrid', 0, monthly_terms=lambda n: terms(n, False), regular_only=True)
         if baseline['paid_off']:
             result['savings'] = baseline['interest_cents'] - result['interest_cents']
             result['months_saved'] = baseline['months'] - result['months']
+    by_id = {d['id']: d for d in active}
     for month in result['schedule']:
         month['by_id'] = {row['id']: row for row in month['rows']}
         # Attribute available base dollars first, then the additional cash for this month.
@@ -98,6 +134,18 @@ def project(debts, settings):
             if not row['closing_cents']:
                 result['milestones'].append((month['period'], row['name'], month['month']))
         month['rolled_cents'] = month['rollover_available'] - rollover
+        # The directed portion already consumed budget before free surplus was allocated.
+        for row in month['rows']:
+            key = row['id']
+            if not scheduled_rollover(settings, key, month_after(start, month['month'] - 1)):
+                continue
+            minimum = settings.get('minimums', {}).get(month['period'], {}).get(key, by_id[key]['payment_cents'])
+            directed = max(0, row['regular_cents'] - max(0, minimum - row['posted']))
+            row['regular_cents'] -= directed
+            row['extra_cents'] += directed
+            row['rollover'] += directed
+            month['required'] -= directed
+            month['rolled_cents'] += directed
     result['first_rollover'] = next((m for m in result['schedule'] if m['rolled_cents']), None)
     return result
 

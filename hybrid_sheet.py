@@ -11,7 +11,7 @@ from sqlalchemy import select
 from database import PROJECT_ROOT
 from debt_models import DebtSnowballLink
 from debt_snowball_sheet import snowball_slots
-from hybrid_plan import month_after, monthly_minimum
+from hybrid_plan import month_after, combined_payment
 from workbook_routing import annual_destination
 
 FIRST, LAST = 26, 674
@@ -109,8 +109,9 @@ def requests_for(tab, debts, settings, result):
         day = month_after(start, row-FIRST)
         confirmed = settings.get('minimums', {}).get(day.isoformat()[:7], {})
         posted = result['posted'] if row == FIRST else {}
-        terms = tuple(monthly_minimum(d, day, settings, posted)
+        terms = tuple(combined_payment(d, day, settings, posted)
                       if d['biweekly'] is not None or d['id'] in confirmed or d['id'] in posted
+                      or d['id'] in settings.get('biweekly_rollovers', {})
                       else None for d in debts)
         if row <= FIRST+1 or terms != previous:
             if previous is not None:

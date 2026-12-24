@@ -32,6 +32,16 @@ The regular app and sandbox share navigation for Bill Pay Lab, Saved CSV Imports
 
 The Sheets test workspace uses port 5002, its own database per test workbook, and a separate browser session. It uses the same demo, saved CSV review, and explicit posting confirmation as the sandbox. Saved CSV Imports accepts only exports generated in that workspace, and each demo run includes a distinct Adobe withdrawal description. Confirmed posts use the explicitly configured Google test workbook ID. Reset affects the local demo database only.
 
+### Autopay followed by a manual debt payment
+
+When a linked Autopay debt has both a regular amount and a rollover or optional extra, one funding target covers both. The regular withdrawal includes the payment fee. Confirm a reviewed posted withdrawal before recording any manual payment. The regular payment saves the manual amount at confirmation. Its separate payment key shares the original funding key for reserve accounting. Only the regular share is released, including when a single set-aside spans both payments. The remainder stays locked until the second clearance. The Lab carries an open manual payment across pay cycles.
+
+The second payment can be marked Sent after the first posts or matched directly to a separate reviewed CSV withdrawal. Each bank movement is used once and has an independent Sheets receipt. The cycle counts the obligation once. Both withdrawals must clear before the obligation counts as posted, and both need receipts for cycle completion. Undo the manual step before correcting the Autopay match. Existing combined payment records are unchanged.
+
+### Directed debt rollover
+
+An explicitly saved biweekly rollover in Hybrid settings continues a paid debt's released amount every 14 days from its first rollover date, independent of the original final installment. Group dates by calendar month into the linked target's single payment. The target's lender minimum stays separate. Count posted amounts toward the minimum then rollover, and keep voluntary Lab extras separate. The projection reserves the directed amount before allocating surplus and reports any gap against the unchanged budget. General projected surplus is never automatically committed in the Lab. Paid-off targets stop receiving future payments. Monthly setup preserves existing populated worksheet values.
+
 ### Account coverage and cycle progress
 
 Previous cycle uses the latest two distinct saved paydays on or before today. Funding deadlines must be after the older payday and on or before the newer payday. The Dashboard links to a read-only Bill Pay Lab list using saved schedules and latest payment statuses. No historical balance snapshot is inferred. Current and Next retain their funding controls.
@@ -60,8 +70,8 @@ Accounts shows the recorded balance, active bill set-asides, and uncommitted amo
 
 - For a linked debt bill, enter the lender-reported remaining amount due for the current billing cycle. An explicit zero means the cycle needs no required funding.
 - Enter an optional extra amount for the same cycle, including when the remaining due is zero. Show the required and optional amounts separately and allow confirmed set-asides before the payment is sent.
-- Track the combined amount as one payment through Sent and clearance against one posted withdrawal. Preserve earlier payment history and keep the regular payment baseline for future cycles.
-- In Bill Pay Lab, use **Plan this payment** on an unsent linked bill for the current or an earlier billing month. The saved total drives Lab funding, the checklist, and the paycheck preview for that occurrence. Migration `0024_debt_cycle_plans` adds an empty table keyed by debt link and billing month.
+- Track a single withdrawal unless the linked Autopay debt has a separate manual extra as described above. Preserve earlier payment history and the regular baseline.
+- Use **Plan this payment** on unsent linked debts visible in Current or Next, including later billing months. Change the optional extra or enter zero until payment tracking starts. Previous is read-only. The saved total drives Lab funding, the checklist, and the paycheck preview for that occurrence. Migration `0024_debt_cycle_plans` adds an empty table keyed by debt link and billing month.
 - Lowering the plan leaves the allocation in place. **Release excess** frees only the amount above the plan and leaves account balances and transfers intact. If excess is kept through clearance, it remains active and can be released from **Active set-asides**. Undo clearance restores the portion released when the payment cleared.
 
 #### Approved payment fee scope

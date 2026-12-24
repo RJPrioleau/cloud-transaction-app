@@ -51,6 +51,30 @@ def annual_monthly_target(row, allocations, month, cutoff, *, forecast_before=0)
                 remaining=min(row["renewal_remaining"], max(0, target - contributed_now)))
 
 
+def debt_payment_steps(row, regular, manual, posted_day):
+    """Keep one funding key while tracking two distinct bank withdrawals."""
+    if regular:
+        row.update(regular_payment=regular, manual_extra=regular.manual_extra_cents,
+                   automatic_amount=regular.amount_cents, manual_after=posted_day,
+                   confirmed_amount=None, fee_cents=0, debt_plan=None)
+        if regular.cleared_at:
+            row.update(autopay=False, sent=manual, amount_cents=regular.manual_extra_cents)
+        else:
+            row.update(sent=regular, amount_cents=regular.amount_cents + regular.manual_extra_cents)
+        return
+    plan = row["debt_plan"]
+    if row["autopay"] and row["debt_link_id"] and plan and not row["sent"]:
+        extra = plan.get("rollover", 0) + plan["extra"]
+        if extra and plan["remaining"] > 0:
+            row.update(manual_extra=extra, automatic_amount=row["amount_cents"] - extra)
+        elif extra:
+            row["autopay"] = False
+
+
+def expected_amount(row):
+    return row["automatic_amount"] if row.get("manual_extra") and not row.get("regular_payment") else row["amount_cents"]
+
+
 def funding_plan(db, cycle, default_id, today=None):
     today = today or date.today()
     pay_date = OfficialPayDate.official_pay_date
@@ -67,21 +91,28 @@ def funding_plan(db, cycle, default_id, today=None):
     annual_account_id = annual_savings_account_id(db)
     plan_month = (payday if cycle == "next" and payday else today).replace(day=1)
     active = list(db.scalars(select(BillSetAside).where(BillSetAside.released_at.is_(None)).order_by(BillSetAside.id)))
+    payments = list(db.scalars(select(SentBillPayment).where(SentBillPayment.voided_at.is_(None))
+                               .order_by(SentBillPayment.sent_date.desc(), SentBillPayment.id.desc())))
+    by_key = {payment.bill_key: payment for payment in payments}
+    regulars = {p.bill_key.removeprefix("autopay:"): p for p in payments if p.manual_extra_cents}
+    open_manual = {key for key in regulars if key not in by_key or not by_key[key].cleared_at}
+    posted_days = dict(db.execute(select(ImportMovement.id, ImportMovement.movement_date).where(
+        ImportMovement.id.in_([p.cleared_movement_id for p in regulars.values()]))).all()) if regulars else {}
     preview = checklist(db, today, window=(payday, cutoff if payday else None),
+                        open_manual=open_manual if cycle == "current" else (),
                         annual_month=plan_month if annual_account_id and cycle != "previous" else None,
                         active_annual_keys={item.bill_key for item in active} if annual_account_id else (),
                         autopay_since=plan_month if cycle == "current" else None)
     accounts = {account.id: account for account in preview["accounts"]}
     balances = latest_balances(db)
-    payments = list(db.scalars(select(SentBillPayment).where(SentBillPayment.voided_at.is_(None))
-                               .order_by(SentBillPayment.sent_date.desc(), SentBillPayment.id.desc())))
     pending = [payment for payment in payments if payment.cleared_at is None]
     receipts = {receipt.payment_id: receipt for receipt in db.scalars(select(BillPaymentSheetReceipt))}
     cleared = sorted((payment for payment in payments if payment.cleared_at),
                      key=lambda payment: (payment.cleared_at, payment.id), reverse=True)
-    by_key = {payment.bill_key: payment for payment in payments}
-    by_occurrence = {payment.occurrence_id: payment for payment in payments if payment.occurrence_id}
+    by_occurrence = {p.occurrence_id: p for p in payments if p.occurrence_id and not p.manual_extra_cents}
     locked_keys = {key for payment in pending for key in payment_keys(payment)}
+    for key in open_manual:
+        locked_keys.update(payment_keys(regulars[key]))
     by_bill, reserved = defaultdict(list), defaultdict(int)
     for item in active:
         by_bill[item.bill_key].append(item)
@@ -101,6 +132,8 @@ def funding_plan(db, cycle, default_id, today=None):
         row["sent"] = by_key.get(row["key"]) or by_occurrence.get(row["occurrence_id"])
         if not row["sent"] and row["debt_link_id"]:
             apply_hybrid_minimum(row, links[row["debt_link_id"]], settings)
+        regular = regulars.get(row["key"])
+        debt_payment_steps(row, regular, row["sent"], posted_days.get(regular.cleared_movement_id) if regular else None)
         target = row["account_id"] or (saved[0].account_id if saved else
                                       row["sent"].account_id if row["sent"] else default_id)
         if row["annual"] and annual_account_id:
@@ -129,9 +162,12 @@ def funding_plan(db, cycle, default_id, today=None):
             row["annual_target"] = monthly
             row["remaining"] = monthly["remaining"]
         row["excess"] = max(0, row["assigned"] - row["amount_cents"]) if row["debt_plan"] else 0
-        row["debt_plan_editable"] = bool(row["debt_link_id"] and not row["sent"] and
-                                         row["bill_month"] <= today.replace(day=1))
-        if row["sent"] and row["sent"].cleared_at is None:
+        row["debt_plan_editable"] = bool(cycle in ("current", "next") and row["debt_link_id"]
+                                         and not regular and not row["sent"])
+        if row["debt_plan_editable"]:
+            row["lender_due"] = (row["debt_plan"]["remaining"] if row["debt_plan"] else
+                                 row["amount_cents"] - row["fee_cents"])
+        if row["key"] in open_manual or (row["sent"] and row["sent"].cleared_at is None):
             locked_keys.update(item.bill_key for item in saved)
         if target in accounts:
             groups.setdefault(target, []).append(row)
@@ -217,7 +253,7 @@ def apply_hybrid_minimum(row, debt_id, settings):
     remaining = max(0, minimum - posted)
     plan = row["debt_plan"] or dict(extra=0, revision=0)
     plan.update(remaining=remaining, hybrid=True, minimum=minimum, posted=posted)
-    amount = remaining + plan["extra"]
+    amount = remaining + plan.get("rollover", 0) + plan["extra"]
     fee = row["default_fee"] if row["fee_override"] is None else row["fee_override"]
     row.update(debt_plan=plan, confirmed_amount=None, amount_cents=amount + fee if amount else 0,
                fee_cents=fee if amount else 0, basis="Hybrid minimum less posted payments plus Lab extra")
@@ -227,8 +263,11 @@ def cycle_progress(plan):
     counts = dict(needs_action=0, sent=0, autopay=0, posted=0, earlier=0, needs_funding=0)
     synced = 0
     counts['earlier_bills'] = []
+    counts['steps'] = []
     for row in [*plan['unassigned'], *(row for group in plan['groups'].values() for row in group)]:
         payment = row['sent']
+        if row.get("manual_extra"):
+            counts['steps'].append(row)
         monthly_target = row['annual_target']
         if monthly_target and not monthly_target['due_now']:
             continue
@@ -248,7 +287,9 @@ def cycle_progress(plan):
             counts['sent'] += 1
         else:
             counts['posted'] += 1
-            synced += int(getattr(payment, 'id', None) in plan.get('posted_ids', ()))
+            posted_ids = plan.get('posted_ids', ())
+            synced += int(getattr(payment, 'id', None) in posted_ids and
+                          (not row.get("regular_payment") or row["regular_payment"].id in posted_ids))
     counts['total'] = counts['needs_action'] + counts['sent'] + counts['autopay'] + counts['posted']
     counts['complete'] = bool(plan.get('payday') and plan.get('cutoff') and synced
                               and synced == counts['total'] and not counts['earlier'])
@@ -334,7 +375,7 @@ def locked_plan(db, cycle, default_id, version, today=None):
 def bill_amount_review_rows(plan):
     rows = plan["unassigned"] + [row for group in plan["groups"].values() for row in group]
     return sorted((row for row in rows if row["bill_schedule_id"] and not row["statement_confirmed"]
-                   and not row["sent"] and row["deadline"] <= plan["cutoff"]),
+                   and not row["sent"] and not row.get("regular_payment") and row["deadline"] <= plan["cutoff"]),
                   key=lambda row: (row["deadline"], row["due_date"], row["name"], row["key"]))
 
 
@@ -391,10 +432,11 @@ def save_debt_cycle_plan(db, *, cycle, default_id, version, bill_key, remaining,
     rows = plan["unassigned"] + [row for group in plan["groups"].values() for row in group]
     row = next((row for row in rows if row["key"] == bill_key and row["debt_plan_editable"]), None)
     if row is None:
-        raise ValueError("Choose an unsent linked debt bill for the current or an earlier billing month.")
+        raise ValueError("Choose an unsent linked debt in the current or next pay cycle.")
     fee = row["default_fee"] if row["fee_override"] is None else row["fee_override"]
+    rollover = (row["debt_plan"] or {}).get("rollover", 0)
     if (remaining is None or remaining < 0 or extra < 0 or
-            (remaining + extra and remaining + extra + fee > 9223372036854775807)):
+            remaining + rollover + extra + fee > 9223372036854775807):
         raise ValueError("Enter the lender's remaining due, including zero, and a valid optional extra.")
     if (row["debt_plan"] or {}).get("hybrid") and remaining != row["debt_plan"]["remaining"]:
         raise ValueError("Update this month's confirmed minimum in the Hybrid payoff plan.")
@@ -434,7 +476,8 @@ def debt_extra_options(db, month, today=None):
 def save_payment_fee_override(db, *, cycle, default_id, version, bill_key, fee):
     plan = locked_plan(db, cycle, default_id, version)
     rows = plan["unassigned"] + [row for group in plan["groups"].values() for row in group]
-    row = next((row for row in rows if row["key"] == bill_key and not row["sent"]), None)
+    row = next((row for row in rows if row["key"] == bill_key and not row["sent"]
+                and not row.get("regular_payment")), None)
     if row is None:
         raise ValueError("Choose an unsent bill from this plan.")
     payment = row["amount_cents"] - row["fee_cents"]
@@ -495,6 +538,8 @@ def mark_payment_sent(db, *, cycle, default_id, version, destination, bill_key, 
         raise ValueError("Reserve the renewal in the payment account before marking it Sent.")
     if not amount or amount > row["assigned"]:
         raise ValueError("Enter a positive payment amount no higher than the amount set aside for this bill.")
+    if row.get("regular_payment") and (amount != row["manual_extra"] or sent_date < row["manual_after"]):
+        raise ValueError("Record the full manual extra only after the regular withdrawal posts.")
     if row["debt_plan"] and amount != row["amount_cents"]:
         raise ValueError("The amount sent must equal the combined debt plan. Review the plan first.")
     if row["fee_cents"] and amount != row["amount_cents"]:
@@ -513,12 +558,14 @@ def undo_payment_sent(db, *, cycle, default_id, version, payment_id):
     payment = next((payment for payment in plan["pending"] if str(payment.id) == payment_id), None)
     if payment is None:
         raise ValueError("Choose a payment awaiting clearance.")
+    if payment.manual_extra_cents:
+        raise ValueError("Match the original autopay again before recording the manual extra.")
     payment.active_key = None
     payment.voided_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def payment_keys(payment):
-    keys = {payment.bill_key}
+    keys = {payment.bill_key.removeprefix("autopay:")}
     if payment.occurrence_id:
         keys.add(f"bill:{payment.occurrence_id}")
     return keys
@@ -623,7 +670,7 @@ def expected_autopay(row, account_id, today):
         return None
     return SentBillPayment(
         bill_key=row["key"], active_key=row["key"], occurrence_id=row["occurrence_id"],
-        bill_name=row["name"], account_id=account_id, amount_cents=row["amount_cents"],
+        bill_name=row["name"], account_id=account_id, amount_cents=expected_amount(row),
         fee_cents=row["fee_cents"], sent_date=row["due_date"],
     )
 
@@ -719,7 +766,17 @@ def confirm_payment_withdrawal(db, plan, payment, movement_id, *, reserved_accou
     keys = payment_keys(payment)
     # A retained surplus on an explicitly planned debt stays set aside after clearance.
     to_release = None
-    if payment.bill_key.startswith("monthly:"):
+    funding_key = payment.bill_key.removeprefix("autopay:")
+    step = next((r for group in plan["groups"].values() for r in group
+                 if r["key"] == funding_key and r.get("manual_extra")), None)
+    if step or payment.manual_extra_cents:
+        to_release = payment.amount_cents
+        if step and not step.get("regular_payment") and not payment.manual_extra_cents:
+            if payment.amount_cents != step["automatic_amount"]:
+                raise ValueError("Confirm the regular autopay amount first.")
+            payment.manual_extra_cents = step["manual_extra"]
+            payment.bill_key = payment.active_key = "autopay:" + funding_key
+    elif payment.bill_key.startswith("monthly:"):
         _, schedule_id, month = payment.bill_key.split(":")
         link_id = db.scalar(select(DebtBillLink.id).where(DebtBillLink.bill_schedule_id == schedule_id))
         hybrid = db.get(HybridPlan, 1)
@@ -748,6 +805,9 @@ def undo_clearance(db, *, cycle, default_id, version, payment_id):
     payment = next((payment for payment in plan["needs_sheets"] if str(payment.id) == payment_id), None)
     if payment is None:
         raise ValueError("Choose a cleared payment that has not been posted to Sheets.")
+    if payment.manual_extra_cents and db.scalar(select(SentBillPayment.id).where(
+            SentBillPayment.active_key == payment.bill_key.removeprefix("autopay:"))):
+        raise ValueError("Correct the manual extra before undoing the regular autopay.")
     if payment.sheet_check_pending:
         raise ValueError("Check the result of the previous Sheets posting attempt before undoing clearance.")
     allocations = list(db.scalars(select(BillSetAside).where(
@@ -782,7 +842,9 @@ def csv_bill_choices(db, plan, movement):
                 or (sent and (sent.cleared_at or sent.sent_date > movement.movement_date))
                 or (not sent and row["due_date"].replace(day=1) != movement.movement_date.replace(day=1))):
             continue
-        expected = sent.amount_cents if sent else row["amount_cents"]
+        if row.get("manual_extra") and movement.movement_date < (row.get("manual_after") or row["due_date"]):
+            continue
+        expected = sent.amount_cents if sent else expected_amount(row)
         fee = sent.fee_cents if sent else row["fee_cents"]
         if (row["debt_link_id"] or fee) and expected != -movement.amount_cents:
             continue
@@ -803,7 +865,7 @@ def apply_csv_bill(db, entry, form):
     bank = entry["row"]
     suffix = str(bank.id)
     if not entry["can_apply_bill"] or form.get("settled_"+suffix) != "yes":
-        raise ValueError("Confirm that the withdrawal paid the entire bill.")
+        raise ValueError("Confirm that the withdrawal covers the selected payment.")
     plan = locked_plan(db, "current", "", form.get("lab_version"))
     movement = db.get(ImportMovement, bank.movement_id)
     choice = next((c for c in csv_bill_choices(db, plan, movement)
@@ -879,10 +941,11 @@ def other_account_matches(db, plan):
             payment = sent or SentBillPayment(bill_key=row["key"], occurrence_id=row["occurrence_id"])
             schedule = payment_schedule(db, payment)
             category = (schedule.sheets_category if schedule else None) or row["name"]
-            amount = sent.amount_cents if sent else row["amount_cents"]
+            amount = sent.amount_cents if sent else expected_amount(row)
             for movement, receipt in receipts:
                 if (movement.account_id != account_id and movement.account_id in plan["accounts"]
                         and -movement.amount_cents == amount
+                        and (not row.get("manual_extra") or movement.movement_date >= (row.get("manual_after") or row["due_date"]))
                         and movement.movement_date.replace(day=1) == row["due_date"].replace(day=1)
                         and (not sent or movement.movement_date >= sent.sent_date)
                         and receipt.category.strip().casefold() == category.strip().casefold()):

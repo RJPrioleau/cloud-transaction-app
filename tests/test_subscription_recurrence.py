@@ -172,7 +172,7 @@ class SubscriptionRecurrenceTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             command.downgrade(self.config, '0006_subscription_controls')
         with self.engine.connect() as conn:
-            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0045_subscription_savings')
+            self.assertEqual(conn.scalar(text('SELECT version_num FROM alembic_version')), '0046_autopay_extra')
             self.assertEqual(conn.scalar(text('SELECT count(*) FROM bill_occurrences')), 12)
 
     def test_new_subscription_entry_can_enable_yearly_recurrence(self):

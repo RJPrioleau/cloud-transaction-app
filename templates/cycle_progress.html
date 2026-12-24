@@ -13,3 +13,16 @@
     {% if progress.autopay %}<li><strong class="auto-count">{{ progress.autopay }}</strong> Autopay expected</li>{% endif %}
     <li><strong class="posted-count">{{ progress.posted }}</strong> Posted · matched to bank</li>
 </ul>
+{% for row in progress.steps %}
+<div class="debt-steps">
+  <strong>{{ row.name }} · {{ row.due_date.strftime('%b %d, %Y') }}</strong>
+  <span>Autopay ${{ money(row.automatic_amount) }} · {{ 'Posted' if row.manual_after else 'Awaiting bank confirmation' }}</span>
+  <span>Manual extra ${{ money(row.manual_extra) }} ·
+    {% if not row.manual_after %}Waiting for Autopay
+    {% elif not row.sent %}<strong class="manual-needed">Manual payment needed</strong>
+    {% elif row.sent.cleared_at %}Posted
+    {% else %}Sent · awaiting bank posting{% endif %}
+  </span>
+  {% if cycle == 'current' %}<a href="{{ url_for('funding.lab', _anchor='bill-' ~ row.key) }}">Review payment</a>{% endif %}
+</div>
+{% endfor %}

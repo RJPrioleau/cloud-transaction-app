@@ -9,6 +9,10 @@
 .cycle-counts .sent-count { color:var(--warning-text); }
 .cycle-counts .posted-count { color:var(--success-text); }
 .cycle-auto { background:#8ec5ed; }
+.debt-steps { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1.2rem;
+  padding:.85rem 1rem; background:var(--surface); border:1px solid var(--border);
+  border-radius:.6rem; margin:.8rem 0; font-variant-numeric:tabular-nums; }
+.manual-needed { color:#ff9586; }
 .cycle-counts .auto-count { color:#8ec5ed; }
 .coverage { font-variant-numeric:tabular-nums; margin:1rem 0; }
 .coverage .coverage-scroll { overflow-x:auto; }

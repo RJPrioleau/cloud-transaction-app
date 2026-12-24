@@ -174,6 +174,7 @@ def summary_sheets():
     labels = {"bill":"Bills", "subscription":"Subscriptions", "debt":"Debt", "savings":"Savings"}
     if setup:
         labels = {"opening":"Opening balances", "income":"Income", **labels, "expense":"Expenses"}
+    forecast = []
     selected = set(request.args.getlist("section"))
     if not selected and "choose" not in request.args:
         selected = {"opening"} if setup else set(labels)
@@ -214,7 +215,6 @@ def summary_sheets():
         with Session(engine) as db:
             if not selected:
                 raise ValueError("Select at least one section to preview.")
-            forecast = []
             if selected.intersection({"bill", "subscription", "debt"}):
                 obligations = outgoing_forecast(db, start, days)["rows"]
                 forecast.extend(row for row in planned_bill_rows(db, obligations) if row["kind"] in selected)
@@ -288,6 +288,7 @@ def summary_sheets():
     return render_template("bill_summary_sheet.html", month_text=month_text, destination=destination,
                            entries=entries, token=token, version=version, error=error,
                            has_debt_rows=has_debt_rows, payoff_year=payoff_year,
+                           rollovers=[r for r in forecast if r.get("rollover")],
                            setup=setup, openings=openings, types=types, values=request.form, labels=labels, selected=selected,
                            renames=renames, rename_error=rename_error,
                            message=session.pop("bill_summary_message", None), money=net_amount_text), status

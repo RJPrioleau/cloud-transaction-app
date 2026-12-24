@@ -70,6 +70,7 @@ class SentBillPayment(Base):
     account_id: Mapped[str] = mapped_column(String(36), ForeignKey("payment_accounts.id", ondelete="RESTRICT"))
     amount_cents: Mapped[int] = mapped_column(BigInteger)
     fee_cents: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    manual_extra_cents: Mapped[int] = mapped_column(BigInteger, server_default="0")
     sent_date: Mapped[date] = mapped_column(Date)
     voided_at: Mapped[datetime | None] = mapped_column(DateTime)
     cleared_movement_id: Mapped[str | None] = mapped_column(

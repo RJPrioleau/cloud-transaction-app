@@ -212,6 +212,41 @@ class BillFundingLabTests(unittest.TestCase):
             self.assertIsNotNone(db.scalar(select(BillSetAside)).released_at)
             self.assertEqual(latest_balances(db)[self.destination].id, balance_id)
 
+    def test_future_month_extra_can_be_added_revised_and_removed_in_both_cycles(self):
+        class December(date):
+            @classmethod
+            def today(cls):
+                return date(2040, 12, 23)
+
+        with session_scope(self.engine) as db:
+            payroll = create_income_source(db, "Year end")
+            for payday in (date(2040, 12, 18), date(2041, 1, 1), date(2041, 1, 15)):
+                create_official_pay_date(db, payroll.id, payday)
+            for day in (4, 12):
+                name = f"Future debt {day}"
+                debt = create_debt(db, dict(name=name, debt_type="vehicle_loan"))
+                bill = create_bill(db, name, 2500, date(2041, 1, day), 3, payment_account_id=self.destination)
+                schedule = enable_monthly_bill(db, bill, 2500, confirmed=True, today=December.today())
+                save_debt_bill_link(db, debt.id, schedule.id, 2500, expected_revision=0,
+                                    request_key=name, note="Regular payment", confirmed=True)
+        with patch("bill_funding_lab.date", December):
+            for cycle, day in (("current", 4), ("next", 12)):
+                url = self.path + "?cycle=" + cycle
+                for extra in (500, 200, 0):
+                    page = self.client.get(url)
+                    self.assertIn(f"Plan this payment for Future debt {day}", page.text)
+                    with session_scope(self.engine) as db:
+                        plan = funding_plan(db, cycle, "")
+                    row = next(r for r in plan["groups"][self.destination] if r["name"] == f"Future debt {day}")
+                    self.assertEqual(row["lender_due"], 2500)
+                    form = dict(token=self.token(), action="save_debt_plan", bill_key=row["key"],
+                                version=plan["version"], remaining_due="25", optional_extra=str(extra))
+                    self.assertEqual(self.client.post(url, data=form).status_code, 303)
+                    with session_scope(self.engine) as db:
+                        updated = funding_plan(db, cycle, "")
+                    saved = next(r for r in updated["groups"][self.destination] if r["key"] == row["key"])
+                    self.assertEqual(saved["amount_cents"], 2500 + 100 * extra)
+
     def test_cycle_review_confirms_only_entered_amounts(self):
         keys = {}
         with session_scope(self.engine) as db:
@@ -541,6 +576,76 @@ class BillFundingLabTests(unittest.TestCase):
             settings['minimums']={}
             db.get(HybridPlan,1).settings=json.dumps(settings)
         self.assertEqual(row()['remaining'],14000)
+
+    def test_autopay_then_manual_extra_requires_two_distinct_withdrawals(self):
+        from bill_funding_lab import clear_autopay, csv_bill_choices, cycle_progress, undo_clearance
+        with session_scope(self.engine) as db:
+            debt = create_debt(db, dict(name="Laptop", debt_type="other_installment"))
+            bill = create_bill(db, "Laptop", 1800, self.today, 0, payment_account_id=self.destination)
+            schedule = enable_monthly_bill(db, bill, 1800, confirmed=True, today=self.today)
+            schedule.autopay = True
+            link = save_debt_bill_link(db, debt.id, schedule.id, 1800, expected_revision=0,
+                                       request_key="steps-test", note="Regular payment", confirmed=True)
+            month = self.today.replace(day=1)
+            key = f"monthly:{schedule.id}:{month}"
+            db.add(DebtCyclePlan(link_id=link.id, bill_month=month, remaining_cents=1800, extra_cents=500))
+            db.add(BillSetAside(bill_key=key, bill_name=bill.name, account_id=self.destination,
+                                amount_cents=2300, kept_cents=2300))
+            batch, _ = save_import(db, db.get(PaymentAccount, self.destination), "steps.csv", csv_bytes([
+                [str(self.today), "Regular", "WITHDRAWAL", "-18.00", "32.00", "Posted"],
+                [str(self.today), "Extra", "WITHDRAWAL", "-5.00", "27.00", "Posted"]]))
+            movements = []
+            for bank in db.scalars(select(ImportRow).where(ImportRow.batch_id == batch.id).order_by(ImportRow.row_number)):
+                reviewed = apply_row(db, bank.id, confirmed=True, today=self.today,
+                                     same_day={self.destination: "included"},
+                                     expected_versions={self.destination: latest_balances(db)[self.destination].id})
+                movements.append(reviewed.movement_id)
+        regular, extra = movements
+        def review():
+            return dict(cycle='current', default_id='', version=self.plan()['version'])
+        self.assertIn(b'Waiting for Autopay', self.client.get(self.path).data)
+        send = dict(destination=self.destination, bill_key=key, amount=500, sent_date=self.today)
+        with self.assertRaises(ValueError), session_scope(self.engine) as db:
+            mark_payment_sent(db, **review(), **send)
+        with session_scope(self.engine) as db:
+            plan = self.plan()
+            for movement, expected in [(regular, True), (extra, False)]:
+                choices = csv_bill_choices(db, plan, db.get(ImportMovement, movement))
+                self.assertEqual(any(c['row']['key'] == key for c in choices), expected)
+            clear_autopay(db, **review(), destination=self.destination, bill_key=key,
+                          movement_id=regular, confirmed=True)
+        plan = self.plan()
+        parent = plan['needs_sheets'][0]
+        self.assertEqual(plan['reserved'][self.destination], 500)
+        self.assertIn(key, plan['locked_keys'])
+        self.assertIn(b'Manual payment needed', self.client.get(self.path).data)
+        self.assertEqual(cycle_progress(plan)['posted'], 0)
+        with session_scope(self.engine) as db:
+            mark_payment_sent(db, **review(), **send)
+        pending = self.plan()['pending'][0]
+        with self.assertRaises(ValueError), session_scope(self.engine) as db:
+            undo_clearance(db, **review(), payment_id=str(parent.id))
+        with self.assertRaises(ValueError), session_scope(self.engine) as db:
+            clear_sent_payment(db, **review(), payment_id=str(pending.id), movement_id=regular)
+        with session_scope(self.engine) as db:
+            clear_sent_payment(db, **review(), payment_id=str(pending.id), movement_id=extra)
+        plan = self.plan()
+        self.assertEqual(plan['reserved'].get(self.destination, 0), 0)
+        self.assertEqual(len(plan['needs_sheets']), 2)
+        self.assertEqual(cycle_progress(plan)['posted'], 1)
+        self.assertEqual(plan['balances'][self.destination].amount_cents, 5000)
+        # Isolate this obligation to check the two independent receipt requirements.
+        step = cycle_progress(plan)['steps'][0]
+        isolated = dict(plan, groups={self.destination: [step]}, unassigned=[], posted_ids={pending.id})
+        self.assertFalse(cycle_progress(isolated)['complete'])
+        isolated['posted_ids'].add(parent.id)
+        self.assertTrue(cycle_progress(isolated)['complete'])
+        with session_scope(self.engine) as db:
+            undo_clearance(db, **review(), payment_id=str(pending.id))
+        restored = self.plan()
+        self.assertEqual(restored['reserved'][self.destination], 500)
+        self.assertIsNotNone(cycle_progress(restored)['steps'][0]['manual_after'])
+        self.assertEqual(restored['pending'][0].id, pending.id)
 
     def test_debt_plan_keeps_set_aside_until_excess_is_explicitly_released(self):
         with session_scope(self.engine) as db:

@@ -8,7 +8,9 @@ from sqlalchemy import select
 from account_models import PaymentAccount
 from bill_funding_models import BillPaymentFeeOverride
 from bill_models import BillOccurrence, BillSchedule, SubscriptionSchedule
-from debt_models import DebtBillLink, DebtCyclePlan
+from debt_models import DebtBillLink, DebtCyclePlan, HybridPlan
+from debt_repository import latest_debt_balances
+from hybrid_plan import rollover_plan
 from debt_repository import paid_off_bill_schedules
 from income_models import OfficialPayDate
 from monthly_bill_repository import estimate_amount, amount_basis_text
@@ -18,7 +20,7 @@ MAX_ROWS = 2000
 
 
 def checklist(db, today=None, *, window=None, include_past_due=False, annual_month=None, active_annual_keys=(),
-              autopay_since=None):
+              autopay_since=None, open_manual=()):
     today = today or date.today()
     accounts = list(db.scalars(select(PaymentAccount).order_by(PaymentAccount.name, PaymentAccount.id)))
     names = {a.id: a.name for a in accounts}
@@ -44,6 +46,9 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
     subscriptions = {schedule.id: schedule for schedule in db.scalars(select(SubscriptionSchedule))}
     annual_cutoff = (max(cutoff, date.fromordinal(min(date.max.toordinal(), annual_month.toordinal() + 370)))
                      if annual_month else cutoff)
+    hybrid = db.get(HybridPlan, 1)
+    settings = json.loads(hybrid.settings) if hybrid else {}
+    balances = latest_debt_balances(db) if settings.get('biweekly_rollovers') else {}
     rows = []
 
     def add(key, name, amount, due, buffer, account_id, basis, virtual=False, confirmed_amount=None,
@@ -59,7 +64,8 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
         carried_renewal = annual and (key in active_annual_keys or f'bill:{occurrence_id}' in active_annual_keys)
         overdue_autopay = autopay and autopay_since is not None and autopay_since <= due
         if deadline > (annual_cutoff if annual else cutoff) or (
-                window is not None and due < start and not (include_past_due or carried_renewal or overdue_autopay)):
+                window is not None and due < start and key not in open_manual
+                and not (include_past_due or carried_renewal or overdue_autopay)):
             return
         if len(rows) >= MAX_ROWS:
             raise ValueError('Too many eligible bill occurrences. Review schedules and funding buffers before calculating.')
@@ -70,6 +76,18 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
             amount = cycle_plan.remaining_cents + cycle_plan.extra_cents
             confirmed_amount = None
             basis = 'Lender remaining due plus optional extra'
+        debt_plan = (dict(remaining=cycle_plan.remaining_cents, extra=cycle_plan.extra_cents,
+                          revision=cycle_plan.revision) if cycle_plan else None)
+        if debt_link:
+            regular = cycle_plan.remaining_cents if cycle_plan else debt_link.baseline_cents
+            directed = rollover_plan(settings, debt_link.debt_id, bill_month, regular,
+                                     balances.get(debt_link.debt_id))
+            if directed:
+                debt_plan = dict(extra=cycle_plan.extra_cents if cycle_plan else 0,
+                                 revision=cycle_plan.revision if cycle_plan else 0, **directed)
+                amount = directed['remaining'] + directed['rollover'] + debt_plan['extra']
+                confirmed_amount = None
+                basis = 'Regular payment plus scheduled rollover and optional extra'
         override = fee_overrides.get(key, fee_overrides.get(f'bill:{occurrence_id}'))
         fee = default_fee if override is None else override
         gross = amount + fee if amount else 0
@@ -84,8 +102,7 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
             debt_link_id=debt_link.id if debt_link else None, bill_month=bill_month, annual=annual,
             renewal_months=interval, first_out_of_pocket=first_direct,
             use_payment_account=bool(subscription and (interval == 6 or subscription.first_out_of_pocket)),
-            debt_plan=dict(remaining=cycle_plan.remaining_cents, extra=cycle_plan.extra_cents,
-                           revision=cycle_plan.revision) if cycle_plan else None,
+            debt_plan=debt_plan,
             past_due=due < today, funding_overdue=deadline < today))
 
     monthly_seen, subscription_seen = set(), set()
@@ -122,6 +139,9 @@ def checklist(db, today=None, *, window=None, include_past_due=False, annual_mon
         if ordinal > date.max.toordinal():
             raise ValueError('The funding window exceeds the supported calendar range.')
         first = min(start, autopay_since) if schedule.autopay and autopay_since is not None else start
+        for key in open_manual:
+            if key.startswith(f"monthly:{schedule.id}:"):
+                first = min(first, date.fromisoformat(key.split(":")[-1]))
         return scheduled_dates(schedule.anchor_date, frequency, first, date.fromordinal(ordinal),
                                due_day=getattr(schedule, "due_day", None))
 

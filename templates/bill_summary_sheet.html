@@ -47,6 +47,9 @@
   {% if 'debt' in selected and not has_debt_rows and not error %}
   <p>No active debts are recorded. <a href="/debts">Review Debt inventory</a>.</p>
   {% endif %}
+  {% for debt in rollovers %}
+  <p>{{ debt.name }} · Planned ${{ money(debt.amount) }} including ${{ money(debt.rollover) }} rollover from {{ debt.source }}. Existing filled Planned cells stay unchanged.</p>
+  {% endfor %}
   {% if (entries or openings or types) and not error %}
   <form method="post" id="summary-save">
     <input type="hidden" name="token" value="{{ token }}">
