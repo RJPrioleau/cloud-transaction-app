@@ -101,9 +101,13 @@ progress{width:8rem;accent-color:#73cfa1;vertical-align:middle}
 </tbody></table></div>
 <section>
 {% if result and result.posted %}
-<h2>Posted in Sheets · {{ settings.start }} · {{ cash(result.posted.values()|sum) }}</h2>
+<h2>{{ 'Payments counted' if result.payoffs else 'Posted in Sheets' }} · {{ settings.start }} · {{ cash(result.posted.values()|sum) }}</h2>
 <p>These payments count toward this month's budget. The plan assumes your recorded balances already include them, even if the balance dates are earlier.</p>
-<ul>{% for d in records %}{% for p in settings.posted.get(d.id,[]) if p.day[:7]==settings.start %}
+<ul>{% for d in records %}
+{% if d.id in result.payoffs %}{% set payoff = result.payoffs[d.id] %}
+<li>{{ d.name }} · {{ payoff.day }} · {{ cash(payoff.amount) }} · Lender-confirmed payoff</li>
+{% endif %}
+{% for p in settings.get('posted', {}).get(d.id,[]) if p.day[:7]==settings.start %}
 <li>{{ d.name }} · {{ p.day }} · {{ cash(p.amount) }}</li>
 {% endfor %}{% endfor %}</ul>
 {% endif %}

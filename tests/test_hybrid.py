@@ -17,6 +17,22 @@ class HybridTests(unittest.TestCase):
         self.settings = dict(start='2026-12', base=2000, extra=500, overrides={'2026-12':0, '2027-01':3000})
         self.debts = [debt('a', 1200), debt('b', 9000)]
 
+    def test_confirmed_payoff_uses_budget_once_before_rollover(self):
+        debts = [debt('a', 0), debt('b', 152600, 25433)]
+        settings = dict(start='2026-12', base=29094, extra=0, overrides={},
+                        confirmed_payoffs={'a': dict(day='2026-12-23', amount=10643)},
+                        biweekly_rollovers={'b': dict(first='2027-01-06', cents=2661, source_name='a')})
+        result = project(debts, settings)
+        dec, jan = result['schedule'][:2]
+        self.assertEqual(dec['by_id']['a']['payment_cents'], 10643)
+        self.assertEqual(dec['by_id']['b']['payment_cents'], 25433)
+        self.assertEqual(jan['by_id']['b']['payment_cents'], 30755)
+        settings['posted'] = {'a': [dict(day='2026-12-24', amount=10643)]}
+        refreshed = project(debts, settings)
+        self.assertEqual(refreshed['payoffs'], {})
+        self.assertEqual(refreshed['schedule'], result['schedule'])
+        self.assertEqual(project(debts, dict(settings, start='2027-01'))['posted'], {})
+
     def test_directed_rollover_is_one_payment_without_increasing_budget(self):
         from hybrid_plan import scheduled_rollover, rollover_plan
         settings = dict(start='2027-01', base=27254, extra=0, overrides={},

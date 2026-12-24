@@ -89,9 +89,18 @@ def project(debts, settings):
             raise ValueError(f"Enter the first biweekly due date for {debt['name']}.")
 
     posted = {}
+    payoffs = {}
     for d in debts:
-        total = sum(p['amount'] for p in settings.get('posted', {}).get(d['id'], [])
-                    if p['day'][:7] == settings['start'])
+        key = d['id']
+        entries = [p for p in settings.get('posted', {}).get(key, [])
+                   if p['day'][:7] == settings['start']]
+        total = sum(p['amount'] for p in entries)
+        # A lender-confirmed payoff may reach the tracker on a later day.
+        payoff = settings.get('confirmed_payoffs', {}).get(key)
+        if (payoff and not d['balance_cents'] and payoff['day'][:7] == settings['start']
+                and not any(p['amount'] == payoff['amount'] for p in entries)):
+            payoffs[key] = payoff
+            total += payoff['amount']
         if total:
             posted[d['id']] = total
     included = posted
@@ -113,7 +122,7 @@ def project(debts, settings):
     active = [d if d['balance_cents'] else dict(d, payment_cents=0, apr_units=0)
               for d in debts if d['balance_cents'] or d['id'] in posted]
     result = _simulate(active, 0, 'hybrid', 0, monthly_terms=terms)
-    result.update(included=included, posted=posted, milestones=[], savings=None)
+    result.update(included=included, posted=posted, payoffs=payoffs, milestones=[], savings=None)
     if active and result['paid_off']:
         baseline = _simulate(active, 0, 'hybrid', 0, monthly_terms=lambda n: terms(n, False), regular_only=True)
         if baseline['paid_off']:

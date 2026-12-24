@@ -40,6 +40,8 @@ The second payment can be marked Sent after the first posts or matched directly 
 
 ### Directed debt rollover
 
+A confirmed payoff saved in the Hybrid plan counts against its payment month’s budget when the debt balance is zero. A matching Sheets payment for the same debt, month and amount replaces that entry in the calculation, even if the posting day differs.
+
 An explicitly saved biweekly rollover in Hybrid settings continues a paid debt's released amount every 14 days from its first rollover date, independent of the original final installment. Group dates by calendar month into the linked target's single payment. The target's lender minimum stays separate. Count posted amounts toward the minimum then rollover, and keep voluntary Lab extras separate. The projection reserves the directed amount before allocating surplus and reports any gap against the unchanged budget. General projected surplus is never automatically committed in the Lab. Paid-off targets stop receiving future payments. Monthly setup preserves existing populated worksheet values.
 
 ### Account coverage and cycle progress

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Hybrid projections count confirmed payoffs before allocating spare budget and avoid counting them again when matching Sheets payments arrive.
+
 - Bill Pay Lab accepts optional extras for unsent linked debts in Current and Next as soon as they appear, including future billing months.
 
 - Dashboard and Bill Pay Lab show separate Autopay and manual payment steps for linked debts. Matching Autopay preserves the manual reserve. Each withdrawal has its own clearance and Sheets receipt.
